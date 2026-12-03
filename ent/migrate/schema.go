@@ -355,6 +355,26 @@ var (
 				Columns: []*schema.Column{TasksColumns[4], TasksColumns[24]},
 			},
 			{
+				Name:    "task_by_project",
+				Unique:  false,
+				Columns: []*schema.Column{TasksColumns[26]},
+			},
+			{
+				Name:    "task_by_sheep",
+				Unique:  false,
+				Columns: []*schema.Column{TasksColumns[27]},
+			},
+			{
+				Name:    "task_by_issue",
+				Unique:  false,
+				Columns: []*schema.Column{TasksColumns[25]},
+			},
+			{
+				Name:    "task_dashboard",
+				Unique:  false,
+				Columns: []*schema.Column{TasksColumns[24], TasksColumns[4], TasksColumns[6], TasksColumns[10], TasksColumns[11], TasksColumns[12], TasksColumns[16], TasksColumns[17], TasksColumns[26], TasksColumns[27], TasksColumns[25]},
+			},
+			{
 				Name:    "task_issue_tasks",
 				Unique:  true,
 				Columns: []*schema.Column{TasksColumns[25]},
@@ -413,6 +433,13 @@ var (
 				Columns:    []*schema.Column{WikiPageVersionsColumns[6]},
 				RefColumns: []*schema.Column{ProjectsColumns[0]},
 				OnDelete:   schema.SetNull,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "wikipageversion_page_slug_project_wiki_versions",
+				Unique:  false,
+				Columns: []*schema.Column{WikiPageVersionsColumns[1], WikiPageVersionsColumns[6]},
 			},
 		},
 	}

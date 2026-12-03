@@ -6,6 +6,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // WikiPageVersion holds the schema definition for the WikiPageVersion entity.
@@ -40,5 +41,12 @@ func (WikiPageVersion) Edges() []ent.Edge {
 		edge.From("project", Project.Type).
 			Ref("wiki_versions").
 			Unique(),
+	}
+}
+
+// Indexes of the WikiPageVersion. Version history is always read per page.
+func (WikiPageVersion) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("page_slug").Edges("project"),
 	}
 }

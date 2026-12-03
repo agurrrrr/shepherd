@@ -119,6 +119,20 @@ func (Task) Indexes() []ent.Index {
 		index.Fields("status"),
 		index.Fields("created_at"),
 		index.Fields("status", "created_at"),
+		// Edge lookups. Without these every "tasks of this project/sheep/issue"
+		// query scanned the whole table, and reading any column stored after
+		// output (the FK columns included) walks that row's overflow pages.
+		// Edge-only on purpose: ent puts Fields before Edges in an index, so
+		// adding created_at here would make it the leading column.
+		index.Edges("project").StorageKey("task_by_project"),
+		index.Edges("sheep").StorageKey("task_by_sheep"),
+		index.Edges("issue").StorageKey("task_by_issue"),
+		// Covers dashboardTasks (internal/server) so the year-wide scan never
+		// touches the table. Ent adds all three FK columns to that SELECT.
+		index.Fields(
+			"created_at", "status", "model", "cost_usd", "prompt_tokens",
+			"completion_tokens", "started_at", "completed_at",
+		).Edges("project", "sheep", "issue").StorageKey("task_dashboard"),
 		index.Edges("issue").
 			Unique().
 			Annotations(entsql.IndexWhere("status IN ('pending', 'running')")),
