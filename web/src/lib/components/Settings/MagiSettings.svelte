@@ -7,9 +7,9 @@
 
 	/** @type {{ embedded_active_id: string, custom_prompt_embedded: string }} */
 	export let configData;
-	/** @type {{ claude: boolean, opencode: boolean, pi: boolean, grok: boolean, embedded: boolean, magi: boolean }} */
+	/** @type {{ claude: boolean, opencode: boolean, pi: boolean, grok: boolean, codex: boolean, antigravity: boolean, embedded: boolean, magi: boolean }} */
 	export let providerEnabled;
-	/** @type {{ claude: Array, opencode: Array, pi: Array, grok: Array, embedded: Array }} */
+	/** @type {{ claude: Array, opencode: Array, pi: Array, grok: Array, codex: Array, antigravity: Array, embedded: Array }} */
 	export let modelOptions;
 
 	let embeddedEndpoints = [];
@@ -32,7 +32,9 @@
 		{ value: 'embedded', label: '🟣 Embedded' },
 		{ value: 'claude_cli', label: '🟠 Claude CLI' },
 		{ value: 'opencode_cli', label: '🟢 OpenCode CLI' },
-		{ value: 'grok_cli', label: '⚫ Grok CLI' }
+		{ value: 'grok_cli', label: '⚫ Grok CLI' },
+		{ value: 'codex_cli', label: '🟤 Codex CLI' },
+		{ value: 'antigravity_cli', label: '🟡 Antigravity CLI' }
 	];
 
 	function defaultMagiConfig() {
@@ -177,6 +179,20 @@
 								<option value={m.id}>{m.label}</option>
 							{/each}
 						</select>
+					{:else if proposer.provider === 'codex_cli'}
+						<select class="input magi-input" bind:value={proposer.model_id}>
+							<option value="">{$t('magiSettings.defaultModelOption')}</option>
+							{#each modelOptions?.codex || [] as m}
+								<option value={m.id}>{m.label}</option>
+							{/each}
+						</select>
+					{:else if proposer.provider === 'antigravity_cli'}
+						<select class="input magi-input" bind:value={proposer.model_id}>
+							<option value="">{$t('magiSettings.defaultModelOption')}</option>
+							{#each modelOptions?.antigravity || [] as m}
+								<option value={m.id}>{m.label}</option>
+							{/each}
+						</select>
 					{/if}
 
 					<!-- Persona -->
@@ -232,6 +248,14 @@
 					<span>Grok CLI</span>
 				</label>
 				<label class="toggle">
+					<input type="radio" name="aggregator-type" value="codex_cli" bind:group={magiConfig.aggregator.type} />
+					<span>Codex CLI</span>
+				</label>
+				<label class="toggle">
+					<input type="radio" name="aggregator-type" value="antigravity_cli" bind:group={magiConfig.aggregator.type} />
+					<span>Antigravity CLI</span>
+				</label>
+				<label class="toggle">
 					<input type="radio" name="aggregator-type" value="endpoint" bind:group={magiConfig.aggregator.type} />
 					<span>Endpoint</span>
 				</label>
@@ -262,6 +286,20 @@
 					<select class="input magi-input" bind:value={magiConfig.aggregator.model_id}>
 						<option value="">{$t('magiSettings.defaultModelOption')}</option>
 						{#each modelOptions?.grok || [] as m}
+							<option value={m.id}>{m.label}</option>
+						{/each}
+					</select>
+				{:else if magiConfig.aggregator.type === 'codex_cli'}
+					<select class="input magi-input" bind:value={magiConfig.aggregator.model_id}>
+						<option value="">{$t('magiSettings.defaultModelOption')}</option>
+						{#each modelOptions?.codex || [] as m}
+							<option value={m.id}>{m.label}</option>
+						{/each}
+					</select>
+				{:else if magiConfig.aggregator.type === 'antigravity_cli'}
+					<select class="input magi-input" bind:value={magiConfig.aggregator.model_id}>
+						<option value="">{$t('magiSettings.defaultModelOption')}</option>
+						{#each modelOptions?.antigravity || [] as m}
 							<option value={m.id}>{m.label}</option>
 						{/each}
 					</select>

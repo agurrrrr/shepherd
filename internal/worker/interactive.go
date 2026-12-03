@@ -60,7 +60,7 @@ type InteractiveOptions struct {
 	// the OpenCode path, which appends `--thinking` to the CLI invocation.
 	Thinking bool
 	// Model is an explicit per-task model override. When non-empty, it takes
-	// precedence over the provider default. OpenCode/pi/grok: model id.
+	// precedence over the provider default. OpenCode/pi/grok/codex/antigravity: model id.
 	// Embedded: endpoint ID (or unique label/model resolved by
 	// config.ResolveEmbeddedEndpoint). Context-handoff follow-ups inherit this
 	// so they keep running on the same endpoint instead of the global default.
@@ -636,6 +636,10 @@ func ExecuteInteractive(sheepName, prompt string, opts InteractiveOptions) (*Exe
 		// Grok (grok-4.5) is a Claude-class agent with a large context, so honor
 		// session reuse like Claude/Pi (subject to the session_reuse config above).
 		result, execErr = executeWithGrok(ctx, sheepName, workDir, sessionID, prompt, opts, cancel)
+	case sheep.ProviderCodex:
+		result, execErr = executeWithCodex(ctx, sheepName, workDir, sessionID, prompt, opts, cancel)
+	case sheep.ProviderAntigravity:
+		result, execErr = executeWithAntigravity(ctx, sheepName, workDir, sessionID, prompt, opts, cancel)
 	case sheep.ProviderEmbedded:
 		// Embedded: in-process agent loop, no subprocess
 		result, execErr = executeWithEmbedded(ctx, sheepName, workDir, prompt, opts, cancel)
@@ -1308,14 +1312,16 @@ func PreviewSystemPrompt(sheepName string) map[string]string {
 	}
 
 	return map[string]string{
-		"streaming": buildSystemContext(sheepName, "", 0),
-		"compact":   buildPromptCompact(sheepName, "<USER_PROMPT>", 0),
-		"withGuide": buildPromptWithContext(sheepName, "<USER_PROMPT>", 0),
-		"opencode":  opencode,
-		"pi":        buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_pi", 0),
-		"grok":      buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_grok", 0),
-		"embedded":  BuildSystemPromptForEmbedded(sheepName, workdir, "", 0),
-		"magi":      BuildSystemPromptForMagi(sheepName, workdir, ""),
+		"streaming":   buildSystemContext(sheepName, "", 0),
+		"compact":     buildPromptCompact(sheepName, "<USER_PROMPT>", 0),
+		"withGuide":   buildPromptWithContext(sheepName, "<USER_PROMPT>", 0),
+		"opencode":    opencode,
+		"pi":          buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_pi", 0),
+		"grok":        buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_grok", 0),
+		"codex":       buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_codex", 0),
+		"antigravity": buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_antigravity", 0),
+		"embedded":    BuildSystemPromptForEmbedded(sheepName, workdir, "", 0),
+		"magi":        BuildSystemPromptForMagi(sheepName, workdir, ""),
 	}
 }
 
@@ -2828,6 +2834,8 @@ func extractTokensFromOutput(output string) (promptTokens, completionTokens int6
 	return
 }
 
+var reAgyStaleConversation = regexp.MustCompile(`conversation "[^"]*" not found`)
+
 // isStaleSessionError returns true if the error indicates that the session ID
 // Claude Code is trying to resume is no longer valid (expired, deleted, or
 // never existed). When this happens, the sheep's session ID should be cleared
@@ -2837,10 +2845,14 @@ func extractTokensFromOutput(output string) (promptTokens, completionTokens int6
 //   - "No conversation found with session ID: <uuid>"
 //   - "--resume requires a valid session id"
 //   - "... does not match any session ..."
+//   - codex: "no rollout found for thread id <uuid>"
+//   - agy: `conversation "<uuid>" not found`
 func isStaleSessionError(errMsg string) bool {
 	lower := strings.ToLower(errMsg)
 	return strings.Contains(lower, "--resume requires a valid session id") ||
 		strings.Contains(lower, "does not match any session") ||
 		strings.Contains(lower, "no conversation found with session id") ||
-		strings.Contains(lower, "no conversation found")
+		strings.Contains(lower, "no conversation found") ||
+		strings.Contains(lower, "no rollout found for thread id") ||
+		reAgyStaleConversation.MatchString(lower)
 }

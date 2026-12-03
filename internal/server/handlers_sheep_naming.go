@@ -16,7 +16,7 @@ import (
 // sheepNamingProviders are the providers a user may pick for sheep naming.
 // magi has no single model (modelOptionsFor returns false) and auto folds into
 // claude at exec time, so neither is offered.
-var sheepNamingProviders = []string{"claude", "opencode", "pi", "grok", "embedded"}
+var sheepNamingProviders = []string{"claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded"}
 
 // buildSheepNamingConfig renders the current sheep-naming settings plus the
 // provider/model catalogs the form needs (same model list source as the
@@ -100,7 +100,7 @@ func (s *Server) handleUpdateSheepNamingConfig(c *fiber.Ctx) error {
 			}
 		}
 		if !found {
-			return fail(c, fiber.StatusBadRequest, "provider '"+newProvider+"' is not valid for sheep naming (claude, opencode, pi, grok, embedded)")
+			return fail(c, fiber.StatusBadRequest, "provider '"+newProvider+"' is not valid for sheep naming (claude, opencode, pi, grok, codex, antigravity, embedded)")
 		}
 		if !config.IsProviderEnabled(newProvider) {
 			return fail(c, fiber.StatusBadRequest, "provider '"+newProvider+"' is disabled in settings")

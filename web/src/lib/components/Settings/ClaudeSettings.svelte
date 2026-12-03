@@ -11,8 +11,8 @@
 	/** Full /api/config/model-options payload. The handoff model select follows the
 	    chosen handoff provider, so it needs every provider's list — including the
 	    `embedded` key that lives beside claude/opencode/pi/grok (#676). */
-	/** @type {{ claude: Array, opencode: Array, pi: Array, grok: Array, embedded: Array }} */
-	export let handoffModelOptions = { claude: [], opencode: [], pi: [], grok: [], embedded: [] };
+	/** @type {{ claude: Array, opencode: Array, pi: Array, grok: Array, codex: Array, antigravity: Array, embedded: Array }} */
+	export let handoffModelOptions = { claude: [], opencode: [], pi: [], grok: [], codex: [], antigravity: [], embedded: [] };
 
 	// If the configured model is not present in the select's options, append it.
 	function optionsWithCurrent(opts, current) {
@@ -21,10 +21,10 @@
 		return [...opts, { id: current, label: current + ' (not in config)' }];
 	}
 
-	// Rate-limit handoff (#676). The empty value turns the feature off; the six
+	// Rate-limit handoff (#676). The empty value turns the feature off; the
 	// names match config.NormalizeHandoffProvider on the daemon side.
-	const handoffProviders = ['claude', 'opencode', 'pi', 'grok', 'embedded', 'magi'];
-	const handoffProviderNames = { claude: 'Claude', opencode: 'OpenCode', pi: 'Pi', grok: 'Grok', embedded: null, magi: 'MAGI' };
+	const handoffProviders = ['claude', 'opencode', 'pi', 'grok', 'codex', 'antigravity', 'embedded', 'magi'];
+	const handoffProviderNames = { claude: 'Claude', opencode: 'OpenCode', pi: 'Pi', grok: 'Grok', codex: 'Codex', antigravity: 'Antigravity', embedded: null, magi: 'MAGI' };
 
 	// A hand-edited config can hold a value outside the list (for example the
 	// legacy alias "auto"). Keep such a value selectable with a "(not in config)"

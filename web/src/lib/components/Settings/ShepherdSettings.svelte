@@ -9,9 +9,9 @@
 	let {
 		configData = {},
 		/** Provider On/Off flags from the settings page — the provider selector lists enabled ones only. */
-		providerEnabled = { claude: true, opencode: true, pi: true, grok: true, embedded: true, magi: true },
+		providerEnabled = { claude: true, opencode: true, pi: true, grok: true, codex: true, antigravity: true, embedded: true, magi: true },
 		/** Full /api/config/model-options payload — the model selector follows the selected provider. */
-		modelOptions = { claude: [], opencode: [], pi: [], grok: [], embedded: [] },
+		modelOptions = { claude: [], opencode: [], pi: [], grok: [], codex: [], antigravity: [], embedded: [] },
 		/** Reports the manager's saved provider to the settings page so the 목자
 		    prompt preview under this form renders the right provider (#595). */
 		onProvider = () => {}
@@ -76,6 +76,8 @@
 		opencode: 'OpenCode',
 		pi: 'Pi',
 		grok: 'Grok',
+		codex: 'Codex',
+		antigravity: 'Antigravity',
 		embedded: 'Embedded'
 	};
 

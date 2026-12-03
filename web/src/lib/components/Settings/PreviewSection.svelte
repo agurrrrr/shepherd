@@ -2,7 +2,7 @@
 	import { apiGet } from '$lib/api.js';
 	import { t } from '$lib/i18n/index.js';
 
-	/** @type {'claude' | 'opencode' | 'pi' | 'grok' | 'embedded' | 'magi'} */
+	/** @type {'claude' | 'opencode' | 'pi' | 'grok' | 'codex' | 'antigravity' | 'embedded' | 'magi'} */
 	export let provider = 'claude';
 	/** Sheep to preview ("shepherd" renders the 목자 prompt, #595). Empty = no sheep context. */
 	export let sheep = '';
@@ -21,6 +21,8 @@
 		],
 		pi: [{ key: 'pi', label: 'Pi' }],
 		grok: [{ key: 'grok', label: 'Grok' }],
+		codex: [{ key: 'codex', label: 'Codex' }],
+		antigravity: [{ key: 'antigravity', label: 'Antigravity' }],
 		embedded: [{ key: 'embedded', label: 'Embedded (system prompt)' }],
 		magi: [{ key: 'magi', label: 'MAGI (proposer system prompt)' }]
 	};

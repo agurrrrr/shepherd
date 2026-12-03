@@ -11,7 +11,7 @@ AI 코딩 에이전트 무리를 내 서버에서 관리하는 관제실입니�
 - **프로젝트마다 양 한 마리.** 양들은 각자의 저장소에서 병렬로 일하고, 출력은 실시간으로 스트리밍됩니다.
 - **양 떼를 관리하는 목자.** 원하는 일을 목자에게 말하면, 목자가 이슈를 쓰고 프로젝트 양에게 위임합니다. 작업이 끝나면 목자가 깨어나서 결과를 검토합니다.
 - **모든 변경은 되돌릴 수 있습니다.** 작업이 시작하기 전과 끝난 뒤의 작업 트리를 스냅숏으로 남기므로, 작업이 정확히 무엇을 바꿨는지 보고 되돌릴 수 있습니다.
-- **다양한 AI 백엔드.** Claude Code, OpenCode, Pi, Grok CLI를 지원하고, 내장 에이전트로 로컬 모델이나 호스팅 모델을 쓸 수 있으며, 세 모델이 합의하는 MAGI 엔진도 있습니다.
+- **다양한 AI 백엔드.** Claude Code, OpenCode, Pi, Grok, Codex, Antigravity CLI를 지원하고, 내장 에이전트로 로컬 모델이나 호스팅 모델을 쓸 수 있으며, 세 모델이 합의하는 MAGI 엔진도 있습니다.
 - **프로젝트 기억.** 프로젝트마다 이슈 트래커와 위키가 있고, 에이전트가 이를 읽고 갱신합니다.
 - **내 컴퓨터에서 실행.** Web UI가 내장된 Go 바이너리 하나로 동작합니다. PWA로 설치하면 푸시 알림도 받을 수 있습니다.
 
@@ -83,6 +83,8 @@ MAGI는 같은 질문을 세 심의자에게 동시에 묻습니다. 심의자�
 | `opencode` | OpenCode CLI |
 | `pi` | Pi coding agent CLI |
 | `grok` | Grok CLI |
+| `codex` | OpenAI Codex CLI |
+| `antigravity` | Google Antigravity CLI (`agy`) |
 | `embedded` | OpenAI 호환 엔드포인트용 내장 에이전트 루프 (llama.cpp, vLLM, Ollama, LM Studio, GitHub Copilot) |
 | `magi` | 위 백엔드들을 조합한 세 모델 합의 |
 

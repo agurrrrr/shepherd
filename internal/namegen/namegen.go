@@ -153,7 +153,7 @@ func formatUsedNames(used []string) string {
 // expensive otherwise).
 func callRealProvider(ctx context.Context, provider, model, prompt string) (string, error) {
 	switch provider {
-	case "claude", "opencode", "pi", "grok":
+	case "claude", "opencode", "pi", "grok", "codex", "antigravity":
 		workDir, err := os.MkdirTemp("", "sheep-namegen-")
 		if err != nil {
 			return "", fmt.Errorf("temp workdir: %w", err)
@@ -168,6 +168,10 @@ func callRealProvider(ctx context.Context, provider, model, prompt string) (stri
 			return llmcli.OpenCodeCLI(ctx, opts)
 		case "pi":
 			return llmcli.PiCLI(ctx, opts)
+		case "codex":
+			return llmcli.CodexCLI(ctx, opts)
+		case "antigravity":
+			return llmcli.AntigravityCLI(ctx, opts)
 		default:
 			return llmcli.GrokCLI(ctx, opts)
 		}

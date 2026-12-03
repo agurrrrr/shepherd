@@ -11,6 +11,7 @@
 	import OpenCodeSettings from '$lib/components/Settings/OpenCodeSettings.svelte';
 	import PiSettings from '$lib/components/Settings/PiSettings.svelte';
 	import GrokSettings from '$lib/components/Settings/GrokSettings.svelte';
+	import CliProviderSettings from '$lib/components/Settings/CliProviderSettings.svelte';
 	import EmbeddedSettings from '$lib/components/Settings/EmbeddedSettings.svelte';
 	import MagiSettings from '$lib/components/Settings/MagiSettings.svelte';
 	import PreviewSection from '$lib/components/Settings/PreviewSection.svelte';
@@ -31,11 +32,11 @@
 	let restarting = $state(false);
 	let loadError = $state('');
 
-	let mcpStatus = $state({ claude: null, opencode: null, pi: null });
+	let mcpStatus = $state({ claude: null, opencode: null, pi: null, antigravity: null });
 	let mcpLoaded = $state(false);
 
 	let projectsList = $state([]);
-	let modelOptions = $state({ claude: [], opencode: [], pi: [], grok: [] });
+	let modelOptions = $state({ claude: [], opencode: [], pi: [], grok: [], codex: [], antigravity: [] });
 	let grokModelInfo = $state(null);
 
 	// The manager sheep's saved provider — ShepherdSettings reports it so the
@@ -44,7 +45,7 @@
 	let shepherdProvider = $state('claude');
 
 	// Provider enabled flags (shared mutable state)
-	let providerEnabled = $state({ claude: true, opencode: true, pi: true, grok: true, embedded: true, magi: true });
+	let providerEnabled = $state({ claude: true, opencode: true, pi: true, grok: true, codex: true, antigravity: true, embedded: true, magi: true });
 
 	// Tab state — the shepherd tab comes first: setting the workspace is the first
 	// thing a new daemon needs, and its own Save button posts to a different
@@ -57,12 +58,14 @@
 		{ value: 'opencode', label: 'OpenCode', hint: 'OpenCode CLI' },
 		{ value: 'pi', label: 'Pi', hint: 'Pi coding agent' },
 		{ value: 'grok', label: 'Grok', hint: 'Grok CLI' },
+		{ value: 'codex', label: 'Codex', hint: 'OpenAI Codex CLI' },
+		{ value: 'antigravity', label: 'Antigravity', hint: 'Google Antigravity CLI (agy)' },
 		{ value: 'embedded', label: 'Embedded', hint: 'Local & hosted endpoints' },
 		{ value: 'magi', label: 'MAGI', hint: 'Three-model deliberation' }
 	];
 
 	// Only provider tabs get the On/Off badge — the 목자 and 공통 tabs are always on.
-	const providerTabs = ['claude', 'opencode', 'pi', 'grok', 'embedded', 'magi'];
+	const providerTabs = ['claude', 'opencode', 'pi', 'grok', 'codex', 'antigravity', 'embedded', 'magi'];
 
 	// 모든 탭을 항상 노출한다. 사용유무 토글이 각 provider 탭 안으로 이동했으므로,
 	// 탭을 숨기면 한 번 끈 provider를 다시 켤 방법이 사라진다. 상태는 ON/OFF 뱃지로 구분.
@@ -105,6 +108,8 @@
 					opencode: configRes.data.provider_enabled_opencode !== false,
 					pi: configRes.data.provider_enabled_pi !== false,
 					grok: configRes.data.provider_enabled_grok !== false,
+					codex: configRes.data.provider_enabled_codex !== false,
+					antigravity: configRes.data.provider_enabled_antigravity !== false,
 					embedded: configRes.data.provider_enabled_embedded !== false,
 					magi: configRes.data.provider_enabled_magi !== false
 				};
@@ -151,6 +156,8 @@
 			provider_enabled_opencode: providerEnabled.opencode,
 			provider_enabled_pi: providerEnabled.pi,
 			provider_enabled_grok: providerEnabled.grok,
+			provider_enabled_codex: providerEnabled.codex,
+			provider_enabled_antigravity: providerEnabled.antigravity,
 			provider_enabled_embedded: providerEnabled.embedded,
 			provider_enabled_magi: providerEnabled.magi,
 			max_sheep: parseInt(configData.max_sheep) || 12,
@@ -169,6 +176,8 @@
 			custom_prompt_opencode: configData.custom_prompt_opencode || '',
 			custom_prompt_pi: configData.custom_prompt_pi || '',
 			custom_prompt_grok: configData.custom_prompt_grok || '',
+			custom_prompt_codex: configData.custom_prompt_codex || '',
+			custom_prompt_antigravity: configData.custom_prompt_antigravity || '',
 			opencode_compact_prompt: configData.opencode_compact_prompt,
 			opencode_thinking_default: configData.opencode_thinking_default,
 			opencode_thinking_proxy_enabled: configData.opencode_thinking_proxy_enabled,
@@ -179,6 +188,10 @@
 			model_opencode: configData.model_opencode || '',
 			model_pi: configData.model_pi || '',
 			model_grok: configData.model_grok || '',
+			model_codex: configData.model_codex || '',
+			model_antigravity: configData.model_antigravity || '',
+			codex_path: (configData.codex_path || '').trim(),
+			antigravity_path: (configData.antigravity_path || '').trim(),
 			grok_background_wait: (configData.grok_background_wait || '').trim(),
 			task_timeout: (configData.task_timeout || '').trim() || '4h',
 			wiki_enabled: configData.wiki_enabled,
@@ -303,6 +316,12 @@
 						{#if activeTab === 'grok'}
 							<GrokSettings {configData} {providerEnabled} modelOptions={modelOptions.grok} {grokModelInfo} />
 						{/if}
+						{#if activeTab === 'codex'}
+							<CliProviderSettings provider="codex" label="Codex" emoji="🟤" loginCommand="codex login" {configData} {providerEnabled} modelOptions={modelOptions.codex} modelInfo={modelOptions.codex_info} />
+						{/if}
+						{#if activeTab === 'antigravity'}
+							<CliProviderSettings provider="antigravity" label="Antigravity" emoji="🟡" loginCommand="agy" needsMcp={mcpLoaded && !mcpStatus.antigravity?.registered} {configData} {providerEnabled} modelOptions={modelOptions.antigravity} modelInfo={modelOptions.antigravity_info} />
+						{/if}
 						{#if activeTab === 'embedded'}
 							<EmbeddedSettings {configData} {providerEnabled} reloadEndpoints={reloadEmbeddedEndpoints} />
 						{/if}
@@ -334,7 +353,7 @@
 				{/key}
 
 				<!-- System Prompt Preview — provider 탭별로 표시 -->
-				{#if ['claude', 'opencode', 'pi', 'grok'].includes(activeTab)}
+				{#if ['claude', 'opencode', 'pi', 'grok', 'codex', 'antigravity'].includes(activeTab)}
 					<div class="extra">
 						<PreviewSection provider={activeTab} />
 					</div>

@@ -204,6 +204,7 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	api.Get("/config/system-prompt-preview", s.handleSystemPromptPreview)
 	api.Get("/config/model-options", s.handleGetModelOptions)
 	api.Post("/config/grok-models/refresh", s.handleRefreshGrokModels)
+	api.Post("/config/cli-models/:provider/refresh", s.handleRefreshCLIModels)
 
 	// Embedded provider endpoints
 	api.Get("/config/embedded", s.handleGetEmbeddedEndpoints)
@@ -1178,6 +1179,12 @@ func initMagiExecutor(mcpServer *mcp.Server) {
 			case "grok_cli":
 				spec.Provider = magi.ProviderGrokCLI
 				spec.ModelID = p.ModelID
+			case "codex_cli":
+				spec.Provider = magi.ProviderCodexCLI
+				spec.ModelID = p.ModelID
+			case "antigravity_cli":
+				spec.Provider = magi.ProviderAntigravityCLI
+				spec.ModelID = p.ModelID
 			default: // "embedded"
 				spec.Provider = magi.ProviderEmbedded
 				ep, epErr := config.GetEmbeddedEndpointByID(p.EndpointID)
@@ -1244,9 +1251,9 @@ func initMagiExecutor(mcpServer *mcp.Server) {
 			if firstProposerEP != nil {
 				aggregator.FallbackEndpoint = *firstProposerEP
 			}
-		case "grok_cli":
+		case "grok_cli", "codex_cli", "antigravity_cli":
 			aggregator = magi.AggregatorSpec{
-				Type:    "grok_cli",
+				Type:    magiCfg.Aggregator.Type,
 				WorkDir: projectPath,
 				ModelID: magiCfg.Aggregator.ModelID,
 			}

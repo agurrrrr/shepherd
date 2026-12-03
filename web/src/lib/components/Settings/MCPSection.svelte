@@ -1,9 +1,9 @@
 <script>
 	import { apiGet, apiPost } from '$lib/api.js';
 
-	/** @type {{ claude: any, opencode: any, pi: any }} */
-	export let status;
-	export let loaded;
+	/** @type {{ claude: any, opencode: any, pi: any, antigravity: any }} */
+	export let mcpStatus;
+	export let mcpLoaded;
 
 	let registering = {};
 	let errorMsg = '';
@@ -25,16 +25,17 @@
 	}
 </script>
 
-{#if !loaded}
+{#if !mcpLoaded}
 	<p class="text-muted">Loading...</p>
 {:else}
 	<div class="mcp-providers">
 		{#each [
 			{ key: 'claude', label: 'Claude Code' },
 			{ key: 'opencode', label: 'OpenCode' },
-			{ key: 'pi', label: 'Pi' }
+			{ key: 'pi', label: 'Pi' },
+			{ key: 'antigravity', label: 'Antigravity' }
 		] as provider}
-			{@const s = status[provider.key]}
+			{@const s = mcpStatus[provider.key]}
 			<div class="mcp-provider">
 				<div class="mcp-provider-info">
 					<span class="mcp-provider-name">{provider.label}</span>

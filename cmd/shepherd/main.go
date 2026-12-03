@@ -273,7 +273,7 @@ var flockCmd = &cobra.Command{
 var setProviderCmd = &cobra.Command{
 	Use:   "set-provider <sheep-name> <provider>",
 	Short: "Change a sheep's AI provider",
-	Long:  "Changes the AI provider for a sheep (worker). (claude, opencode, pi, grok, auto)",
+	Long:  "Changes the AI provider for a sheep (worker). (claude, opencode, pi, grok, codex, antigravity, auto)",
 	Args:  cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		name := args[0]
@@ -2785,6 +2785,9 @@ func runServeForeground() {
 	// Settings selector reads this cache (with an explicit refresh button).
 	config.InitGrokModelList()
 
+	// Codex and Antigravity, in the background and only when they are set up.
+	config.InitCLIModelLists()
+
 	// Cache git origin URLs for projects registered before repo_url existed, in
 	// the background: /api/projects only reads the cached column, so it must not
 	// spawn `git` per project on every request.
@@ -3900,7 +3903,7 @@ func init() {
 
 	// Register spawn command
 	spawnCmd.Flags().StringVarP(&spawnName, "name", "n", "", i18n.T().CLIFlagSheepName)
-	spawnCmd.Flags().StringVarP(&spawnProvider, "provider", "p", "claude", "AI provider (claude, opencode, pi, grok, auto)")
+	spawnCmd.Flags().StringVarP(&spawnProvider, "provider", "p", "claude", "AI provider (claude, opencode, pi, grok, codex, antigravity, auto)")
 	rootCmd.AddCommand(spawnCmd)
 
 	// Register flock command

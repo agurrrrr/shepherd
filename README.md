@@ -11,7 +11,7 @@ A self-hosted control room for a flock of AI coding agents. Each project gets it
 - **One sheep per project.** Sheep run in parallel, each in its own repository, with live streamed output.
 - **A shepherd that manages the flock.** You tell the shepherd what you want. It writes issues, delegates them to project sheep, wakes up when the work finishes, and reviews the result.
 - **Every change is reversible.** Shepherd snapshots the working tree before and after each task, so you can see exactly what a task changed and revert it.
-- **Many AI backends.** Claude Code, OpenCode, Pi, and Grok CLIs, local or hosted models through the built-in agent, and MAGI, a three-model consensus engine.
+- **Many AI backends.** Claude Code, OpenCode, Pi, Grok, Codex, and Antigravity CLIs, local or hosted models through the built-in agent, and MAGI, a three-model consensus engine.
 - **Project memory.** Each project has an issue tracker and a wiki that the agents read and update.
 - **Runs on your machine.** A single Go binary with the Web UI embedded. Installable as a PWA with push notifications.
 
@@ -83,6 +83,8 @@ Each sheep uses one provider. You can mix providers in one flock and change a sh
 | `opencode` | OpenCode CLI |
 | `pi` | Pi coding agent CLI |
 | `grok` | Grok CLI |
+| `codex` | OpenAI Codex CLI |
+| `antigravity` | Google Antigravity CLI (`agy`) |
 | `embedded` | Built-in agent loop for any OpenAI-compatible endpoint (llama.cpp, vLLM, Ollama, LM Studio, GitHub Copilot) |
 | `magi` | Three-model consensus over the backends above |
 

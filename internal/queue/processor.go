@@ -240,6 +240,8 @@ func groupKey(provider, model string) string {
 			model = strings.TrimSpace(config.GetString("model_pi"))
 		case "grok":
 			model = strings.TrimSpace(config.GetString("model_grok"))
+		case "codex", "antigravity":
+			model = strings.TrimSpace(config.GetString("model_" + p))
 		}
 	}
 	// embedded: model field holds the endpoint ID (see server.go initEmbeddedExecutor).

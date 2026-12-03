@@ -79,6 +79,10 @@
 	let piModelOptions = $state([]);
 	let grokModelDefault = $state('');
 	let grokModelOptions = $state([]);
+	let codexModelDefault = $state('');
+	let codexModelOptions = $state([]);
+	let antigravityModelDefault = $state('');
+	let antigravityModelOptions = $state([]);
 	let embeddedModelOptions = $state([]);
 
 	// Providers that take an explicit model selector. Claude uses a fixed CLI
@@ -87,7 +91,8 @@
 	// is configured per endpoint in Settings.
 	let providerHasModel = $derived(
 		sheepProvider === 'opencode' ||
-		sheepProvider === 'pi' || sheepProvider === 'grok' || sheepProvider === 'embedded'
+		sheepProvider === 'pi' || sheepProvider === 'grok' ||
+		sheepProvider === 'codex' || sheepProvider === 'antigravity' || sheepProvider === 'embedded'
 	);
 	// Thinking toggle applies only to the CLI-harness providers, not embedded.
 	let providerHasThinking = $derived(
@@ -102,12 +107,14 @@
 	);
 
 	// Provider 사용유무 (설정에서 끄면 선택지에서 숨김). 기본 모두 켜짐.
-	let providerEnabled = $state({ claude: true, opencode: true, pi: true, grok: true, embedded: true, magi: true });
+	let providerEnabled = $state({ claude: true, opencode: true, pi: true, grok: true, codex: true, antigravity: true, embedded: true, magi: true });
 	const PROVIDER_OPTIONS = [
 		{ value: 'claude', label: 'Claude' },
 		{ value: 'opencode', label: 'OpenCode' },
 		{ value: 'pi', label: 'Pi' },
 		{ value: 'grok', label: 'Grok' },
+		{ value: 'codex', label: 'Codex' },
+		{ value: 'antigravity', label: 'Antigravity' },
 		{ value: 'embedded', label: 'Embedded' },
 		{ value: 'magi', label: 'MAGI 🧠' }
 	];
@@ -115,12 +122,16 @@
 	let activeModelOptions = $derived(
 		sheepProvider === 'pi' ? piModelOptions :
 		sheepProvider === 'grok' ? grokModelOptions :
+		sheepProvider === 'codex' ? codexModelOptions :
+		sheepProvider === 'antigravity' ? antigravityModelOptions :
 		sheepProvider === 'embedded' ? embeddedModelOptions :
 		opencodeModelOptions
 	);
 	let activeModelDefault = $derived(
 		sheepProvider === 'pi' ? piModelDefault :
 		sheepProvider === 'grok' ? grokModelDefault :
+		sheepProvider === 'codex' ? codexModelDefault :
+		sheepProvider === 'antigravity' ? antigravityModelDefault :
 		sheepProvider === 'embedded' ? '' :
 		opencodeModelDefault
 	);
@@ -333,11 +344,15 @@
 			opencodeModelDefault = configRes.data.model_opencode || '';
 			piModelDefault = configRes.data.model_pi || '';
 			grokModelDefault = configRes.data.model_grok || '';
+			codexModelDefault = configRes.data.model_codex || '';
+			antigravityModelDefault = configRes.data.model_antigravity || '';
 			providerEnabled = {
 				claude: configRes.data.provider_enabled_claude !== false,
 				opencode: configRes.data.provider_enabled_opencode !== false,
 				pi: configRes.data.provider_enabled_pi !== false,
 				grok: configRes.data.provider_enabled_grok !== false,
+				codex: configRes.data.provider_enabled_codex !== false,
+				antigravity: configRes.data.provider_enabled_antigravity !== false,
 				embedded: configRes.data.provider_enabled_embedded !== false,
 				magi: configRes.data.provider_enabled_magi !== false
 			};
@@ -346,6 +361,8 @@
 			opencodeModelOptions = modelRes.data.opencode || [];
 			piModelOptions = modelRes.data.pi || [];
 			grokModelOptions = modelRes.data.grok || [];
+			codexModelOptions = modelRes.data.codex || [];
+			antigravityModelOptions = modelRes.data.antigravity || [];
 			embeddedModelOptions = modelRes.data.embedded || [];
 		}
 		if (res?.data) {

@@ -283,11 +283,15 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) handleRequest(req *Request) {
+	// A message without an id is a notification, and JSON-RPC forbids answering
+	// one. Strict clients (agy) drop the server's tools when they get an error
+	// reply to notifications/initialized.
+	if req.ID == nil {
+		return
+	}
 	switch req.Method {
 	case "initialize":
 		s.handleInitialize(req)
-	case "initialized":
-		// 알림, 응답 불필요
 	case "tools/list":
 		s.handleToolsList(req)
 	case "tools/call":

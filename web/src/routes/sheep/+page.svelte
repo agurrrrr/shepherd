@@ -84,6 +84,8 @@
 						<option value="opencode">OpenCode</option>
 						<option value="pi">Pi</option>
 						<option value="grok">Grok</option>
+						<option value="codex">Codex</option>
+						<option value="antigravity">Antigravity</option>
 						<option value="embedded">Embedded</option>
 						<option value="magi">MAGI 🧠</option>
 						<option value="auto">Auto</option>
@@ -129,6 +131,8 @@
 							<option value="opencode">OpenCode</option>
 							<option value="pi">Pi</option>
 							<option value="grok">Grok</option>
+							<option value="codex">Codex</option>
+							<option value="antigravity">Antigravity</option>
 							<option value="embedded">Embedded</option>
 							<option value="magi">MAGI 🧠</option>
 							<option value="auto">Auto</option>

@@ -18,7 +18,7 @@ import (
 
 // AggregatorSpec selects the judging backend (resolved by the wiring layer).
 type AggregatorSpec struct {
-	Type             string      // "claude_cli" | "opencode_cli" | "grok_cli" | "endpoint"
+	Type             string      // "claude_cli" | "opencode_cli" | "grok_cli" | "codex_cli" | "antigravity_cli" | "endpoint"
 	Endpoint         EndpointRef // used when Type == "endpoint"
 	FallbackEndpoint EndpointRef // used when a CLI backend fails (design §7)
 	WorkDir          string      // project path for the CLI subprocess
@@ -43,6 +43,10 @@ var aggregatorComplete = func(ctx context.Context, spec AggregatorSpec, systemPr
 		return aggregatorOpenCodeCLI(ctx, spec, systemPrompt, userPrompt, aggregatorOnOutput)
 	case "grok_cli":
 		return aggregatorGrokCLI(ctx, spec, systemPrompt, userPrompt, aggregatorOnOutput)
+	case "codex_cli":
+		return aggregatorSingleShot(ctx, spec, systemPrompt, userPrompt, aggregatorOnOutput, "Codex", llmcli.CodexCLI)
+	case "antigravity_cli":
+		return aggregatorSingleShot(ctx, spec, systemPrompt, userPrompt, aggregatorOnOutput, "Antigravity", llmcli.AntigravityCLI)
 	default:
 		return "", embedded.ChatUsage{}, fmt.Errorf("unknown aggregator type %q", spec.Type)
 	}
@@ -203,6 +207,24 @@ func aggregatorGrokCLI(ctx context.Context, spec AggregatorSpec, systemPrompt, u
 	}
 
 	// grok CLI does not report token usage — return zero value.
+	return output, embedded.ChatUsage{}, nil
+}
+
+// aggregatorSingleShot runs an llmcli single-shot call as the aggregator. On
+// failure it warns in the live output and falls back to the FallbackEndpoint.
+func aggregatorSingleShot(ctx context.Context, spec AggregatorSpec, systemPrompt, userPrompt string, onOutput func(string), label string, call func(context.Context, llmcli.CallOptions) (string, error)) (string, embedded.ChatUsage, error) {
+	output, err := call(ctx, llmcli.CallOptions{
+		ModelID:      spec.ModelID,
+		WorkDir:      spec.WorkDir,
+		SystemPrompt: systemPrompt,
+		UserPrompt:   userPrompt,
+	})
+	if err != nil {
+		if onOutput != nil {
+			onOutput("⚠️ " + label + " aggregator 실패 — 로컬 폴백 사용: " + err.Error() + "\n")
+		}
+		return aggregatorEndpoint(ctx, spec.FallbackEndpoint, systemPrompt, userPrompt)
+	}
 	return output, embedded.ChatUsage{}, nil
 }
 

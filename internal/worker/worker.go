@@ -77,8 +77,8 @@ func CreateWithOptions(opts CreateOptions) (*ent.Sheep, error) {
 	if provider == "" {
 		provider = "claude"
 	}
-	if provider != "claude" && provider != "opencode" && provider != "pi" && provider != "grok" && provider != "embedded" && provider != "magi" && provider != "auto" {
-		return nil, fmt.Errorf("'%s' is not a valid provider (claude, opencode, pi, grok, embedded, magi, auto)", provider)
+	if err := sheep.ProviderValidator(sheep.Provider(provider)); err != nil {
+		return nil, fmt.Errorf("'%s' is not a valid provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)", provider)
 	}
 
 	// Create sheep
@@ -325,8 +325,8 @@ func UpdateProvider(name string, provider string) error {
 	client := db.Client()
 
 	// Validate provider
-	if provider != "claude" && provider != "opencode" && provider != "pi" && provider != "grok" && provider != "embedded" && provider != "magi" && provider != "auto" {
-		return fmt.Errorf("'%s' is not a valid provider (claude, opencode, pi, grok, embedded, magi, auto)", provider)
+	if err := sheep.ProviderValidator(sheep.Provider(provider)); err != nil {
+		return fmt.Errorf("'%s' is not a valid provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)", provider)
 	}
 
 	// Clear session ID when changing provider (different providers use different session systems).
@@ -357,6 +357,10 @@ func ProviderDisplayName(provider sheep.Provider) string {
 		return "Pi"
 	case sheep.ProviderGrok:
 		return "Grok"
+	case sheep.ProviderCodex:
+		return "Codex"
+	case sheep.ProviderAntigravity:
+		return "Antigravity"
 	case sheep.ProviderEmbedded:
 		return i18n.T().Provider.Embedded
 	case sheep.ProviderAuto:
@@ -382,6 +386,10 @@ func ProviderEmoji(provider sheep.Provider) string {
 		return "🟣" // Pi = purple
 	case sheep.ProviderGrok:
 		return "⚫" // Grok = black (xAI)
+	case sheep.ProviderCodex:
+		return "🟤" // Codex = brown
+	case sheep.ProviderAntigravity:
+		return "🟡" // Antigravity = yellow
 	case sheep.ProviderEmbedded:
 		return "🔶" // Embedded = orange diamond
 	case sheep.ProviderMagi:

@@ -9,7 +9,7 @@ import "fmt"
 //   - "opencode_cli": uses OpenCode CLI (ModelID selects an opencode model)
 //   - "grok_cli": uses Grok CLI (ModelID selects a grok model like "grok-4.5")
 type MagiProposer struct {
-	Provider     string `mapstructure:"provider" json:"provider,omitempty" yaml:"provider,omitempty"` // embedded | claude_cli | opencode_cli | grok_cli (default: embedded)
+	Provider     string `mapstructure:"provider" json:"provider,omitempty" yaml:"provider,omitempty"` // embedded | claude_cli | opencode_cli | grok_cli | codex_cli | antigravity_cli (default: embedded)
 	EndpointID   string `mapstructure:"endpoint_id" json:"endpoint_id" yaml:"endpoint_id"`           // embedded endpoint ID (when provider == "embedded")
 	ModelID      string `mapstructure:"model_id" json:"model_id,omitempty" yaml:"model_id,omitempty"` // model alias for claude_cli/opencode_cli
 	Persona      string `mapstructure:"persona" json:"persona" yaml:"persona"`                        // melchior | balthasar | casper | custom
@@ -23,7 +23,7 @@ type MagiProposer struct {
 
 // MagiAggregator selects the synthesis/judging backend.
 type MagiAggregator struct {
-	Type       string `mapstructure:"type" json:"type" yaml:"type"`                       // claude_cli | opencode_cli | grok_cli | endpoint
+	Type       string `mapstructure:"type" json:"type" yaml:"type"`                       // claude_cli | opencode_cli | grok_cli | codex_cli | antigravity_cli | endpoint
 	EndpointID string `mapstructure:"endpoint_id" json:"endpoint_id,omitempty" yaml:"endpoint_id,omitempty"` // embedded endpoint ID (when type == "endpoint")
 	ModelID    string `mapstructure:"model_id" json:"model_id,omitempty" yaml:"model_id,omitempty"`        // model alias for claude_cli/opencode_cli
 }
@@ -156,6 +156,8 @@ func ValidateMagiConfig(cfg *EmbeddedConfig) (errs []string, warnings []string) 
 			// ModelID is optional — empty means OpenCode config default.
 		case "grok_cli":
 			// ModelID is optional — empty means grok default (grok-4.5).
+		case "codex_cli", "antigravity_cli":
+			// ModelID is optional — empty means the CLI's own default.
 		default:
 			errs = append(errs, fmt.Sprintf("proposer %d: unknown provider %q", i+1, provider))
 		}
@@ -185,6 +187,8 @@ func ValidateMagiConfig(cfg *EmbeddedConfig) (errs []string, warnings []string) 
 		// valid — ModelID is optional (empty means CLI default).
 	case "grok_cli":
 		// valid — ModelID is optional (empty means grok default).
+	case "codex_cli", "antigravity_cli":
+		// valid — ModelID is optional (empty means the CLI's own default).
 	case "endpoint":
 		if m.Aggregator.EndpointID == "" {
 			warnings = append(warnings, "aggregator: no endpoint selected")

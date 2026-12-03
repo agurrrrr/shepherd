@@ -1,5 +1,5 @@
 // Package llmcli provides single-shot, no-tool invocations of the agent CLIs
-// (claude, opencode, grok, pi). It is the shared implementation behind the
+// (claude, opencode, grok, pi, codex, antigravity). It is the shared implementation behind the
 // MAGI proposers' CLI paths and internal/namegen (#638): each call spawns one
 // CLI process, feeds it a prompt, reads the final text answer, and exits — no
 // session, no resume, no MCP tools.
@@ -9,7 +9,7 @@
 // context: run inside a repository and the CLI picks up CLAUDE.md, project
 // MCP servers, and skills, which slows the call down and adds cost.
 //
-// The package is a leaf — it imports only config/envutil/procutil/grokstream —
+// The package is a leaf — it imports only config/envutil/procutil/grokstream/agentstream —
 // so magi, worker, namegen, and server can all depend on it without cycles.
 package llmcli
 
@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/agurrrrr/shepherd/internal/agentstream"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/envutil"
 	"github.com/agurrrrr/shepherd/internal/grokstream"
@@ -312,6 +313,90 @@ func PiCLI(ctx context.Context, opts CallOptions) (string, error) {
 		return "", fmt.Errorf("pi returned empty output")
 	}
 	return output, nil
+}
+
+// CodexCLI runs `codex exec --json` with the prompt on stdin. --ephemeral keeps
+// the call out of the user's session list.
+func CodexCLI(ctx context.Context, opts CallOptions) (string, error) {
+	args := []string{
+		"exec", "--json", "--ephemeral",
+		"--skip-git-repo-check", "--sandbox", "read-only",
+	}
+	if opts.ModelID != "" {
+		args = append(args, "--model", opts.ModelID)
+	}
+	args = append(args, "-")
+	return runCollected(ctx, "codex", config.GetCodexBinary(), args, joinPrompt(opts), opts, agentstream.NewCodex(false))
+}
+
+// AntigravityCLI runs `agy` in stream-json mode with the prompt on stdin.
+// Tools that need an approval are refused, because nothing approves them here.
+func AntigravityCLI(ctx context.Context, opts CallOptions) (string, error) {
+	args := []string{
+		"--input-format", "stream-json", "--output-format", "stream-json",
+		"--disable-slash-commands",
+	}
+	if opts.ModelID != "" {
+		args = append(args, "--model", opts.ModelID)
+	}
+	msg, err := json.Marshal(map[string]interface{}{
+		"event":   "user",
+		"message": map[string]string{"content": joinPrompt(opts)},
+	})
+	if err != nil {
+		return "", fmt.Errorf("antigravity prompt: %w", err)
+	}
+	return runCollected(ctx, "antigravity", config.GetAntigravityBinary(), args, string(msg)+"\n", opts, agentstream.NewAntigravity())
+}
+
+// runCollected runs one CLI whose stdout an agentstream.Collector understands
+// and returns the final answer.
+func runCollected(ctx context.Context, name, binary string, args []string, stdin string, opts CallOptions, collector agentstream.Collector) (string, error) {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir = opts.WorkDir
+	cmd.Stdin = strings.NewReader(stdin)
+	envutil.SetCleanEnv(cmd)
+	procutil.HideWindow(cmd)
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", fmt.Errorf("%s pipe: %w", name, err)
+	}
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("%s start: %w", name, err)
+	}
+
+	reader := bufio.NewReaderSize(stdout, 64*1024)
+	for {
+		line, truncated, err := procutil.ReadCappedLine(reader, procutil.DefaultMaxLineBytes)
+		if err != nil {
+			break
+		}
+		if truncated {
+			continue
+		}
+		for _, ev := range collector.Feed(line) {
+			if ev.Type == "text" && opts.OnToken != nil {
+				opts.OnToken(ev.Data)
+			}
+		}
+	}
+
+	waitErr := cmd.Wait()
+	out := collector.Outcome()
+	if out.Failed || !out.Finished {
+		if out.Error != "" {
+			return "", fmt.Errorf("%s: %s", name, out.Error)
+		}
+		if waitErr != nil {
+			return "", fmt.Errorf("%s wait: %w", name, waitErr)
+		}
+		return "", fmt.Errorf("%s exited before it finished the turn", name)
+	}
+	if out.Result == "" {
+		return "", fmt.Errorf("%s returned empty output", name)
+	}
+	return out.Result, nil
 }
 
 // parsePiAnswerLine extracts the assistant text from one pi JSON event line.

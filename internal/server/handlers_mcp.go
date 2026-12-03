@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -25,9 +26,10 @@ func (s *Server) handleMCPStatus(c *fiber.Ctx) error {
 	}
 
 	return success(c, fiber.Map{
-		"claude":   checkClaudeMCP(homeDir),
-		"opencode": checkOpenCodeMCP(homeDir),
-		"pi":       checkPiMCP(homeDir),
+		"claude":      checkClaudeMCP(homeDir),
+		"opencode":    checkOpenCodeMCP(homeDir),
+		"pi":          checkPiMCP(homeDir),
+		"antigravity": checkAntigravityMCP(homeDir),
 	})
 }
 
@@ -56,6 +58,10 @@ func (s *Server) handleMCPRegister(c *fiber.Ctx) error {
 		}
 	case "pi":
 		if err := registerPiMCP(homeDir); err != nil {
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
+	case "antigravity":
+		if err := registerAntigravityMCP(homeDir); err != nil {
 			return fail(c, fiber.StatusInternalServerError, err.Error())
 		}
 	default:
@@ -123,6 +129,77 @@ func checkOpenCodeMCP(homeDir string) mcpProviderStatus {
 
 	_, status.Registered = mcp["shepherd"]
 	return status
+}
+
+// antigravityMCPPath is the file agy reads its global MCP servers from. Codex
+// needs no entry here: the worker passes the server on the command line.
+func antigravityMCPPath(homeDir string) string {
+	return filepath.Join(homeDir, ".gemini", "config", "mcp_config.json")
+}
+
+// checkAntigravityMCP checks if shepherd is registered for the Antigravity CLI.
+func checkAntigravityMCP(homeDir string) mcpProviderStatus {
+	configPath := antigravityMCPPath(homeDir)
+	status := mcpProviderStatus{ConfigPath: configPath}
+
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			status.Error = "cannot read file: " + err.Error()
+		}
+		return status
+	}
+	status.ConfigExists = true
+
+	var cfg struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if len(bytes.TrimSpace(data)) > 0 {
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			status.Error = "invalid JSON: " + err.Error()
+			return status
+		}
+	}
+	_, status.Registered = cfg.MCPServers["shepherd"]
+	return status
+}
+
+// registerAntigravityMCP adds shepherd to agy's global MCP config and keeps
+// every other entry.
+func registerAntigravityMCP(homeDir string) error {
+	configPath := antigravityMCPPath(homeDir)
+	if err := os.MkdirAll(filepath.Dir(configPath), 0755); err != nil {
+		return fmt.Errorf("cannot create directory: %w", err)
+	}
+
+	cfg := make(map[string]interface{})
+	data, err := os.ReadFile(configPath)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("cannot read %s: %w", configPath, err)
+	}
+	if len(bytes.TrimSpace(data)) > 0 {
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return fmt.Errorf("invalid JSON in %s: %w", configPath, err)
+		}
+	}
+
+	servers, ok := cfg["mcpServers"].(map[string]interface{})
+	if !ok {
+		servers = make(map[string]interface{})
+	}
+	servers["shepherd"] = map[string]interface{}{
+		"command": "shepherd",
+		"args":    []string{"mcp"},
+		// agy stops a tool call after 180 seconds by default.
+		"timeoutSeconds": 600,
+	}
+	cfg["mcpServers"] = servers
+
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("cannot serialize config: %w", err)
+	}
+	return os.WriteFile(configPath, append(out, '\n'), 0644)
 }
 
 // registerClaudeMCP adds shepherd to ~/.claude/settings.json

@@ -80,6 +80,8 @@ func (s *Server) handleGetConfig(c *fiber.Ctx) error {
 		"provider_enabled_opencode":       config.GetBool("provider_enabled_opencode"),
 		"provider_enabled_pi":             config.GetBool("provider_enabled_pi"),
 		"provider_enabled_grok":           config.GetBool("provider_enabled_grok"),
+		"provider_enabled_antigravity":    config.GetBool("provider_enabled_antigravity"),
+		"provider_enabled_codex":          config.GetBool("provider_enabled_codex"),
 		"provider_enabled_embedded":       config.GetBool("provider_enabled_embedded"),
 		"workspace_path":                  config.GetString("workspace_path"),
 		"server_port":                     config.GetInt("server_port"),
@@ -98,6 +100,8 @@ func (s *Server) handleGetConfig(c *fiber.Ctx) error {
 		"custom_prompt_opencode":          config.GetString("custom_prompt_opencode"),
 		"custom_prompt_pi":                config.GetString("custom_prompt_pi"),
 		"custom_prompt_grok":              config.GetString("custom_prompt_grok"),
+		"custom_prompt_antigravity":       config.GetString("custom_prompt_antigravity"),
+		"custom_prompt_codex":             config.GetString("custom_prompt_codex"),
 		"opencode_compact_prompt":         config.GetBool("opencode_compact_prompt"),
 		"opencode_thinking_default":       config.GetBool("opencode_thinking_default"),
 		"opencode_thinking_proxy_enabled": config.GetBool("opencode_thinking_proxy_enabled"),
@@ -108,7 +112,11 @@ func (s *Server) handleGetConfig(c *fiber.Ctx) error {
 		"model_opencode":                  config.GetString("model_opencode"),
 		"model_pi":                        config.GetString("model_pi"),
 		"model_grok":                      config.GetString("model_grok"),
+		"model_antigravity":               config.GetString("model_antigravity"),
+		"model_codex":                     config.GetString("model_codex"),
 		"grok_path":                       config.GetString("grok_path"),
+		"antigravity_path":                config.GetString("antigravity_path"),
+		"codex_path":                      config.GetString("codex_path"),
 		"grok_background_wait":            config.GetString("grok_background_wait"),
 		"task_timeout":                    config.GetString("task_timeout"),
 		"max_upload_mb":                   config.GetMaxUploadMB(),
@@ -190,6 +198,13 @@ func modelOptionsFor(provider, defaultLabel string) ([]modelOption, bool) {
 			opts = append(opts, modelOption{ID: m.ID, Label: m.Label})
 		}
 		return opts, true
+	case "codex", "antigravity":
+		opts := []modelOption{{ID: "", Label: defaultLabel}}
+		models, _ := config.CachedCLIModels(provider)
+		for _, m := range models {
+			opts = append(opts, modelOption{ID: m.ID, Label: m.Label})
+		}
+		return opts, true
 	default: // embedded, and "auto" which folds into claude at exec time
 		opts := []modelOption{{ID: "", Label: defaultLabel}}
 		if cfg, err := config.LoadEmbeddedConfig(); err == nil {
@@ -218,15 +233,23 @@ func (s *Server) handleGetModelOptions(c *fiber.Ctx) error {
 	opencode, _ := modelOptionsFor("opencode", "OpenCode config default")
 	pi, _ := modelOptionsFor("pi", "Pi config default")
 	grok, _ := modelOptionsFor("grok", grokDefaultLabel())
+	codex, _ := modelOptionsFor("codex", "Codex default")
+	antigravity, _ := modelOptionsFor("antigravity", "Antigravity default")
+	_, codexInfo := config.CachedCLIModels("codex")
+	_, antigravityInfo := config.CachedCLIModels("antigravity")
 	embedded, _ := modelOptionsFor("embedded", "Active endpoint")
 	grokSource, grokErr, grokFetchedAt := config.GrokModelsCacheInfo()
 
 	return success(c, map[string]interface{}{
-		"claude":   claude,
-		"opencode": opencode,
-		"pi":       pi,
-		"grok":     grok,
-		"embedded": embedded,
+		"claude":           claude,
+		"opencode":         opencode,
+		"pi":               pi,
+		"grok":             grok,
+		"codex":            codex,
+		"antigravity":      antigravity,
+		"codex_info":       codexInfo,
+		"antigravity_info": antigravityInfo,
+		"embedded":         embedded,
 		"grok_info": map[string]interface{}{
 			"source":     grokSource,
 			"error":      grokErr,
@@ -271,6 +294,21 @@ func (s *Server) handleRefreshGrokModels(c *fiber.Ctx) error {
 	})
 }
 
+// POST /api/config/cli-models/:provider/refresh
+// Asks the Codex or Antigravity CLI for its models again and returns the list.
+func (s *Server) handleRefreshCLIModels(c *fiber.Ctx) error {
+	provider := c.Params("provider")
+	if !config.HasCLIModelList(provider) {
+		return fail(c, fiber.StatusBadRequest, "unknown provider: "+provider)
+	}
+	models, info := config.RefreshCLIModels(provider)
+	return success(c, map[string]interface{}{
+		"models": models,
+		"source": info.Source,
+		"error":  info.Error,
+	})
+}
+
 // GET /api/config/system-prompt-preview?sheep=<name>
 // Returns the system prompt that would be injected into task prompts,
 // so the user can inspect tool lists, task-history injection, skill summaries,
@@ -295,6 +333,8 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 		"provider_enabled_opencode":       true,
 		"provider_enabled_pi":             true,
 		"provider_enabled_grok":           true,
+		"provider_enabled_antigravity":    true,
+		"provider_enabled_codex":          true,
 		"provider_enabled_embedded":       true,
 		"workspace_path":                  true,
 		"max_sheep":                       true,
@@ -311,6 +351,8 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 		"custom_prompt_opencode":          true,
 		"custom_prompt_pi":                true,
 		"custom_prompt_grok":              true,
+		"custom_prompt_antigravity":       true,
+		"custom_prompt_codex":             true,
 		"opencode_compact_prompt":         true,
 		"opencode_thinking_default":       true,
 		"opencode_thinking_proxy_enabled": true,
@@ -321,7 +363,11 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 		"model_opencode":                  true,
 		"model_pi":                        true,
 		"model_grok":                      true,
+		"model_antigravity":               true,
+		"model_codex":                     true,
 		"grok_path":                       true,
+		"antigravity_path":                true,
+		"codex_path":                      true,
 		"grok_background_wait":            true,
 		"task_timeout":                    true,
 		"max_upload_mb":                   true,

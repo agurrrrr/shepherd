@@ -718,6 +718,10 @@ var reaskProposer = func(
 		return callOpenCodeCLI(rctx, spec, systemPrompt, userPrompt, projectPath, sheepName, onToken)
 	case ProviderGrokCLI:
 		return callGrokCLI(rctx, spec, systemPrompt, userPrompt, projectPath, sheepName, onToken)
+	case ProviderCodexCLI:
+		return callCodexCLI(rctx, spec, systemPrompt, userPrompt, projectPath, sheepName, onToken)
+	case ProviderAntigravityCLI:
+		return callAntigravityCLI(rctx, spec, systemPrompt, userPrompt, projectPath, sheepName, onToken)
 	}
 
 	// Embedded: one tools-off chat turn — no mini agent loop, no nudge.
@@ -1016,6 +1020,10 @@ func RunProposers(ctx context.Context, opts RunProposersOptions) []ProposerResul
 				content, usage, err = callOpenCodeCLI(callCtx, sp, systemPrompt, userPrompt, opts.ProjectPath, perSlotSheepName, tokenCb)
 			case ProviderGrokCLI:
 				content, usage, err = callGrokCLI(callCtx, sp, systemPrompt, userPrompt, opts.ProjectPath, perSlotSheepName, tokenCb)
+			case ProviderCodexCLI:
+				content, usage, err = callCodexCLI(callCtx, sp, systemPrompt, userPrompt, opts.ProjectPath, perSlotSheepName, tokenCb)
+			case ProviderAntigravityCLI:
+				content, usage, err = callAntigravityCLI(callCtx, sp, systemPrompt, userPrompt, opts.ProjectPath, perSlotSheepName, tokenCb)
 			default: // ProviderEmbedded
 				// Compute max tokens: ContextTokens / 4 (same rule as the
 				// embedded agent loop). Fall back to DefaultContextTokens.
@@ -1230,6 +1238,28 @@ func callOpenCodeCLI(ctx context.Context, spec ProposerSpec, systemPrompt, userP
 
 func callGrokCLI(ctx context.Context, spec ProposerSpec, systemPrompt, userPrompt, workDir, sheepName string, onToken func(string)) (string, embedded.ChatUsage, error) {
 	out, err := llmcli.GrokCLI(ctx, llmcli.CallOptions{
+		ModelID:      spec.ModelID,
+		WorkDir:      workDir,
+		SystemPrompt: systemPrompt + browserSessionDirective(sheepName),
+		UserPrompt:   userPrompt,
+		OnToken:      onToken,
+	})
+	return out, embedded.ChatUsage{}, err
+}
+
+func callCodexCLI(ctx context.Context, spec ProposerSpec, systemPrompt, userPrompt, workDir, sheepName string, onToken func(string)) (string, embedded.ChatUsage, error) {
+	out, err := llmcli.CodexCLI(ctx, llmcli.CallOptions{
+		ModelID:      spec.ModelID,
+		WorkDir:      workDir,
+		SystemPrompt: systemPrompt + browserSessionDirective(sheepName),
+		UserPrompt:   userPrompt,
+		OnToken:      onToken,
+	})
+	return out, embedded.ChatUsage{}, err
+}
+
+func callAntigravityCLI(ctx context.Context, spec ProposerSpec, systemPrompt, userPrompt, workDir, sheepName string, onToken func(string)) (string, embedded.ChatUsage, error) {
+	out, err := llmcli.AntigravityCLI(ctx, llmcli.CallOptions{
 		ModelID:      spec.ModelID,
 		WorkDir:      workDir,
 		SystemPrompt: systemPrompt + browserSessionDirective(sheepName),

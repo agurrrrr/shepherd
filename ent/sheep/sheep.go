@@ -141,13 +141,15 @@ const DefaultProvider = ProviderClaude
 
 // Provider values.
 const (
-	ProviderClaude   Provider = "claude"
-	ProviderOpencode Provider = "opencode"
-	ProviderPi       Provider = "pi"
-	ProviderGrok     Provider = "grok"
-	ProviderEmbedded Provider = "embedded"
-	ProviderMagi     Provider = "magi"
-	ProviderAuto     Provider = "auto"
+	ProviderClaude      Provider = "claude"
+	ProviderOpencode    Provider = "opencode"
+	ProviderPi          Provider = "pi"
+	ProviderGrok        Provider = "grok"
+	ProviderCodex       Provider = "codex"
+	ProviderAntigravity Provider = "antigravity"
+	ProviderEmbedded    Provider = "embedded"
+	ProviderMagi        Provider = "magi"
+	ProviderAuto        Provider = "auto"
 )
 
 func (pr Provider) String() string {
@@ -157,7 +159,7 @@ func (pr Provider) String() string {
 // ProviderValidator is a validator for the "provider" field enum values. It is called by the builders before save.
 func ProviderValidator(pr Provider) error {
 	switch pr {
-	case ProviderClaude, ProviderOpencode, ProviderPi, ProviderGrok, ProviderEmbedded, ProviderMagi, ProviderAuto:
+	case ProviderClaude, ProviderOpencode, ProviderPi, ProviderGrok, ProviderCodex, ProviderAntigravity, ProviderEmbedded, ProviderMagi, ProviderAuto:
 		return nil
 	default:
 		return fmt.Errorf("sheep: invalid enum value for provider field: %q", pr)

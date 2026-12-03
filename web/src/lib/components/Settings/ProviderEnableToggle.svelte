@@ -1,9 +1,9 @@
 <script>
 	import { t } from '$lib/i18n/index.js';
 
-	/** @type {{ claude: boolean, opencode: boolean, pi: boolean, grok: boolean, embedded: boolean, magi: boolean }} */
+	/** @type {{ claude: boolean, opencode: boolean, pi: boolean, grok: boolean, codex: boolean, antigravity: boolean, embedded: boolean, magi: boolean }} */
 	export let providerEnabled;
-	/** @type {'claude' | 'opencode' | 'pi' | 'grok' | 'embedded' | 'magi'} */
+	/** @type {'claude' | 'opencode' | 'pi' | 'grok' | 'codex' | 'antigravity' | 'embedded' | 'magi'} */
 	export let provider;
 	/** @type {string} 예: '🟠 Claude' */
 	export let label;

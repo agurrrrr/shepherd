@@ -27,6 +27,8 @@
 		<option value="opencode">OpenCode</option>
 		<option value="pi">Pi</option>
 		<option value="grok">Grok</option>
+		<option value="codex">Codex</option>
+		<option value="antigravity">Antigravity</option>
 		<option value="embedded">{$t('commonSettings.providerEmbeddedOption')}</option>
 		<option value="auto">Auto</option>
 	</select>

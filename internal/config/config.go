@@ -195,7 +195,7 @@ func Init() error {
 
 	// rate limit 핸드오프 (#674). 양이 rate limit에 걸렸을 때 백오프 재시도 대신
 	// 지정 프로바이더·모델로 즉시 이어 실행하는 후속 작업을 만든다.
-	//   limit_handoff_provider : 대상 프로바이더 (claude/opencode/pi/grok/
+	//   limit_handoff_provider : 대상 프로바이더 (claude/opencode/pi/grok/codex/antigravity/
 	//                            embedded/magi). 빈 문자열이면 기능 꺼짐(기본값).
 	//   limit_handoff_model    : 대상 프로바이더에서 쓸 모델 ID. embedded는
 	//                            endpoint ID. 빈 문자열이면 대상 프로바이더의
@@ -209,12 +209,14 @@ func Init() error {
 	viper.SetDefault("provider_enabled_opencode", true)
 	viper.SetDefault("provider_enabled_pi", true)
 	viper.SetDefault("provider_enabled_grok", true)
+	viper.SetDefault("provider_enabled_codex", true)
+	viper.SetDefault("provider_enabled_antigravity", true)
 	viper.SetDefault("provider_enabled_embedded", true)
 	viper.SetDefault("provider_enabled_magi", true)
 
 	// LLM sheep naming (#638). 켜면 프로젝트 등록 시 담당 양 이름을 LLM이 짓는다.
 	//   sheep_name_llm_enabled  : 스위치. 꺼지면 이름 풀(names.GetNext)만 쓴다.
-	//   sheep_name_llm_provider : claude/opencode/pi/grok/embedded 중 하나.
+	//   sheep_name_llm_provider : claude/opencode/pi/grok/codex/antigravity/embedded 중 하나.
 	//                             magi는 단일 모델이 없고 auto는 실행 시 claude로
 	//                             바뀌므로 선택지가 아니다.
 	//   sheep_name_llm_model    : 비우면 model_<provider> 기본값. embedded는
@@ -231,6 +233,8 @@ func Init() error {
 	viper.SetDefault("custom_prompt_opencode", "")
 	viper.SetDefault("custom_prompt_pi", "")
 	viper.SetDefault("custom_prompt_grok", "")
+	viper.SetDefault("custom_prompt_codex", "")
+	viper.SetDefault("custom_prompt_antigravity", "")
 
 	// 양 개인 기억 (sheep memory) — 프로젝트와 무관하게 양 이름 단위로 누적된다.
 	// 저장 위치는 ~/.shepherd/sheep/<sheep_name>/ (CLI 중립).
@@ -262,7 +266,11 @@ func Init() error {
 	viper.SetDefault("model_opencode", "")
 	viper.SetDefault("model_pi", "")
 	viper.SetDefault("model_grok", "")
-	viper.SetDefault("grok_path", "") // empty = auto-detect (GROK_PATH env, PATH, common locations)
+	viper.SetDefault("model_codex", "")
+	viper.SetDefault("model_antigravity", "")
+	viper.SetDefault("codex_path", "")       // empty = auto-detect
+	viper.SetDefault("antigravity_path", "") // empty = auto-detect
+	viper.SetDefault("grok_path", "")        // empty = auto-detect (GROK_PATH env, PATH, common locations)
 
 	// 임베디드 (in-process 로컬 LLM) 프로바이더
 	viper.SetDefault("embedded_active_id", "")
@@ -774,7 +782,7 @@ func IsProviderEnabled(provider string) bool {
 	// grok was missing from this list until #593: the settings page rendered an
 	// Off badge for it and PATCH /api/config stored provider_enabled_grok=false,
 	// yet execution never checked the flag — so "disabled" was cosmetic.
-	case "claude", "opencode", "pi", "grok", "embedded", "magi":
+	case "claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi":
 		return GetBool("provider_enabled_" + p)
 	default:
 		return true
@@ -785,7 +793,7 @@ func IsProviderEnabled(provider string) bool {
 // (#675). It trims surrounding spaces, lowercases, and folds the runtime alias
 // "auto" into "claude" (the same fold ExecuteInteractive performs). Empty input
 // is valid and returns "" — that means the handoff feature is off. Any other
-// value must be one of the six executable providers; unknown names are
+// value must be one of the executable providers; unknown names are
 // rejected so a typo cannot silently disable the feature after a save.
 func NormalizeHandoffProvider(raw string) (string, error) {
 	p := strings.ToLower(strings.TrimSpace(raw))
@@ -796,10 +804,10 @@ func NormalizeHandoffProvider(raw string) (string, error) {
 		return "", nil
 	}
 	switch p {
-	case "claude", "opencode", "pi", "grok", "embedded", "magi":
+	case "claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi":
 		return p, nil
 	default:
-		return "", fmt.Errorf("unknown limit_handoff_provider %q: want one of claude, opencode, pi, grok, embedded, magi (or empty to disable)", raw)
+		return "", fmt.Errorf("unknown limit_handoff_provider %q: want one of claude, opencode, pi, grok, codex, antigravity, embedded, magi (or empty to disable)", raw)
 	}
 }
 

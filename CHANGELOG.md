@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Two new providers: `codex` (OpenAI Codex CLI) and `antigravity` (Google Antigravity CLI, `agy`). Both work for sheep, rate-limit handoff, the shepherd, sheep naming, and MAGI (`codex_cli`, `antigravity_cli`). Sign in with `codex login` or `agy` on the daemon host first. Codex tasks get the Shepherd MCP tools automatically; for Antigravity, press Register in Settings → Common → MCP
+
+### Fixed
+- The Shepherd MCP server answered notifications such as `notifications/initialized` with an error. JSON-RPC forbids that, and the Antigravity CLI then hid all Shepherd tools from its model
+- The MCP registration section in Settings → Common showed "Loading..." forever
+
 ## [0.4.2] - 2026-11-19
 
 ### Added
