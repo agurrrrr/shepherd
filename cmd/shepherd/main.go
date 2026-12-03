@@ -1920,39 +1920,6 @@ func bareTaskRef(input string) int {
 	return 0
 }
 
-// extractTaskID extracts task ID from input like "#10", "task 10", "10번", "작업 10"
-func extractTaskID(input string) int {
-	// #number pattern
-	re := regexp.MustCompile(`#(\d+)`)
-	if matches := re.FindStringSubmatch(input); len(matches) > 1 {
-		id, _ := strconv.Atoi(matches[1])
-		return id
-	}
-
-	// "task N" pattern (English)
-	re = regexp.MustCompile(`(?i)task\s*(\d+)`)
-	if matches := re.FindStringSubmatch(input); len(matches) > 1 {
-		id, _ := strconv.Atoi(matches[1])
-		return id
-	}
-
-	// "작업 N" pattern (Korean)
-	re = regexp.MustCompile(`작업\s*(\d+)`)
-	if matches := re.FindStringSubmatch(input); len(matches) > 1 {
-		id, _ := strconv.Atoi(matches[1])
-		return id
-	}
-
-	// "N번" pattern (Korean counter)
-	re = regexp.MustCompile(`(\d+)\s*번`)
-	if matches := re.FindStringSubmatch(input); len(matches) > 1 {
-		id, _ := strconv.Atoi(matches[1])
-		return id
-	}
-
-	return 0
-}
-
 // printTaskDetail prints detailed information about a specific task.
 func printTaskDetail(taskID int) {
 	fmt.Println()
@@ -2375,7 +2342,6 @@ var browserSheepName string
 var browserPageName string
 var browserHeadless bool
 var browserSelector string
-var browserTimeout int
 
 var browserOpenCmd = &cobra.Command{
 	Use:   "open <url>",

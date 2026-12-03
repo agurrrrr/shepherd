@@ -415,14 +415,6 @@ func Save() error {
 	return viper.WriteConfigAs(configFile)
 }
 
-func Load() (*Config, error) {
-	var cfg Config
-	if err := viper.Unmarshal(&cfg); err != nil {
-		return nil, err
-	}
-	return &cfg, nil
-}
-
 // GetTaskTimeout returns the configured per-task execution timeout.
 // A return value of 0 means unlimited — callers should use a context without a
 // deadline (still cancellable). Sentinel strings for unlimited: "0", "-1",
@@ -1552,17 +1544,6 @@ func FormatEndpointCatalog(endpoints []EmbeddedEndpoint) string {
 	return sb.String()
 }
 
-// FormatEnabledEndpointCatalog loads enabled endpoints and formats them.
-// On load error it returns a short diagnostic string (never panics).
-// Prefer FormatSubagentEndpointCatalog for spawn_subagents prompts.
-func FormatEnabledEndpointCatalog() string {
-	eps, err := ListEnabledEndpoints()
-	if err != nil {
-		return fmt.Sprintf("(failed to load endpoints: %v)", err)
-	}
-	return FormatEndpointCatalog(eps)
-}
-
 // FormatSubagentEndpointCatalog loads subagent-capable endpoints and formats them.
 // On load error it returns a short diagnostic string (never panics).
 func FormatSubagentEndpointCatalog() string {
@@ -1640,10 +1621,4 @@ func GetActiveEmbeddedEndpoint() (*EmbeddedEndpoint, error) {
 	}
 
 	return nil, nil
-}
-
-// SetActiveEmbeddedEndpoint sets the active embedded endpoint ID.
-func SetActiveEmbeddedEndpoint(id string) error {
-	viper.Set("embedded_active_id", id)
-	return viper.WriteConfigAs(configFile)
 }

@@ -41,13 +41,6 @@ type AddResult struct {
 	NameFallbackReason string
 }
 
-// Add creates a new project and automatically assigns an available sheep.
-// If no sheep is available, a new one will be created.
-func Add(name, path, description string) (*ent.Project, error) {
-	result := AddWithResult(name, path, description)
-	return result.Project, nil
-}
-
 // AddWithResult creates a new project and returns detailed result including sheep assignment info.
 func AddWithResult(name, path, description string) *AddResult {
 	ctx := context.Background()
@@ -423,19 +416,6 @@ func UnassignSheep(projectName string) error {
 	}
 
 	return nil
-}
-
-// Count returns the number of projects.
-func Count() (int, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	count, err := client.Project.Query().Count(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to count projects: %w", err)
-	}
-
-	return count, nil
 }
 
 // GetByPath returns the project name for the given absolute path.

@@ -1092,18 +1092,3 @@ func T() *Messages {
 	}
 	return current
 }
-
-// SetLanguage changes the language at runtime.
-func SetLanguage(lang string) {
-	Init(lang)
-}
-
-// CurrentLanguage returns the current language code.
-func CurrentLanguage() Language {
-	mu.RLock()
-	defer mu.RUnlock()
-	if current == en {
-		return LangEn
-	}
-	return LangKo
-}

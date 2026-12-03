@@ -285,15 +285,6 @@ func responsesEventToStream(data []byte) (*StreamEvent, error) {
 	return out, nil
 }
 
-// responsesResponse is the non-streaming response body.
-type responsesResponse struct {
-	ID     string          `json:"id"`
-	Model  string          `json:"model"`
-	Status string          `json:"status"`
-	Output []responsesItem `json:"output"`
-	Usage  *responsesUsage `json:"usage"`
-}
-
 type responsesOutputContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -16,15 +15,15 @@ import (
 
 // mcpServerReq is the request body for creating/updating an MCP server.
 type mcpServerReq struct {
-	Name      string `json:"name"`
-	Label     string `json:"label"`
+	Name        string `json:"name"`
+	Label       string `json:"label"`
 	Description string `json:"description"`
-	Transport string `json:"transport"` // stdio, sse, http
-	Command   string `json:"command"`
-	Args      string `json:"args"`      // JSON array string
-	URL       string `json:"url"`
-	Env       string `json:"env"`       // JSON object string
-	Enabled   *bool  `json:"enabled"`
+	Transport   string `json:"transport"` // stdio, sse, http
+	Command     string `json:"command"`
+	Args        string `json:"args"` // JSON array string
+	URL         string `json:"url"`
+	Env         string `json:"env"` // JSON object string
+	Enabled     *bool  `json:"enabled"`
 }
 
 // mcpServerResp is the response body for an MCP server.
@@ -353,12 +352,4 @@ func getProjectActiveMCPServers(projectName string) ([]*ent.MCPServer, error) {
 	}
 
 	return active, nil
-}
-
-// validateJSON validates that a string is valid JSON (for args/env fields).
-func validateJSON(s string) error {
-	if s == "" {
-		return nil
-	}
-	return json.Unmarshal([]byte(s), &struct{}{})
 }

@@ -24,11 +24,6 @@ type Session struct {
 	Debug       *DebugState
 }
 
-// GetBrowser returns the browser instance.
-func (s *Session) GetBrowser() *rod.Browser {
-	return s.browser
-}
-
 // GetPage returns a page by name (empty string returns the default page).
 func (s *Session) GetPage(name string) *rod.Page {
 	s.mu.RLock()
@@ -144,18 +139,6 @@ func (s *Session) ListPages() []PageInfo {
 		infos = append(infos, info)
 	}
 	return infos
-}
-
-// SetDefaultPage sets the default page.
-func (s *Session) SetDefaultPage(name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if _, ok := s.pages[name]; !ok {
-		return fmt.Errorf("page '%s' not found", name)
-	}
-	s.defaultPage = name
-	return nil
 }
 
 // IsAlive reports whether the underlying browser is still reachable. A

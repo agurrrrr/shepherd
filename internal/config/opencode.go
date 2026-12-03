@@ -11,11 +11,12 @@ import (
 	"regexp"
 	"sync"
 
-	"github.com/agurrrrr/shepherd/internal/procutil"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/agurrrrr/shepherd/internal/procutil"
 
 	"gopkg.in/yaml.v3"
 )
@@ -116,34 +117,6 @@ func parseLegacyConfig(data []byte) (*OpenCodeConfig, error) {
 	}
 
 	return cfg, nil
-}
-
-// SaveOpenCodeConfig saves OpenCode configuration
-func SaveOpenCodeConfig(config *OpenCodeConfig) error {
-	configPath := OpenCodeConfigPath()
-
-	dir := filepath.Dir(configPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	data, err := yaml.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(configPath, data, 0644)
-}
-
-// OpenCodeConfigExists checks if OpenCode config file exists
-func OpenCodeConfigExists() bool {
-	_, err := os.Stat(OpenCodeConfigPath())
-	if err == nil {
-		return true
-	}
-	// Also check legacy path
-	_, err = os.Stat(legacyConfigPath())
-	return err == nil
 }
 
 // OpenCodeNativeConfigPaths returns all possible paths to OpenCode's native config.json.
@@ -545,9 +518,3 @@ func DetectOpenCodeModel() string {
 
 // Backward compatibility aliases
 type LocalLLMConfig = OpenCodeConfig
-
-func LoadLocalLLMConfig() (*OpenCodeConfig, error) { return LoadOpenCodeConfig() }
-func LocalLLMConfigPath() string                   { return OpenCodeConfigPath() }
-func LocalLLMConfigExists() bool                   { return OpenCodeConfigExists() }
-func DefaultLocalLLMConfig() *OpenCodeConfig       { return DefaultOpenCodeConfig() }
-func SaveLocalLLMConfig(c *OpenCodeConfig) error   { return SaveOpenCodeConfig(c) }

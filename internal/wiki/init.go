@@ -92,24 +92,3 @@ func WikiInitialized(projectName string) bool {
 	}
 	return len(pages) > 0
 }
-
-// InitializeWikiFromFileSystem initializes wiki pages from existing .md files
-// in the project's wiki directory, without creating default templates.
-func InitializeWikiFromFileSystem(projectName string) error {
-	if projectName == "" {
-		return fmt.Errorf("project name is required")
-	}
-
-	wikiDir := WikiDir(projectName)
-	if _, err := os.Stat(wikiDir); os.IsNotExist(err) {
-		return nil
-	}
-
-	// Sync existing files from disk to DB
-	if err := SyncFromDisk(projectName); err != nil {
-		return fmt.Errorf("failed to sync wiki from disk: %w", err)
-	}
-
-	_ = GenerateIndex(projectName)
-	return nil
-}

@@ -1,12 +1,10 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -16,7 +14,6 @@ import (
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/db"
-	"github.com/agurrrrr/shepherd/internal/envutil"
 )
 
 const (
@@ -39,196 +36,6 @@ func DefaultExecuteOptions() ExecuteOptions {
 		Timeout:    config.GetTaskTimeout(),
 		MaxRetries: MaxRetries,
 	}
-}
-
-// Execute runs Claude Code CLI with the given prompt for the specified sheep.
-// It uses the sheep's assigned project directory as the working directory.
-// If the sheep has a session ID, it resumes the previous session.
-func Execute(sheepName, prompt string) (*ExecuteResult, error) {
-	return ExecuteWithOptions(sheepName, prompt, DefaultExecuteOptions())
-}
-
-// ExecuteWithOptions runs Claude Code CLI with custom options.
-func ExecuteWithOptions(sheepName, prompt string, opts ExecuteOptions) (*ExecuteResult, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	// Look up the sheep
-	s, err := client.Sheep.Query().
-		Where(sheep.Name(sheepName)).
-		WithProject().
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, fmt.Errorf("'%s' not found", sheepName)
-		}
-		return nil, fmt.Errorf("failed to query sheep: %w", err)
-	}
-
-	// Check project assignment
-	proj, err := s.Edges.ProjectOrErr()
-	if err != nil {
-		return nil, fmt.Errorf("no project assigned to '%s'", sheepName)
-	}
-
-	// Change status to working
-	_, err = client.Sheep.Update().
-		Where(sheep.Name(sheepName)).
-		SetStatus(sheep.StatusWorking).
-		Save(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to change status: %w", err)
-	}
-
-	// Honor session_reuse (same contract as ExecuteInteractive). Without this
-	// check, a sheep with session_reuse:false still passed --resume and could
-	// fail with a stale-session error that stuck the whole project queue
-	// (see #7630 / #7633).
-	sessionID := s.SessionID
-	if !config.GetBool("session_reuse") {
-		sessionID = ""
-	}
-
-	// Execute Claude Code (with retries)
-	var result *ExecuteResult
-	var lastErr error
-
-	for attempt := 0; attempt <= opts.MaxRetries; attempt++ {
-		if attempt > 0 {
-			time.Sleep(RetryDelay)
-		}
-
-		result, lastErr = executeClaudeCodeWithTimeout(proj.Path, sessionID, prompt, opts.Timeout)
-		if lastErr == nil {
-			break
-		}
-
-		// Don't retry on timeout/cancel. executeClaudeCodeWithTimeout uses its
-		// own deadline context; the Execute ctx is Background and never
-		// cancels, so checking ctx.Err() here was dead code (#7646).
-		if isNonRetryableExecuteError(lastErr) {
-			break
-		}
-	}
-
-	if lastErr != nil {
-		// Return to idle — never sticky-error. A single Execute failure used to
-		// set StatusError permanently; the queue processor only dispatches idle
-		// sheep, so the project's pending tasks stalled forever (#7630). Circuit
-		// breaker (consecutive_failures) is the durable pause gate; sticky
-		// StatusError was a second, inconsistent gate. Mirror ExecuteInteractive.
-		updateQuery := client.Sheep.Update().
-			Where(sheep.Name(sheepName)).
-			SetStatus(sheep.StatusIdle)
-		// Clear a dead session so the next run does not --resume the same ID.
-		if isStaleSessionError(lastErr.Error()) {
-			updateQuery = updateQuery.ClearSessionID()
-		}
-		if _, saveErr := updateQuery.Save(ctx); saveErr != nil {
-			log.Printf("[worker] failed to restore sheep %s to idle after Execute error: %v", sheepName, saveErr)
-		}
-		return nil, lastErr
-	}
-
-	// Save session ID and restore status
-	updateQuery := client.Sheep.Update().
-		Where(sheep.Name(sheepName)).
-		SetStatus(sheep.StatusIdle)
-
-	if result.SessionID != "" {
-		updateQuery = updateQuery.SetSessionID(result.SessionID)
-	}
-
-	_, err = updateQuery.Save(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to save session ID: %w", err)
-	}
-
-	return result, nil
-}
-
-// executeClaudeCodeWithTimeout runs the claude CLI command with timeout.
-// A non-positive timeout disables the deadline (the run still inherits
-// cancellation from the parent context indirectly via cmd.Run returning).
-func executeClaudeCodeWithTimeout(projectPath, sessionID, prompt string, timeout time.Duration) (*ExecuteResult, error) {
-	var (
-		ctx    context.Context
-		cancel context.CancelFunc
-	)
-	if timeout > 0 {
-		ctx, cancel = context.WithTimeout(context.Background(), timeout)
-	} else {
-		ctx, cancel = context.WithCancel(context.Background())
-	}
-	defer cancel()
-
-	args := []string{
-		"--print",
-		"--output-format", "json",
-	}
-	// Legacy Execute path: no per-task model exists here, so pass "" and keep
-	// reading only the global model_claude config (#594 changed the signature).
-	args = append(args, claudeModelArgs("")...)
-
-	// Auto-approve mode
-	if config.GetBool("auto_approve") {
-		args = append(args, "--dangerously-skip-permissions")
-	}
-
-	// Resume session (with specific session ID)
-	if sessionID != "" {
-		args = append(args, "--resume", sessionID)
-	}
-
-	cmd := exec.CommandContext(ctx, "claude", args...)
-	cmd.Dir = projectPath
-	cmd.Stdin = strings.NewReader(prompt)
-	envutil.SetCleanEnv(cmd)
-	setProcessGroup(cmd)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		// Check for timeout
-		if ctx.Err() == context.DeadlineExceeded {
-			return nil, fmt.Errorf("execution timeout (exceeded %v)", timeout)
-		}
-		// Include error message from stderr if available
-		errMsg := strings.TrimSpace(stderr.String())
-		if errMsg != "" {
-			return nil, fmt.Errorf("Claude Code execution failed: %s", errMsg)
-		}
-		return nil, fmt.Errorf("Claude Code execution failed: %w", err)
-	}
-
-	// Parse JSON output
-	result, err := ParseClaudeOutput(stdout.Bytes())
-	if err != nil {
-		return nil, err
-	}
-
-	return result, nil
-}
-
-// ClearSession clears the session ID for the specified sheep.
-func ClearSession(sheepName string) error {
-	ctx := context.Background()
-	client := db.Client()
-
-	count, err := client.Sheep.Update().
-		Where(sheep.Name(sheepName)).
-		ClearSessionID().
-		Save(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to clear session ID: %w", err)
-	}
-	if count == 0 {
-		return fmt.Errorf("'%s' not found", sheepName)
-	}
-
-	return nil
 }
 
 // ResetOptions controls optional side-effects of Reset.
@@ -424,4 +231,3 @@ func RecoverStuckSheep() (int, error) {
 
 	return count, nil
 }
-

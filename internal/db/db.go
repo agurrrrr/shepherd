@@ -119,11 +119,6 @@ func RawDB() *sql.DB {
 	return rawDB
 }
 
-// Path returns the on-disk path of the SQLite database.
-func Path() string {
-	return dbPath
-}
-
 // Close closes the database connection.
 func Close() error {
 	if readClient != nil && readClient != client {

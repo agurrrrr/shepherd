@@ -13,8 +13,6 @@ import (
 	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/text"
 )
 
 type ExportOptions struct {
@@ -445,54 +443,4 @@ func importFromDirectory(opts ImportOptions) error {
 		fmt.Printf("\nImport complete: %d imported, %d updated, %d skipped\n", imported, updated, skipped)
 	}
 	return nil
-}
-
-// MarkdownToHTML converts markdown text to HTML using goldmark.
-func MarkdownToHTML(mdContent string) (string, error) {
-	md := goldmark.New()
-	var buf bytes.Buffer
-	if err := md.Convert([]byte(mdContent), &buf); err != nil {
-		return "", fmt.Errorf("failed to convert markdown to html: %w", err)
-	}
-	return buf.String(), nil
-}
-
-// ExtractHeadings extracts markdown headings for TOC generation.
-func ExtractHeadings(mdContent string) []Heading {
-	md := goldmark.New()
-	reader := text.NewReader([]byte(mdContent))
-	doc := md.Parser().Parse(reader)
-
-	var headings []Heading
-	walkAST(doc, func(n ast.Node) {
-		if h, ok := n.(*ast.Heading); ok {
-			var text strings.Builder
-			walkText(h, &text)
-			headings = append(headings, Heading{
-				Level: int(h.Level),
-				Text:  text.String(),
-			})
-		}
-	})
-
-	return headings
-}
-
-// walkAST recursively walks an AST node tree, calling fn for each node.
-func walkAST(node ast.Node, fn func(ast.Node)) {
-	fn(node)
-	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-		walkAST(child, fn)
-	}
-}
-
-// walkText recursively extracts text content from an AST node.
-func walkText(node ast.Node, buf *strings.Builder) {
-	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-		if s, ok := child.(*ast.Text); ok {
-			buf.Write(s.Text(nil))
-		} else {
-			walkText(child, buf)
-		}
-	}
 }

@@ -131,23 +131,6 @@ func ListAll() ([]*ent.Skill, error) {
 	return skills, nil
 }
 
-// ListGlobal returns only global-scope skills.
-func ListGlobal() ([]*ent.Skill, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	skills, err := client.Skill.Query().
-		Where(skill.ScopeEQ(skill.ScopeGlobal)).
-		WithProject().
-		Order(ent.Desc(skill.FieldCreatedAt)).
-		All(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list global skills: %w", err)
-	}
-
-	return skills, nil
-}
-
 // ListByProject returns skills for the given project.
 func ListByProject(projectName string) ([]*ent.Skill, error) {
 	ctx := context.Background()

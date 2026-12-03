@@ -1242,11 +1242,6 @@ func IsCancelledError(err error) bool {
 	return err.Error() == "task was cancelled"
 }
 
-// buildPromptWithGuide adds MCP tool usage guide and recent task context to the prompt.
-func buildPromptWithGuide(prompt string) string {
-	return buildPromptWithContext("", prompt, 0)
-}
-
 // claudeModelArgs returns ["--model", "<name>"] for the Claude invocation. An
 // explicit per-task override (#594, opts.Model — e.g. the shepherd_model set on
 // a shepherd task) takes highest priority; otherwise the global model_claude
@@ -1603,69 +1598,6 @@ func getRecentTaskContext(sheepName string) string {
 		if t.Error != "" {
 			sb.WriteString(fmt.Sprintf("  Error: %s\n", truncateStr(t.Error, 200)))
 		}
-	}
-	return sb.String()
-}
-
-// getRecentTaskContextCompact returns minimal recent task history (last 1 only) for compact prompts.
-func getRecentTaskContextCompact(sheepName string) string {
-	bgCtx := context.Background()
-	client := db.Client()
-
-	s, err := client.Sheep.Query().
-		Where(sheep.Name(sheepName)).
-		WithProject().
-		Only(bgCtx)
-	if err != nil {
-		return ""
-	}
-
-	var tasks []*ent.Task
-	if s.Edges.Project != nil {
-		tasks, _ = client.Task.Query().
-			Where(
-				task.HasProjectWith(entProject.ID(s.Edges.Project.ID)),
-				task.StatusIn(task.StatusCompleted, task.StatusFailed),
-			).
-			Order(ent.Desc(task.FieldCompletedAt)).
-			Limit(1).
-			All(bgCtx)
-	}
-
-	if len(tasks) == 0 {
-		return ""
-	}
-
-	var sb strings.Builder
-	sb.WriteString("[Recent Task]\n")
-	t := tasks[0]
-	status := "completed"
-	if t.Status == task.StatusFailed {
-		status = "failed"
-	}
-	sb.WriteString(fmt.Sprintf("- #%d [%s] %s\n", t.ID, status, truncateStr(t.Prompt, 60)))
-	if t.Summary != "" {
-		sb.WriteString(fmt.Sprintf("  Result: %s\n", truncateStr(t.Summary, 100)))
-	}
-	return sb.String()
-}
-
-// getProjectSkills returns formatted skill content for prompt injection (full version).
-func getProjectSkills(sheepName string) string {
-	skills := getSkillsForSheep(sheepName)
-	if len(skills) == 0 {
-		return ""
-	}
-
-	var sb strings.Builder
-	sb.WriteString("[Project Skills - Follow these instructions when applicable]\n")
-	for _, sk := range skills {
-		sb.WriteString(fmt.Sprintf("## %s\n", sk.Name))
-		if sk.Description != "" {
-			sb.WriteString(fmt.Sprintf("(%s)\n", sk.Description))
-		}
-		sb.WriteString(sk.Content)
-		sb.WriteString("\n\n")
 	}
 	return sb.String()
 }

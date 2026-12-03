@@ -337,52 +337,6 @@ func findAndReplace(content, pattern, replacement string) (string, error) {
 	return content[:loc[0]] + re.ReplaceAllString(content[loc[0]:loc[1]], replacement) + content[loc[1]:], nil
 }
 
-// GetPageContent retrieves just the content of a wiki page for editing purposes.
-func GetPageContent(projectName, slug string) (string, error) {
-	page, err := GetPage(projectName, slug)
-	if err != nil {
-		return "", err
-	}
-	return page.Content, nil
-}
-
-// LineCount returns the number of lines in a wiki page.
-func LineCount(projectName, slug string) (int, error) {
-	content, err := GetPageContent(projectName, slug)
-	if err != nil {
-		return 0, err
-	}
-	return strings.Count(content, "\n") + 1, nil
-}
-
-// SearchPages searches for text across all wiki pages in a project.
-// Deprecated: Use SearchPagesAdvanced instead for advanced options.
-func SearchPages(projectName string, query string) ([]WikiSearchResult, error) {
-	results, err := SearchPagesAdvanced(projectName, SearchOptions{
-		Query:           query,
-		CaseInsensitive: true,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	var legacyResults []WikiSearchResult
-	for _, r := range results {
-		for _, m := range r.Matches {
-			if m.LineNum > 0 {
-				legacyResults = append(legacyResults, WikiSearchResult{
-					Slug:    r.Slug,
-					Title:   r.Title,
-					LineNum: m.LineNum,
-					Line:    m.Line,
-				})
-			}
-		}
-	}
-
-	return legacyResults, nil
-}
-
 // WikiSearchResult represents a single search result.
 type WikiSearchResult struct {
 	Slug    string

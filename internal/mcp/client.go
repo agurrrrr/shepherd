@@ -8,10 +8,11 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/agurrrrr/shepherd/internal/procutil"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/agurrrrr/shepherd/internal/procutil"
 
 	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/internal/config"
@@ -137,14 +138,6 @@ func (s *ExternalMCPServer) isAlive() bool {
 	return !s.dead
 }
 
-// respawnLocked restarts the server process if it has died. The caller must
-// hold no locks; the manager-level lock serializes respawns.
-func (s *ExternalMCPServer) respawnLocked() (*ExternalMCPServer, error) {
-	// Close the old connection (best-effort; process may already be dead).
-	_ = s.Close()
-	return NewExternalMCPServer(s.serverInfo)
-}
-
 // CallTool calls a tool on this external MCP server and returns the text result.
 // ToolImage is an image content block returned by an MCP tool call (e.g. a
 // screenshot from mobile_take_screenshot). The embedded loop surfaces it to a
@@ -153,13 +146,6 @@ func (s *ExternalMCPServer) respawnLocked() (*ExternalMCPServer, error) {
 type ToolImage struct {
 	MIMEType string // e.g. "image/png"
 	Data     string // base64-encoded image bytes (no "data:" prefix)
-}
-
-// CallTool runs a tool and returns only its text result, preserving the
-// original text-only contract for callers that don't handle images.
-func (s *ExternalMCPServer) CallTool(name string, args map[string]interface{}) (string, error) {
-	text, _, err := s.CallToolMultimodal(name, args)
-	return text, err
 }
 
 // CallToolMultimodal runs a tool and returns its text result together with any
@@ -441,36 +427,6 @@ func (m *MCPClientManager) GetOrCreate(serverInfo *ent.MCPServer) (*ExternalMCPS
 
 	m.servers[serverInfo.Name] = srv
 	return srv, nil
-}
-
-// CloseAll terminates all managed external MCP server connections.
-func (m *MCPClientManager) CloseAll() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	for name, srv := range m.servers {
-		_ = srv.Close()
-		delete(m.servers, name)
-	}
-}
-
-// GetServers returns all managed server connections.
-func (m *MCPClientManager) GetServers() map[string]*ExternalMCPServer {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	result := make(map[string]*ExternalMCPServer)
-	for k, v := range m.servers {
-		result[k] = v
-	}
-	return result
-}
-
-// MustCloseAll is a convenience for shutdown — panics-safe wrapper.
-func MustCloseAllMCPConnections() {
-	if globalMCPManager != nil {
-		globalMCPManager.CloseAll()
-	}
 }
 
 // -- Helpers --

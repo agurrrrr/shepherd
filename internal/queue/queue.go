@@ -522,31 +522,6 @@ func ShepherdTodayStats() (int, float64, error) {
 	return rows[0].Count, rows[0].Cost, nil
 }
 
-// GetPendingTask returns the next pending task to run. Higher priority first,
-// then oldest-created (FIFO) within the same priority. Context-overflow handoff
-// follow-ups are created with priority 1 so they run ahead of ordinary pending
-// tasks (priority 0), keeping a handoff chain A→A'→A” contiguous instead of
-// being pushed to the back of the queue.
-func GetPendingTask() (*ent.Task, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	t, err := client.Task.Query().
-		Where(task.StatusEQ(task.StatusPending)).
-		WithSheep().
-		WithProject().
-		Order(ent.Desc(task.FieldPriority), ent.Asc(task.FieldCreatedAt)).
-		First(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, nil // No pending tasks
-		}
-		return nil, fmt.Errorf("failed to query task: %w", err)
-	}
-
-	return t, nil
-}
-
 // GetPendingTaskBySheep returns the next pending task for the given sheep.
 // Higher priority first, then oldest-created (FIFO) within the same priority —
 // so a handoff follow-up (priority 1) runs before queued ordinary tasks.
@@ -1327,50 +1302,6 @@ func syncIssuesFailedForTasks(taskIDs []int) {
 		updateIssueStatusUnlessIssueStillActive(id, entIssue.StatusFailed)
 		notifyTaskFinished(id)
 	}
-}
-
-// GetProjectCostStats returns total cost for a project.
-func GetProjectCostStats(projectName string) (float64, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	tasks, err := client.Task.Query().
-		Where(
-			task.HasProjectWith(project.Name(projectName)),
-			task.StatusEQ(task.StatusCompleted),
-			task.CostUsdGT(0),
-		).
-		All(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to query cost: %w", err)
-	}
-
-	var total float64
-	for _, t := range tasks {
-		total += t.CostUsd
-	}
-	return total, nil
-}
-
-// GetTotalCost returns total cost across all tasks.
-func GetTotalCost() (float64, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	tasks, err := client.Task.Query().
-		Where(
-			task.CostUsdGT(0),
-		).
-		All(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to query total cost: %w", err)
-	}
-
-	var total float64
-	for _, t := range tasks {
-		total += t.CostUsd
-	}
-	return total, nil
 }
 
 // IsRateLimitError checks if an error message indicates a rate limit.

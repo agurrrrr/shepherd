@@ -435,14 +435,6 @@ func (p *Patrol) Stop() {
 	close(p.stopCh)
 }
 
-// IsRunning reports whether the loop goroutine is live. The interval setting
-// decides whether a live loop actually runs passes (see beat).
-func (p *Patrol) IsRunning() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.running
-}
-
 func (p *Patrol) loop() {
 	ticker := time.NewTicker(patrolHeartbeat)
 	defer ticker.Stop()
@@ -472,7 +464,7 @@ func (p *Patrol) beat(now time.Time) {
 	}
 	if !last.IsZero() && now.Sub(last) < interval {
 		return // not due yet under the CURRENT setting — a shortened interval
-	}                      // applies from the next beat
+	} // applies from the next beat
 	p.runPass(now)
 }
 

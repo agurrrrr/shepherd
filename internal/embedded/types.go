@@ -350,28 +350,6 @@ const DefaultMaxIterations = 40
 // DefaultContextTokens is the default context window size.
 const DefaultContextTokens = 32768
 
-// ValidateEndpoint checks if an endpoint is properly configured.
-func ValidateEndpoint(ep *Endpoint) error {
-	if ep.ID == "" {
-		return fmt.Errorf("endpoint ID is required")
-	}
-	if ep.BaseURL == "" {
-		return fmt.Errorf("endpoint %s: base_url is required", ep.ID)
-	}
-	if ep.Model == "" {
-		return fmt.Errorf("endpoint %s: model is required", ep.ID)
-	}
-	// base_url is not rewritten: it is the full chat-completions URL and is
-	// called verbatim (see ResolveChatURL for the legacy-shape exception).
-	if ep.MaxIterations <= 0 {
-		ep.MaxIterations = DefaultMaxIterations
-	}
-	if ep.ContextTokens <= 0 {
-		ep.ContextTokens = DefaultContextTokens
-	}
-	return nil
-}
-
 // TestConnection checks if an endpoint is reachable. OpenAI-layout endpoints
 // are probed via their /models listing; endpoints with a custom path are probed
 // on the configured URL itself (see Client.HealthCheck). The API key is sent, so

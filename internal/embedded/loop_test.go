@@ -65,12 +65,6 @@ func buildSSELines(toolCalls []toolCallSpec, content string, finishReason string
 
 	if len(toolCalls) > 0 {
 		// First chunk: all tool call headers (id, name)
-		type argChunk struct {
-			Index int `json:"index"`
-			Func  struct {
-				Args string `json:"arguments"`
-			} `json:"function"`
-		}
 		type header struct {
 			Index int    `json:"index"`
 			ID    string `json:"id"`
@@ -190,24 +184,6 @@ func multiRoundServer(t *testing.T, rounds [][]string) *httptest.Server {
 			}
 		}
 	}))
-}
-
-// echoToolRegistry returns a simple ToolRegistry that records dispatched calls
-// and returns a configurable string.
-type recordingDispatcher struct {
-	calls  []dispatchedCall
-	result string
-	err    error
-}
-
-type dispatchedCall struct {
-	Name string
-	Args map[string]interface{}
-}
-
-func (r *recordingDispatcher) Dispatch(name string, args map[string]interface{}) (string, []MCPImage, error) {
-	r.calls = append(r.calls, dispatchedCall{Name: name, Args: args})
-	return r.result, nil, r.err
 }
 
 // ─────────────────────────────────────────────

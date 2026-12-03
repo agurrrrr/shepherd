@@ -205,21 +205,6 @@ func (m *Manager) CloseSession(sheepName string) error {
 	return err
 }
 
-// CloseAll closes all browser sessions.
-func (m *Manager) CloseAll() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	var lastErr error
-	for name, sess := range m.sessions {
-		if err := sess.Close(); err != nil {
-			lastErr = err
-		}
-		delete(m.sessions, name)
-	}
-	return lastErr
-}
-
 // ListSessions returns the names of all active sessions.
 func (m *Manager) ListSessions() []string {
 	m.mu.RLock()

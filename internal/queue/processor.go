@@ -14,7 +14,6 @@ import (
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
-	"github.com/agurrrrr/shepherd/internal/i18n"
 	"github.com/agurrrrr/shepherd/internal/names"
 	"github.com/agurrrrr/shepherd/internal/wiki"
 	"github.com/agurrrrr/shepherd/internal/worker"
@@ -202,13 +201,6 @@ func (p *Processor) Stop() {
 	}
 	p.running = false
 	close(p.stopCh)
-}
-
-// IsRunning returns whether the processor is running.
-func (p *Processor) IsRunning() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.running
 }
 
 // processLoop runs the main processing loop.
@@ -1095,36 +1087,4 @@ func ResetCircuitBreaker(sheepName string) {
 // ProcessPendingNow immediately processes pending tasks without waiting for the next tick.
 func (p *Processor) ProcessPendingNow() {
 	go p.checkAndExecutePendingTasks()
-}
-
-// GetQueueStatus returns the current queue status.
-func GetQueueStatus() (string, error) {
-	counts, err := CountByStatus()
-	if err != nil {
-		return "", err
-	}
-
-	// Include total cost
-	totalCost, _ := GetTotalCost()
-
-	status := fmt.Sprintf(i18n.T().QueueStatusFmt,
-		counts["pending"], counts["running"], counts["completed"], counts["failed"], counts["stopped"])
-
-	if totalCost > 0 {
-		status += fmt.Sprintf(" | Cost: $%.2f", totalCost)
-	}
-
-	// Check circuit breakers
-	var tripped []string
-	sheepList, _ := worker.List()
-	for _, s := range sheepList {
-		if s.ConsecutiveFailures >= CircuitBreakerThreshold {
-			tripped = append(tripped, s.Name)
-		}
-	}
-	if len(tripped) > 0 {
-		status += fmt.Sprintf(" | ⚠ Circuit breaker: %s", strings.Join(tripped, ", "))
-	}
-
-	return status, nil
 }

@@ -186,19 +186,6 @@ func UpdateStatus(name string, status sheep.Status) error {
 	return nil
 }
 
-// Count returns the number of sheep.
-func Count() (int, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	count, err := client.Sheep.Query().Count(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to count sheep: %w", err)
-	}
-
-	return count, nil
-}
-
 // getUsedNames returns all used sheep names.
 func getUsedNames(ctx context.Context, client *ent.Client) ([]string, error) {
 	sheepList, err := client.Sheep.Query().All(ctx)
@@ -225,24 +212,6 @@ func StatusToKorean(status sheep.Status) string {
 	default:
 		return string(status)
 	}
-}
-
-// IsWorking returns true if the sheep is currently working.
-func IsWorking(name string) (bool, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	s, err := client.Sheep.Query().
-		Where(sheep.Name(name)).
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			return false, fmt.Errorf("'%s' not found", name)
-		}
-		return false, fmt.Errorf("failed to query sheep: %w", err)
-	}
-
-	return s.Status == sheep.StatusWorking, nil
 }
 
 // Rename changes a sheep's name to a user-chosen name.
@@ -431,11 +400,6 @@ func GetOpenCodeDisplayName() string {
 		return "opencode"
 	}
 	return cfg.GetModelDisplayName()
-}
-
-// GetLocalModelDisplayName is an alias for GetOpenCodeDisplayName (backward compat).
-func GetLocalModelDisplayName() string {
-	return GetOpenCodeDisplayName()
 }
 
 // GetProvider returns the provider of a sheep by name.

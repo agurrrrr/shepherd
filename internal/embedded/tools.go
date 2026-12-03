@@ -126,15 +126,6 @@ func (tr *ToolRegistry) SetVision(enabled bool) {
 	tr.visionEnabled = enabled
 }
 
-// MarkImageRead marks an image file path as already loaded into the context.
-// Call this for images pre-attached to the initial prompt so the model doesn't
-// try to read_file them again (which would cause an infinite loop).
-func (tr *ToolRegistry) MarkImageRead(path string) {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	tr.readImages[path] = true
-}
-
 // MarkPreReadImages scans the initial user prompt for image file paths
 // (e.g. from "[Attached files]" block) and marks them as already read.
 func (tr *ToolRegistry) MarkPreReadImages(prompt string) {

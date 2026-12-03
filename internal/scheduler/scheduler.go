@@ -62,13 +62,6 @@ func (s *Scheduler) Stop() {
 	close(s.stopCh)
 }
 
-// IsRunning returns whether the scheduler is running.
-func (s *Scheduler) IsRunning() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.running
-}
-
 func (s *Scheduler) processLoop() {
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
