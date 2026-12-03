@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-03
+
 ### Added
 - Start Shepherd with a double click on Windows, macOS, and Linux, or with `shepherd app`. It starts the server, installs the Web UI as an app (PWA) without a browser prompt, opens it in its own window, and adds a menu entry that also starts the server. `shepherd app --remove` undoes it. All existing commands keep their meaning. Releases now have a `Shepherd.app` for macOS, and the Windows binary has an icon
 - The login screen creates the first account when none exists, so `shepherd auth setup` is optional. It works only from a browser on the computer that runs Shepherd
@@ -18,6 +20,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Shepherd MCP server answered notifications such as `notifications/initialized` with an error. JSON-RPC forbids that, and the Antigravity CLI then hid all Shepherd tools from its model
 - `claude`, OpenCode and Pi were not found when the vendor's installer put them in a folder outside the daemon's PATH (`~/.local/bin`, `~/.opencode/bin`, `~/.pi/agent/bin`)
 - The MCP registration section in Settings → Common showed "Loading..." forever
+- A task cancelled after the daemon picked it up was started anyway and recorded as failed. `StartTask` now claims a task only while it is still `pending`, so a cancel that lands first keeps its outcome, and the processor reports the cancel instead of an error
+- The retry backoff for a rate-limited sheep could overflow its own delay after many attempts. The doubling loop now stops at the ceiling
+- A wiki page heading search read `#` inside a code fence as a heading, so `wiki_edit` in `section` or `line` mode cut the page at the wrong place. Only a `#` outside fences starts a heading now, and `find_replace` keeps the surrounding lines when it reports a match
+- The embedded tools kept wrong byte offsets after an edit that met invalid UTF-8, and a `glob` pattern with `**` matched across directories it should not cross. `argInt` now rejects `NaN` and numbers outside the target range instead of passing them on
+- The worker's line coalescer and output cap are now linear in the input size, and the cap keeps its truncation marker and a valid UTF-8 tail when a multi-byte character is cut in half
+
+### Changed
+- Task list lookups and wiki version lookups now use database indexes instead of a full table scan, so a large task history no longer slows every page load
 
 ## [0.4.2] - 2026-11-19
 
