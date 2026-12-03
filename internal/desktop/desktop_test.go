@@ -126,7 +126,13 @@ func TestInstallFailureIsRemembered(t *testing.T) {
 }
 
 func TestIsTemporary(t *testing.T) {
-	if !isTemporary(filepath.Join(os.TempDir(), "go-build1", "shepherd")) {
+	// The app resolves its own path first. On Windows this also turns a short
+	// name such as RUNNER~1 into the long name.
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isTemporary(filepath.Join(tmp, "go-build1", "shepherd")) {
 		t.Error("a binary in the temp directory is temporary")
 	}
 	home, err := os.UserHomeDir()

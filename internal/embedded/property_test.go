@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"math/rand"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -51,8 +52,11 @@ func TestPropertyTextHelpers(t *testing.T) {
 		}
 
 		// ec7d6ca, 89d274c: a path never leaves the project.
-		if got, err := tr.safePath(s); err == nil && got != "/proj/x" && !strings.HasPrefix(got, "/proj/x/") {
-			t.Fatalf("safePath(%q) = %q", s, got)
+		// safePath returns native separators, which are backslashes on Windows.
+		if got, err := tr.safePath(s); err == nil {
+			if slash := filepath.ToSlash(got); slash != "/proj/x" && !strings.HasPrefix(slash, "/proj/x/") {
+				t.Fatalf("safePath(%q) = %q", s, got)
+			}
 		}
 		if got := stripCopiedLinePrefixes(formatReadFilePage(strings.Split("x"+strings.ReplaceAll(s, "12→", ""), "\n"), 1)); got != "x"+strings.ReplaceAll(s, "12→", "") {
 			t.Fatalf("line prefixes do not round-trip: %q", got)
