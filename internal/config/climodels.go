@@ -48,6 +48,23 @@ func findCLIBinary(envVar, configKey, name string, unixDirs, windowsPaths []stri
 	return name
 }
 
+// GetClaudeBinary returns the path to the claude binary (CLAUDE_PATH env var,
+// claude_path config key, PATH, common locations).
+func GetClaudeBinary() string {
+	home, _ := os.UserHomeDir()
+	return findCLIBinary("CLAUDE_PATH", "claude_path", "claude",
+		[]string{
+			filepath.Join(home, ".local/bin"),
+			filepath.Join(home, ".local/share/mise/shims"),
+			"/opt/homebrew/bin",
+			"/usr/local/bin",
+		},
+		[]string{
+			filepath.Join(home, ".local", "bin", "claude.exe"),
+			filepath.Join(os.Getenv("APPDATA"), "npm", "claude.cmd"),
+		})
+}
+
 // GetCodexBinary returns the path to the codex binary (CODEX_PATH env var,
 // codex_path config key, PATH, common locations).
 func GetCodexBinary() string {
@@ -61,6 +78,7 @@ func GetCodexBinary() string {
 			"/usr/local/bin",
 		},
 		[]string{
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "OpenAI", "Codex", "bin", "codex.exe"),
 			filepath.Join(os.Getenv("APPDATA"), "npm", "codex.cmd"),
 			filepath.Join(home, "scoop", "shims", "codex.exe"),
 		})
@@ -79,6 +97,7 @@ func GetAntigravityBinary() string {
 			"/usr/local/bin",
 		},
 		[]string{
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin", "agy.exe"),
 			filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "agy", "agy.exe"),
 			filepath.Join(home, ".local", "bin", "agy.exe"),
 		})

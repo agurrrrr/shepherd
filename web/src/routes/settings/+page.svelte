@@ -317,10 +317,10 @@
 							<GrokSettings {configData} {providerEnabled} modelOptions={modelOptions.grok} {grokModelInfo} />
 						{/if}
 						{#if activeTab === 'codex'}
-							<CliProviderSettings provider="codex" label="Codex" emoji="🟤" loginCommand="codex login" {configData} {providerEnabled} modelOptions={modelOptions.codex} modelInfo={modelOptions.codex_info} />
+							<CliProviderSettings provider="codex" label="Codex" emoji="🟤" {configData} {providerEnabled} modelOptions={modelOptions.codex} modelInfo={modelOptions.codex_info} />
 						{/if}
 						{#if activeTab === 'antigravity'}
-							<CliProviderSettings provider="antigravity" label="Antigravity" emoji="🟡" loginCommand="agy" needsMcp={mcpLoaded && !mcpStatus.antigravity?.registered} {configData} {providerEnabled} modelOptions={modelOptions.antigravity} modelInfo={modelOptions.antigravity_info} />
+							<CliProviderSettings provider="antigravity" label="Antigravity" emoji="🟡" needsMcp={mcpLoaded && !mcpStatus.antigravity?.registered} {configData} {providerEnabled} modelOptions={modelOptions.antigravity} modelInfo={modelOptions.antigravity_info} />
 						{/if}
 						{#if activeTab === 'embedded'}
 							<EmbeddedSettings {configData} {providerEnabled} reloadEndpoints={reloadEmbeddedEndpoints} />

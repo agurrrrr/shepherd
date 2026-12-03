@@ -1,5 +1,6 @@
 <script>
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
+	import CliSetup from './CliSetup.svelte';
 	import { t } from '$lib/i18n/index.js';
 
 	/** @type {{ model_opencode: string, custom_prompt_opencode: string, opencode_compact_prompt: boolean, opencode_thinking_default: boolean, opencode_thinking_proxy_enabled: boolean, opencode_thinking_proxy_port: number, opencode_thinking_proxy_target: string, opencode_thinking_model: string, concurrency_limits: Record<string, number> }} */
@@ -17,6 +18,7 @@
 </script>
 
 <ProviderEnableToggle {providerEnabled} provider="opencode" label="🟢 OpenCode" />
+<CliSetup provider="opencode" label="OpenCode" />
 
 <div class="setting-row">
 	<label>OpenCode Model</label>

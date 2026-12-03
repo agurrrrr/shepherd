@@ -77,7 +77,7 @@ func aggregatorClaudeCLI(ctx context.Context, spec AggregatorSpec, systemPrompt,
 		args = append(args, "--model", spec.ModelID)
 	}
 
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd := exec.CommandContext(ctx, config.GetClaudeBinary(), args...)
 	cmd.Dir = spec.WorkDir
 	cmd.Stdin = strings.NewReader(systemPrompt + "\n\n" + userPrompt)
 	envutil.SetCleanEnv(cmd)

@@ -7,10 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- Two new providers: `codex` (OpenAI Codex CLI) and `antigravity` (Google Antigravity CLI, `agy`). Both work for sheep, rate-limit handoff, the shepherd, sheep naming, and MAGI (`codex_cli`, `antigravity_cli`). Sign in with `codex login` or `agy` on the daemon host first. Codex tasks get the Shepherd MCP tools automatically; for Antigravity, press Register in Settings → Common → MCP
+- Install button and account login for each provider CLI (Claude, OpenCode, Pi, Grok, Codex, Antigravity) on its settings tab. The tab shows the installed version, the path, and the login state. Install runs the vendor's official installer on the daemon host. Login runs the CLI's own login in a small terminal and shows the login link and one-time code as buttons. On Windows only Codex and Grok can sign in from the Web UI; the others show the command to run
+- Two new providers: `codex` (OpenAI Codex CLI) and `antigravity` (Google Antigravity CLI, `agy`). Both work for sheep, rate-limit handoff, the shepherd, sheep naming, and MAGI (`codex_cli`, `antigravity_cli`). Codex tasks get the Shepherd MCP tools automatically; for Antigravity, press Register in Settings → Common → MCP
 
 ### Fixed
 - The Shepherd MCP server answered notifications such as `notifications/initialized` with an error. JSON-RPC forbids that, and the Antigravity CLI then hid all Shepherd tools from its model
+- `claude`, OpenCode and Pi were not found when the vendor's installer put them in a folder outside the daemon's PATH (`~/.local/bin`, `~/.opencode/bin`, `~/.pi/agent/bin`)
 - The MCP registration section in Settings → Common showed "Loading..." forever
 
 ## [0.4.2] - 2026-11-19

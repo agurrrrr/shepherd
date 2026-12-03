@@ -1039,6 +1039,7 @@ func GetOpenCodeBinary() string {
 		}
 	} else {
 		candidates = []string{
+			filepath.Join(home, ".opencode/bin/opencode"),
 			filepath.Join(home, ".bun/install/global/node_modules/opencode-ai/bin/opencode"),
 			filepath.Join(home, ".local/bin/opencode"),
 			"/usr/local/bin/opencode",
@@ -1079,12 +1080,14 @@ func GetPiBinary() string {
 		localAppdata := os.Getenv("LOCALAPPDATA")
 		candidates = []string{
 			filepath.Join(appdata, "npm", "pi.cmd"),
+			filepath.Join(home, ".pi", "agent", "bin", "pi.cmd"),
 			filepath.Join(localAppdata, "bun", "bin", "pi.exe"),
 			filepath.Join(home, ".bun", "bin", "pi.exe"),
 			filepath.Join(home, "scoop", "shims", "pi.exe"),
 		}
 	} else {
 		candidates = []string{
+			filepath.Join(home, ".pi/agent/bin/pi"),
 			filepath.Join(home, ".bun/install/global/node_modules/@earendil-works/pi-coding-agent/bin/pi"),
 			filepath.Join(home, ".local/bin/pi"),
 			"/usr/local/bin/pi",

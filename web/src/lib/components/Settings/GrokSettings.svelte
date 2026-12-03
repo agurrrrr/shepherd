@@ -1,5 +1,6 @@
 <script>
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
+	import CliSetup from './CliSetup.svelte';
 	import { apiPost } from '$lib/api.js';
 	import { translate, t } from '$lib/i18n/index.js';
 
@@ -70,6 +71,7 @@
 </script>
 
 <ProviderEnableToggle {providerEnabled} provider="grok" label="⚫ Grok" />
+<CliSetup provider="grok" label="Grok" />
 
 <div class="setting-row">
 	<label>Grok Binary Path</label>

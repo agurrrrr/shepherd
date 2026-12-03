@@ -1,5 +1,6 @@
 <script>
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
+	import CliSetup from './CliSetup.svelte';
 	import { t, translate } from '$lib/i18n/index.js';
 
 	/** @type {{ model_claude: string, custom_prompt_claude: string, concurrency_limits: Record<string, number>, limit_handoff_provider?: string, limit_handoff_model?: string }} */
@@ -59,6 +60,7 @@
 </script>
 
 <ProviderEnableToggle {providerEnabled} provider="claude" label="🟠 Claude" />
+<CliSetup provider="claude" label="Claude" />
 
 <div class="setting-row">
 	<label>Claude Model</label>

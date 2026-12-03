@@ -21,6 +21,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/agurrrrr/shepherd/internal/clisetup"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/discord"
 	"github.com/agurrrrr/shepherd/internal/embedded"
@@ -206,6 +207,16 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	api.Post("/config/grok-models/refresh", s.handleRefreshGrokModels)
 	api.Post("/config/cli-models/:provider/refresh", s.handleRefreshCLIModels)
 
+	// Provider CLI install and login from the settings page
+	clisetup.OnDone = refreshModelsAfterSetup
+	api.Get("/config/cli/:provider/status", s.handleCLIStatus)
+	api.Post("/config/cli/:provider/install", s.handleCLIInstall)
+	api.Post("/config/cli/:provider/login", s.handleCLILogin)
+	api.Get("/config/cli-sessions/:id", s.handleCLISessionRead)
+	api.Post("/config/cli-sessions/:id/input", s.handleCLISessionInput)
+	api.Post("/config/cli-sessions/:id/resize", s.handleCLISessionResize)
+	api.Delete("/config/cli-sessions/:id", s.handleCLISessionStop)
+
 	// Embedded provider endpoints
 	api.Get("/config/embedded", s.handleGetEmbeddedEndpoints)
 	api.Post("/config/embedded", s.handleCreateEmbeddedEndpoint)
@@ -387,6 +398,7 @@ func (s *Server) Listen(addr string) error {
 
 // Shutdown gracefully shuts down the server.
 func (s *Server) Shutdown() error {
+	clisetup.StopAll()
 	return s.app.Shutdown()
 }
 

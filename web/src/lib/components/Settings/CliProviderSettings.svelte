@@ -2,6 +2,7 @@
 	// Settings tab shared by the Codex and Antigravity CLIs. Every config key of
 	// these providers ends with or starts with the provider name.
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
+	import CliSetup from './CliSetup.svelte';
 	import { apiPost } from '$lib/api.js';
 	import { translate, t } from '$lib/i18n/index.js';
 
@@ -11,8 +12,6 @@
 	export let label;
 	/** Emoji the task output shows for this provider. */
 	export let emoji;
-	/** Command that signs the CLI in. */
-	export let loginCommand;
 	/** @type {Record<string, any>} */
 	export let configData;
 	/** @type {Array<{id: string, label: string}>} */
@@ -68,14 +67,8 @@
 
 <ProviderEnableToggle {providerEnabled} {provider} label={`${emoji} ${label}`} />
 
-<div class="setting-row">
-	<label>{$t('cliSettings.loginLabel')}</label>
-	<code>{loginCommand}</code>
-	<span class="hint">
-		{$t('cliSettings.loginHint')}
-		{#if needsMcp}{$t('cliSettings.mcpHint')}{/if}
-	</span>
-</div>
+<CliSetup {provider} {label} />
+{#if needsMcp}<p class="hint">{$t('cliSettings.mcpHint')}</p>{/if}
 <div class="setting-row">
 	<label for={`${provider}-path`}>{label} Binary Path</label>
 	<input id={`${provider}-path`} class="input" type="text" bind:value={configData[pathKey]} placeholder="auto-detect" />

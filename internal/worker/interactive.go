@@ -2000,7 +2000,7 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 		args = append(args, "--resume", sessionID)
 	}
 
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd := exec.CommandContext(ctx, config.GetClaudeBinary(), args...)
 	cmd.Dir = projectPath
 	envutil.SetCleanEnv(cmd)
 	applyTaskIDEnv(cmd, opts.TaskID)

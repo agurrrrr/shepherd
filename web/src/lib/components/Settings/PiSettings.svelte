@@ -1,5 +1,6 @@
 <script>
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
+	import CliSetup from './CliSetup.svelte';
 	import { t } from '$lib/i18n/index.js';
 
 	/** @type {{ model_pi: string, custom_prompt_pi: string, concurrency_limits: Record<string, number> }} */
@@ -17,6 +18,7 @@
 </script>
 
 <ProviderEnableToggle {providerEnabled} provider="pi" label="🔵 Pi" />
+<CliSetup provider="pi" label="Pi" />
 
 <div class="setting-row">
 	<label>Pi Model</label>

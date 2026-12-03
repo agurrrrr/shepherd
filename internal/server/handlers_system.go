@@ -594,7 +594,7 @@ func (s *Server) handleInternalShutdown(c *fiber.Ctx) error {
 		// Close all SSE connections first so app.Shutdown() does not block on
 		// long-lived streams, then release the port.
 		s.hub.CloseAll()
-		_ = s.app.Shutdown()
+		_ = s.Shutdown()
 		// Trigger the foreground loop's graceful path (same as Ctrl+C).
 		if p, err := os.FindProcess(os.Getpid()); err == nil {
 			_ = p.Signal(os.Interrupt)

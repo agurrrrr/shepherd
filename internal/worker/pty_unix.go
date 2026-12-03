@@ -34,7 +34,7 @@ func executeInteractiveWithPty(ctx context.Context, sheepName, projectPath, sess
 		args = append(args, "--resume", sessionID)
 	}
 
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd := exec.CommandContext(ctx, config.GetClaudeBinary(), args...)
 	cmd.Dir = projectPath
 	cmd.Env = append(envutil.CleanEnv(),
 		"TERM=xterm-256color",

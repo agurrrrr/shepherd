@@ -65,7 +65,7 @@ func ClaudeCLI(ctx context.Context, opts CallOptions) (string, error) {
 		args = append(args, "--model", opts.ModelID)
 	}
 
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd := exec.CommandContext(ctx, config.GetClaudeBinary(), args...)
 	cmd.Dir = opts.WorkDir
 	cmd.Stdin = strings.NewReader(joinPrompt(opts))
 	envutil.SetCleanEnv(cmd)
@@ -116,7 +116,7 @@ func OpenCodeCLI(ctx context.Context, opts CallOptions) (string, error) {
 		args = append(args, "-m", opts.ModelID)
 	}
 
-	cmd := exec.CommandContext(ctx, "opencode", args...)
+	cmd := exec.CommandContext(ctx, config.GetOpenCodeBinary(), args...)
 	cmd.Dir = opts.WorkDir
 	cmd.Stdin = strings.NewReader(joinPrompt(opts))
 	envutil.SetCleanEnv(cmd)
