@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -783,7 +784,7 @@ const maxReadFileChars = maxToolResultChars - 2000
 func argInt(args map[string]interface{}, key string) (int, bool) {
 	switch v := args[key].(type) {
 	case float64:
-		return int(v), true
+		return floatToInt(v)
 	case int:
 		return v, true
 	case int64:
@@ -798,10 +799,19 @@ func argInt(args map[string]interface{}, key string) (int, bool) {
 		}
 		// Tolerate "156.0" style values too.
 		if f, err := strconv.ParseFloat(s, 64); err == nil {
-			return int(f), true
+			return floatToInt(f)
 		}
 	}
 	return 0, false
+}
+
+// floatToInt rejects NaN, infinities and values outside int32. Converting those
+// is undefined in Go and yields the minimum int on amd64.
+func floatToInt(f float64) (int, bool) {
+	if !(math.Abs(f) <= math.MaxInt32) {
+		return 0, false
+	}
+	return int(f), true
 }
 
 func (tr *ToolRegistry) readfile(_ context.Context, args map[string]interface{}) (string, error) {
@@ -1643,58 +1653,12 @@ func matchGlob(filePath, globPattern string) bool {
 		return matched
 	}
 
-	// Convert glob pattern with ** to regex:
-	//   **/  →  (.*\/)?       (zero or more directory levels)
-	//   **   →  .*            (anything including /)
-	//   *    →  [^/]*         (single level wildcard)
-	// Other special chars are regex-escaped.
-
-	// First, escape all regex special chars except * and /
-	reStr := "^"
-	i := 0
-	for i < len(pattern) {
-		ch := pattern[i]
-
-		// Handle ** (double-star)
-		if ch == '*' && i+1 < len(pattern) && pattern[i+1] == '*' {
-			i += 2
-			// If followed by /, it matches zero or more dir levels
-			if i < len(pattern) && pattern[i] == '/' {
-				reStr += ".*" // **/ matches any depth including zero (handled by optional groups)
-				i++
-				continue
-			} else {
-				// Trailing ** (e.g., "src/**") — match everything remaining
-				reStr += ".*"
-				continue
-			}
-		}
-
-		// Handle single * (matches within a single directory level)
-		if ch == '*' {
-			reStr += "[^/]*"
-			i++
-			continue
-		}
-
-		// Escape regex special characters
-		switch ch {
-		case '.', '+', '?', '[', ']', '(', ')', '{', '}', '|', '^', '$', '\\':
-			reStr += "\\" + string(ch)
-		default:
-			reStr += string(ch)
-		}
-		i++
-	}
-	reStr += "$"
-
-	re, err := regexp.Compile(reStr)
+	re, err := globToRegexp(pattern)
 	if err != nil {
 		// Fallback to a plain glob match on compile error
 		matched, _ := slashpath.Match(pattern, path)
 		return matched
 	}
-
 	return re.MatchString(path)
 }
 

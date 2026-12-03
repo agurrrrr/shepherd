@@ -223,11 +223,38 @@ func headingText(line string) string {
 	return strings.TrimSpace(strings.TrimSpace(line)[level:])
 }
 
+// codeFence tracks fenced code blocks line by line.
+type codeFence struct{ marker string }
+
+// next consumes one line and reports whether it belongs to a fenced block
+// (the fence lines included). A block closes on a fence of the same character
+// that is at least as long as the opening one and has nothing after it.
+func (f *codeFence) next(line string) bool {
+	t := strings.TrimSpace(line)
+	n := 0
+	for n < len(t) && (t[0] == '`' || t[0] == '~') && t[n] == t[0] {
+		n++
+	}
+	if f.marker == "" {
+		// An info string with a backtick is inline code, not a fence.
+		if n >= 3 && !(t[0] == '`' && strings.Contains(t[n:], "`")) {
+			f.marker = t[:n]
+			return true
+		}
+		return false
+	}
+	if n >= len(f.marker) && t[0] == f.marker[0] && n == len(t) {
+		f.marker = ""
+	}
+	return true
+}
+
 // availableHeadings lists the text of all markdown headings in content.
 func availableHeadings(content string) []string {
 	var names []string
+	var fence codeFence
 	for _, line := range strings.Split(content, "\n") {
-		if headingLevel(line) > 0 {
+		if !fence.next(line) && headingLevel(line) > 0 {
 			if t := headingText(line); t != "" {
 				names = append(names, t)
 			}
@@ -266,9 +293,14 @@ func replaceSection(content, sectionName, newText string) (string, error) {
 	sectionFound := false
 	inSection := false
 	sectionLevel := 0
+	var fence codeFence
 
 	for _, line := range lines {
-		level := headingLevel(line)
+		// "# comment" inside a fenced code block is not a heading.
+		level := 0
+		if !fence.next(line) {
+			level = headingLevel(line)
+		}
 
 		if inSection {
 			if level > 0 && level <= sectionLevel {
@@ -327,14 +359,15 @@ func findAndReplace(content, pattern, replacement string) (string, error) {
 		return "", fmt.Errorf("invalid regex pattern %q: %w", pattern, err)
 	}
 
-	loc := re.FindStringIndex(content)
+	loc := re.FindStringSubmatchIndex(content)
 	if loc == nil {
 		return "", fmt.Errorf("no text matched pattern %q", pattern)
 	}
 
-	// Run the replacement on the matched region so capture-group
-	// backreferences ($1, ...) resolve against the match's own groups.
-	return content[:loc[0]] + re.ReplaceAllString(content[loc[0]:loc[1]], replacement) + content[loc[1]:], nil
+	// Expand from the original match. Re-matching the cut-out region would lose
+	// its surroundings, so \B, ^ and $ could match differently or not at all.
+	out := re.ExpandString([]byte(content[:loc[0]]), replacement, content, loc)
+	return string(out) + content[loc[1]:], nil
 }
 
 // WikiSearchResult represents a single search result.

@@ -306,17 +306,21 @@ func (c *LineCoalescer) Append(text string) {
 	if text == "" || c.out == nil {
 		return
 	}
-	c.buf.WriteString(text)
 	for {
-		s := c.buf.String()
-		nlIdx := strings.IndexByte(s, '\n')
+		nlIdx := strings.IndexByte(text, '\n')
 		if nlIdx < 0 {
 			break
 		}
-		c.out(s[:nlIdx+1])
-		c.buf.Reset()
-		c.buf.WriteString(s[nlIdx+1:])
+		line := text[:nlIdx+1]
+		if c.buf.Len() > 0 {
+			c.buf.WriteString(line)
+			line = c.buf.String()
+			c.buf.Reset()
+		}
+		c.out(line)
+		text = text[nlIdx+1:]
 	}
+	c.buf.WriteString(text)
 }
 
 // Flush emits any remaining buffered content as a final open line (without

@@ -38,16 +38,8 @@ func hasConfusables(s string) bool {
 // normalizeConfusables replaces mapped confusables with their ASCII equivalents.
 // Non-mapped runes (including CJK/emoji) pass through unchanged.
 func normalizeConfusables(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if rep, ok := confusableMap[r]; ok {
-			b.WriteString(rep)
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	normalized, _ := buildOffsetMap(s)
+	return normalized
 }
 
 // buildOffsetMap returns the confusable-normalized form of s and a map from
@@ -64,25 +56,32 @@ func buildOffsetMap(s string) (normalized string, offsetMap []int) {
 	b.Grow(len(s))
 	offsetMap = make([]int, 0, len(s)+1)
 
-	for origByteOffset, r := range s {
+	for origByteOffset := 0; origByteOffset < len(s); {
+		r, size := utf8.DecodeRuneInString(s[origByteOffset:])
+		if r == utf8.RuneError && size == 1 {
+			// Invalid byte: copy it as is. Writing U+FFFD would add 3 bytes for
+			// 1 and push every later offset past the original text.
+			offsetMap = append(offsetMap, origByteOffset)
+			b.WriteByte(s[origByteOffset])
+			origByteOffset++
+			continue
+		}
 		if rep, ok := confusableMap[r]; ok {
 			// One map entry per replacement *byte* (ASCII replacements are 1:1).
 			for i := 0; i < len(rep); i++ {
 				offsetMap = append(offsetMap, origByteOffset)
 			}
 			b.WriteString(rep)
+			origByteOffset += size
 			continue
 		}
 		// Map each UTF-8 byte of the rune to its own original position.
 		runeStart := origByteOffset
-		runeLen := utf8.RuneLen(r)
-		if runeLen < 0 {
-			runeLen = 1
-		}
-		for i := 0; i < runeLen; i++ {
+		for i := 0; i < size; i++ {
 			offsetMap = append(offsetMap, runeStart+i)
 		}
 		b.WriteRune(r)
+		origByteOffset += size
 	}
 	// Terminal sentinel.
 	offsetMap = append(offsetMap, len(s))

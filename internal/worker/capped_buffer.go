@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"strings"
 	"sync"
 )
 
@@ -43,47 +44,37 @@ func (b *CappedBuffer) Write(p []byte) (int, error) {
 	defer b.mu.Unlock()
 
 	// Fast path: still within budget.
-	if len(b.buf)+len(p) <= b.maxBytes {
+	if !b.truncated && len(b.buf)+len(p) <= b.maxBytes {
 		b.buf = append(b.buf, p...)
 		return len(p), nil
 	}
 
-	// Overflow path.
-	if !b.truncated {
-		// Append new data to existing buffer first.
-		b.buf = append(b.buf, p...)
-
-		// We want: marker + tail of current buf ≤ maxBytes.
-		// Keep as much of the tail as possible after reserving space for marker.
-		keep := b.maxBytes - len(truncationMarker)
-		if keep < 0 {
-			keep = 0
-		}
-		if keep > len(b.buf) {
-			keep = len(b.buf)
-		}
-
-		// Build: marker + tail.
-		newBuf := make([]byte, 0, b.maxBytes)
-		newBuf = append(newBuf, truncationMarker...)
-		newBuf = append(newBuf, b.buf[len(b.buf)-keep:]...)
-		b.buf = newBuf
-		b.truncated = true
-
-		// Final safety trim (marker could push us slightly over if maxBytes
-		// is very small).
-		if len(b.buf) > b.maxBytes {
-			b.buf = b.buf[len(b.buf)-b.maxBytes:]
-		}
-	} else {
-		// Already truncated: just append and trim from the front.
-		b.buf = append(b.buf, p...)
-		if len(b.buf) > b.maxBytes {
-			b.buf = b.buf[len(b.buf)-b.maxBytes:]
-		}
+	// Overflow: keep only the tail. The marker is added by String, so sliding
+	// the window never moves the whole buffer.
+	b.truncated = true
+	b.buf = append(b.buf, p...)
+	if over := len(b.buf) - b.tailLimit(); over > 0 {
+		b.buf = b.buf[over:]
 	}
 
 	return len(p), nil
+}
+
+// tailLimit is how many data bytes fit next to the marker. A buffer too small
+// for the marker keeps data only.
+func (b *CappedBuffer) tailLimit() int {
+	if b.maxBytes <= len(truncationMarker) {
+		return b.maxBytes
+	}
+	return b.maxBytes - len(truncationMarker)
+}
+
+// render returns the marker (when truncated) followed by the data.
+func (b *CappedBuffer) render() string {
+	if b.truncated && b.maxBytes > len(truncationMarker) {
+		return string(truncationMarker) + string(b.buf)
+	}
+	return string(b.buf)
 }
 
 // WriteString is a convenience wrapper around Write for string input.
@@ -91,18 +82,19 @@ func (b *CappedBuffer) WriteString(s string) (int, error) {
 	return b.Write([]byte(s))
 }
 
-// String returns the buffered content as a string.
+// String returns the buffered content as valid UTF-8; a character cut in half
+// by the byte limit is dropped.
 func (b *CappedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return string(b.buf)
+	return strings.ToValidUTF8(b.render(), "")
 }
 
 // Len returns the current length of the buffered data in bytes.
 func (b *CappedBuffer) Len() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return len(b.buf)
+	return len(b.render())
 }
 
 // Reset resets the buffer to empty and clears the truncated flag.

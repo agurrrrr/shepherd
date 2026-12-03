@@ -645,6 +645,13 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		if p.OnStatusChange != nil {
 			p.OnStatusChange(sheepName, "idle")
 		}
+		// Cancelled between dispatch and start: keep the recorded outcome.
+		if errors.Is(err, ErrTaskNotPending) {
+			if p.OnTaskStop != nil {
+				p.OnTaskStop(taskID, sheepName, projectName, err.Error())
+			}
+			return
+		}
 		if p.OnTaskFail != nil {
 			p.OnTaskFail(taskID, sheepName, projectName, err.Error())
 		}
@@ -1037,7 +1044,7 @@ func shortSHA(sha string) string {
 // calculateBackoff returns the delay for exponential backoff.
 func calculateBackoff(attempt int) time.Duration {
 	delay := InitialRetryDelay
-	for i := 1; i < attempt; i++ {
+	for i := 1; i < attempt && delay < MaxRetryDelay; i++ {
 		delay *= 2
 	}
 	if delay > MaxRetryDelay {

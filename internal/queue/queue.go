@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -612,13 +613,18 @@ func CountPendingTasksBySheep(sheepID int) (int, error) {
 	return count, nil
 }
 
-// StartTask marks a task as running.
+// ErrTaskNotPending is returned by StartTask when the task left the queue
+// (cancelled, deleted or already started) before it could be claimed.
+var ErrTaskNotPending = errors.New("task is not pending")
+
+// StartTask marks a pending task as running. The status predicate makes the
+// claim atomic: a cancel that lands first must not be overwritten.
 func StartTask(id int) error {
 	ctx := context.Background()
 	client := db.Client()
 
 	count, err := client.Task.Update().
-		Where(task.ID(id)).
+		Where(task.ID(id), task.StatusEQ(task.StatusPending)).
 		SetStatus(task.StatusRunning).
 		SetStartedAt(time.Now()).
 		SetOwnerPid(os.Getpid()).
@@ -627,7 +633,7 @@ func StartTask(id int) error {
 		return fmt.Errorf("failed to update task status: %w", err)
 	}
 	if count == 0 {
-		return fmt.Errorf("task #%d not found", id)
+		return fmt.Errorf("task #%d: %w", id, ErrTaskNotPending)
 	}
 
 	return nil
@@ -1304,6 +1310,10 @@ func syncIssuesFailedForTasks(taskIDs []int) {
 	}
 }
 
+// reHTTP429 matches 429 as a number of its own. A bare substring also hit task
+// ids ("task #4290", "#429") and file names ("1429.txt").
+var reHTTP429 = regexp.MustCompile(`(?:^|[^#\w])429\b`)
+
 // IsRateLimitError checks if an error message indicates a rate limit.
 func IsRateLimitError(errMsg string) bool {
 	lower := strings.ToLower(errMsg)
@@ -1311,7 +1321,7 @@ func IsRateLimitError(errMsg string) bool {
 		strings.Contains(lower, "hit your limit") ||
 		strings.Contains(lower, "hit your session limit") ||
 		strings.Contains(lower, "session limit") ||
-		strings.Contains(lower, "429") ||
+		reHTTP429.MatchString(lower) ||
 		strings.Contains(lower, "too many requests") ||
 		strings.Contains(lower, "limit exceeded")
 }
