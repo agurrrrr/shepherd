@@ -483,6 +483,13 @@ export default {
 	'cliSettings.promptPlaceholder': 'Extra instructions for every task on this provider.',
 	'cliSettings.promptHint': 'Added only when the task runs on {name}.',
 
+	// First account (login screen)
+	'setup.title': 'Create your account',
+	'setup.desc': 'This is the first start. Choose the username and password for this server.',
+	'setup.confirm': 'Confirm password',
+	'setup.submit': 'Create account',
+	'setup.mismatch': 'The passwords do not match.',
+
 	// CLI install and login (CliSetup.svelte, CliSession.svelte)
 	'cliSetup.program': 'Program',
 	'cliSetup.installed': 'Installed',

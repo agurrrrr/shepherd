@@ -27,6 +27,7 @@ import (
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/db"
+	"github.com/agurrrrr/shepherd/internal/desktop"
 	"github.com/agurrrrr/shepherd/internal/envutil"
 	"github.com/agurrrrr/shepherd/internal/i18n"
 	"github.com/agurrrrr/shepherd/internal/llmproxy"
@@ -63,6 +64,7 @@ with each project having a dedicated worker to carry out the work.
 
 Usage:
   shepherd                           # Interactive mode
+  shepherd app                       # Start the server and open the app window
   shepherd "Add login feature"       # Single task execution
   shepherd task "Fix the bug"`,
 	Args: cobra.ArbitraryArgs,
@@ -2649,30 +2651,8 @@ Use --daemon / -d to run in background.`,
 
 		// Background mode: re-exec with serve-foreground hidden command
 		if serveDaemon {
-			exe, _ := os.Executable()
-			child := exec.Command(exe, "serve-foreground")
-			// Redirect daemon stdout/stderr to a log file. Previously these
-			// were nil, so the daemon's output (including the "server error"
-			// and panic messages from runServeForeground) went nowhere and a
-			// dead daemon left no trace (windows_tool_bugs B4). Append mode
-			// keeps history across restarts.
-			if logFile, logErr := openDaemonLogFile(); logErr == nil {
-				defer logFile.Close()
-				child.Stdout = logFile
-				child.Stderr = logFile
-			} else {
-				fmt.Fprintf(os.Stderr, "⚠️  Cannot open daemon log file (%v); daemon output will be lost\n", logErr)
-				child.Stdout = nil
-				child.Stderr = nil
-			}
-			child.Stdin = nil
-			detachProcess(child)
-			envutil.SetCleanEnv(child)
-			// Forward --cors-origin flag as env var to daemon process
-			if serveCORSOrigin != "" {
-				child.Env = append(child.Env, "SHEPHERD_CORS_ORIGIN="+serveCORSOrigin)
-			}
-			if err := child.Start(); err != nil {
+			child, err := startDaemonProcess(nil)
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "❌ Failed to start daemon: %v\n", err)
 				os.Exit(1)
 			}
@@ -2683,6 +2663,38 @@ Use --daemon / -d to run in background.`,
 		// Foreground mode (when called without -d)
 		runServeForeground()
 	},
+}
+
+// startDaemonProcess re-executes this binary as a detached daemon. prepare, when
+// given, can change the command before it starts.
+func startDaemonProcess(prepare func(*exec.Cmd)) (*exec.Cmd, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	child := exec.Command(exe, "serve-foreground")
+	// Redirect daemon stdout/stderr to a log file. Previously these
+	// were nil, so the daemon's output (including the "server error"
+	// and panic messages from runServeForeground) went nowhere and a
+	// dead daemon left no trace (windows_tool_bugs B4). Append mode
+	// keeps history across restarts.
+	if logFile, logErr := openDaemonLogFile(); logErr == nil {
+		defer logFile.Close()
+		child.Stdout = logFile
+		child.Stderr = logFile
+	} else {
+		fmt.Fprintf(os.Stderr, "⚠️  Cannot open daemon log file (%v); daemon output will be lost\n", logErr)
+	}
+	detachProcess(child)
+	envutil.SetCleanEnv(child)
+	// Forward --cors-origin flag as env var to daemon process
+	if serveCORSOrigin != "" {
+		child.Env = append(child.Env, "SHEPHERD_CORS_ORIGIN="+serveCORSOrigin)
+	}
+	if prepare != nil {
+		prepare(child)
+	}
+	return child, child.Start()
 }
 
 var serveForegroundCmd = &cobra.Command{
@@ -3891,6 +3903,8 @@ func init() {
 	rootCmd.Version = version
 	rootCmd.SetVersionTemplate(fmt.Sprintf("shepherd version {{.Version}} (built %s)\n", buildTime))
 
+	rootCmd.AddCommand(appCmd)
+
 	// Register config commands
 	configCmd.AddCommand(configGetCmd)
 	configCmd.AddCommand(configSetCmd)
@@ -4108,12 +4122,38 @@ func init() {
 }
 
 func main() {
+	// Cobra refuses to run after a double click in Explorer unless this is off.
+	cobra.MousetrapHelpText = ""
+
+	// A double click means "open the app". Every start from a terminal or a
+	// script keeps its command-line meaning.
+	if desktop.IsGUILaunch(os.Args) {
+		os.Args = []string{os.Args[0], appCmd.Name()}
+	}
+	isApp := false
+	if cmd, _, err := rootCmd.Find(os.Args[1:]); err == nil && cmd == appCmd {
+		isApp = true
+		desktop.HideConsole()
+	}
+
 	if err := config.Init(); err != nil {
+		if isApp {
+			appFail(fmt.Errorf("failed to initialize config: %w", err))
+		}
 		fmt.Fprintf(os.Stderr, "Failed to initialize config: %v\n", err)
 		os.Exit(1)
 	}
 
 	i18n.Init(config.GetString("language"))
+
+	// The app launcher only talks to the daemon. It must not reach the shutdown
+	// handler below: Ctrl+C there marks the daemon's running tasks interrupted.
+	if isApp {
+		if err := rootCmd.Execute(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 
 	if err := db.Init(); err != nil {
 		fmt.Fprintf(os.Stderr, i18n.T().CLIDBInitFailFmt, err)

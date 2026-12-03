@@ -111,6 +111,8 @@ type Messages struct {
 	CLIInitExample           string // "   shepherd \"your task here\""
 	CLIConfigInitFailFmt     string // "Failed to initialize config: %v"
 	CLIDBInitFailFmt         string // "Failed to initialize database: %v"
+	CLIAppStartFailFmt       string // "Could not start the Shepherd server: %v (log: %s)"
+	CLIAppRemoved            string
 	CLIWarnSheepRecoverFmt   string // "Warning: Failed to recover sheep: %v"
 	CLISheepRecoveredInfoFmt string // "ℹ️  %d sheep status recovered (previous abnormal termination)"
 	CLIWarnTaskRecoverFmt    string // "Warning: Failed to recover tasks: %v"
@@ -397,6 +399,8 @@ var ko = &Messages{
 	CLIInitExample:           "   shepherd \"할 일을 입력하세요\"",
 	CLIConfigInitFailFmt:     "설정 초기화 실패: %v\n",
 	CLIDBInitFailFmt:         "데이터베이스 초기화 실패: %v\n",
+	CLIAppStartFailFmt:       "Shepherd 서버를 시작하지 못했습니다: %v\n로그 파일: %s",
+	CLIAppRemoved:            "앱 메뉴와 앱 프로필을 삭제했습니다.",
 	CLIWarnSheepRecoverFmt:   "경고: 양 상태 복구 실패: %v\n",
 	CLISheepRecoveredInfoFmt: "ℹ️  %d마리 양 상태 복구됨 (이전 비정상 종료)\n",
 	CLIWarnTaskRecoverFmt:    "경고: 작업 상태 복구 실패: %v\n",
@@ -780,6 +784,8 @@ var en = &Messages{
 	CLIInitExample:           "   shepherd \"your task here\"",
 	CLIConfigInitFailFmt:     "Failed to initialize config: %v\n",
 	CLIDBInitFailFmt:         "Failed to initialize database: %v\n",
+	CLIAppStartFailFmt:       "Could not start the Shepherd server: %v\nLog file: %s",
+	CLIAppRemoved:            "The app menu entry and the app profile are removed.",
 	CLIWarnSheepRecoverFmt:   "Warning: Failed to recover sheep: %v\n",
 	CLISheepRecoveredInfoFmt: "ℹ️  %d sheep status recovered (previous abnormal termination)\n",
 	CLIWarnTaskRecoverFmt:    "Warning: Failed to recover tasks: %v\n",

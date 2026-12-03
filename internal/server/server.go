@@ -153,6 +153,8 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	app.Get("/api/health", s.handleHealth)
 	app.Post("/api/auth/login", s.handleLogin)
 	app.Post("/api/auth/refresh", s.handleRefresh)
+	app.Get("/api/auth/status", s.handleAuthStatus)
+	app.Post("/api/auth/setup", s.handleAuthSetup)
 
 	// Internal MCP proxy — token-authenticated, localhost-only by intent.
 	// Stateless `shepherd mcp` children forward browser calls here so that

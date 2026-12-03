@@ -7,10 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Start Shepherd with a double click on Windows, macOS, and Linux, or with `shepherd app`. It starts the server, installs the Web UI as an app (PWA) without a browser prompt, opens it in its own window, and adds a menu entry that also starts the server. `shepherd app --remove` undoes it. All existing commands keep their meaning. Releases now have a `Shepherd.app` for macOS, and the Windows binary has an icon
+- The login screen creates the first account when none exists, so `shepherd auth setup` is optional. It works only from a browser on the computer that runs Shepherd
+- The app shows a page that explains how to start the server while the server is off, and reloads when it is on
 - Install button and account login for each provider CLI (Claude, OpenCode, Pi, Grok, Codex, Antigravity) on its settings tab. The tab shows the installed version, the path, and the login state. Install runs the vendor's official installer on the daemon host. Login runs the CLI's own login in a small terminal and shows the login link and one-time code as buttons. On Windows only Codex and Grok can sign in from the Web UI; the others show the command to run
 - Two new providers: `codex` (OpenAI Codex CLI) and `antigravity` (Google Antigravity CLI, `agy`). Both work for sheep, rate-limit handoff, the shepherd, sheep naming, and MAGI (`codex_cli`, `antigravity_cli`). Codex tasks get the Shepherd MCP tools automatically; for Antigravity, press Register in Settings → Common → MCP
 
 ### Fixed
+- After a reboot, a stale PID file that named another program blocked the daemon start, and `serve stop` could kill that program
 - The Shepherd MCP server answered notifications such as `notifications/initialized` with an error. JSON-RPC forbids that, and the Antigravity CLI then hid all Shepherd tools from its model
 - `claude`, OpenCode and Pi were not found when the vendor's installer put them in a folder outside the daemon's PATH (`~/.local/bin`, `~/.opencode/bin`, `~/.pi/agent/bin`)
 - The MCP registration section in Settings → Common showed "Loading..." forever

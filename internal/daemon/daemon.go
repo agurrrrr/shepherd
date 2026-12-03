@@ -37,3 +37,25 @@ func ReadPID() (int, error) {
 	}
 	return pid, nil
 }
+
+// isShepherdName reports whether a process image name can be a shepherd daemon.
+// An empty name means the OS did not tell, and the process gets the benefit of
+// the doubt.
+func isShepherdName(name string) bool {
+	if name == "" {
+		return true
+	}
+	name = strings.ToLower(filepath.Base(name))
+	if strings.Contains(name, "shepherd") {
+		return true
+	}
+	exe, err := os.Executable()
+	return err == nil && name == strings.ToLower(filepath.Base(exe))
+}
+
+// isDaemonPID reports whether pid is alive and can be a shepherd daemon. After
+// a reboot the PID file can name a process that is not ours; trusting it would
+// block every start, and `serve stop` would kill that process.
+func isDaemonPID(pid int) bool {
+	return IsPIDAlive(pid) && isShepherdName(processImage(pid))
+}

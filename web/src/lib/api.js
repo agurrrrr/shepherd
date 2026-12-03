@@ -186,8 +186,33 @@ export function logout() {
  * @returns {Promise<{success: boolean, error?: string}>}
  */
 export async function login(id, password) {
+	return signIn('/api/auth/login', id, password);
+}
+
+/**
+ * Create the first account and sign in with it.
+ * @param {string} id
+ * @param {string} password
+ * @returns {Promise<{success: boolean, error?: string}>}
+ */
+export async function setupAccount(id, password) {
+	return signIn('/api/auth/setup', id, password);
+}
+
+/** True when the server has no account yet and this browser may create it. */
+export async function canSetupAccount() {
 	try {
-		const res = await fetch(BASE + '/api/auth/login', {
+		const res = await fetch(BASE + '/api/auth/status');
+		const data = await readJSON(res);
+		return res.ok && data?.data?.can_setup === true;
+	} catch {
+		return false;
+	}
+}
+
+async function signIn(path, id, password) {
+	try {
+		const res = await fetch(BASE + path, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ username: id, password })

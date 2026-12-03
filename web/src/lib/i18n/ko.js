@@ -481,6 +481,13 @@ export default {
 	'cliSettings.promptPlaceholder': '이 프로바이더로 실행하는 모든 작업에 추가할 지시문을 입력하세요.',
 	'cliSettings.promptHint': '{name}로 작업을 실행할 때만 추가됩니다.',
 
+	// First account (login screen)
+	'setup.title': '계정 만들기',
+	'setup.desc': '처음 실행하셨습니다. 이 서버에서 쓸 아이디와 비밀번호를 정해 주십시오.',
+	'setup.confirm': '비밀번호 확인',
+	'setup.submit': '계정 만들기',
+	'setup.mismatch': '비밀번호가 서로 다릅니다.',
+
 	// CLI install and login (CliSetup.svelte, CliSession.svelte)
 	'cliSetup.program': '프로그램',
 	'cliSetup.installed': '설치됨',

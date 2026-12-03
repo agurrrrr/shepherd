@@ -25,11 +25,29 @@ function isFontRequest(request) {
   return /\.(woff2?|ttf)$/.test(new URL(request.url).pathname);
 }
 
+// Shown while the daemon is off. It retries by itself, so the app comes back
+// as soon as the server answers.
+function offlinePage() {
+  const ko = (self.navigator.language || '').toLowerCase().startsWith('ko');
+  const title = ko ? 'Shepherd 서버가 꺼져 있습니다' : 'The Shepherd server is off';
+  const text = ko
+    ? '메뉴에서 Shepherd를 열거나 실행 파일을 더블클릭하면 서버가 켜집니다. 터미널에서는 shepherd serve -d 를 실행하십시오. 서버가 켜지면 이 화면은 자동으로 바뀝니다.'
+    : 'Open Shepherd from the app menu or double-click its file to start the server. In a terminal, run shepherd serve -d. This page reloads when the server is on.';
+  return new Response(
+    `<!doctype html><html lang="${ko ? 'ko' : 'en'}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Shepherd</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0f11;color:#eee;font:16px/1.7 system-ui,sans-serif}main{max-width:34rem;padding:2rem}h1{font-size:1.4rem}p{color:#bbb}</style>
+<main><h1>${title}</h1><p>${text}</p></main>
+<script>setInterval(() => fetch('/api/health').then((r) => r.ok && location.reload()).catch(() => {}), 2000)</script></html>`,
+    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+  );
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request).catch(() =>
-        caches.match(event.request).then((r) => r || caches.match('/'))
+        caches.match(event.request).then((r) => r || caches.match('/')).then((r) => r || offlinePage())
       )
     );
     return;

@@ -68,6 +68,11 @@ jobs:
             else
               tar -C build -czf "dist/$name.tar.gz" "$name"
             fi
+
+            if [ "$goos" = darwin ]; then
+              scripts/macos-app.sh "$stage/$binary" "$version" "build/app-$goarch"
+              (cd "build/app-$goarch" && zip -qr "../../dist/Shepherd_${version}_macos_${goarch}.app.zip" Shepherd.app)
+            fi
           done
 
           (cd dist && sha256sum * > checksums.txt)
@@ -102,7 +107,9 @@ jobs:
 
           Verify a download with \`sha256sum -c checksums.txt --ignore-missing\`.
 
-          The macOS binaries are not signed. If Gatekeeper blocks the binary, run \`xattr -d com.apple.quarantine ./shepherd\`.
+          To use Shepherd without a terminal, double-click the binary. On macOS, use \`Shepherd_${version}_macos_arm64.app.zip\` (Apple Silicon) or \`Shepherd_${version}_macos_amd64.app.zip\` (Intel).
+
+          The macOS files are not signed. If Gatekeeper blocks them, run \`xattr -dr com.apple.quarantine ./shepherd\` or \`xattr -dr com.apple.quarantine ./Shepherd.app\`.
           EOF
 
       - name: Publish release

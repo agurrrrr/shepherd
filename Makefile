@@ -1,4 +1,4 @@
-.PHONY: build web clean install build-go dev serve
+.PHONY: build web winres clean install build-go dev serve
 
 # Svelte 프론트엔드 빌드
 web:
@@ -40,3 +40,7 @@ clean:
 	find internal/server/web_dist -mindepth 1 ! -name .gitkeep -delete
 	rm -rf web/build
 	rm -rf web/node_modules
+
+# Windows 실행 파일의 아이콘과 매니페스트 (아이콘이나 winres.json을 바꿨을 때만)
+winres:
+	cd cmd/shepherd && go run github.com/tc-hib/go-winres@v0.3.3 make --in winres.json --arch amd64,arm64 --out rsrc

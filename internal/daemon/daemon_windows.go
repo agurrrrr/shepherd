@@ -9,6 +9,7 @@ import (
 	"os"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const processQueryLimitedInfo = 0x1000
@@ -19,17 +20,8 @@ const stopGracePeriod = 10 * time.Second
 
 // IsRunning checks if the daemon is currently running.
 func IsRunning() bool {
-	pid, err := ReadPID()
-	if err != nil {
-		return false
-	}
-
-	if !isProcessAlive(pid) {
-		_ = RemovePID()
-		return false
-	}
-
-	return true
+	_, running := GetStatus()
+	return running
 }
 
 // Stop asks the running daemon to shut itself down gracefully on Windows.
@@ -110,12 +102,10 @@ func GetStatus() (pid int, running bool) {
 	if err != nil {
 		return 0, false
 	}
-
-	if !isProcessAlive(pid) {
+	if !isDaemonPID(pid) {
 		_ = RemovePID()
 		return pid, false
 	}
-
 	return pid, true
 }
 
@@ -138,4 +128,23 @@ func isProcessAlive(pid int) bool {
 	}
 	syscall.CloseHandle(handle)
 	return true
+}
+
+var procQueryFullProcessImageName = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryFullProcessImageNameW")
+
+// processImage returns the path of the program pid runs, or "".
+func processImage(pid int) string {
+	handle, err := syscall.OpenProcess(processQueryLimitedInfo, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer syscall.CloseHandle(handle)
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	ok, _, _ := procQueryFullProcessImageName.Call(uintptr(handle), 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if ok == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:size])
 }

@@ -5,30 +5,16 @@ package daemon
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
 // IsRunning checks if the daemon is currently running.
 func IsRunning() bool {
-	pid, err := ReadPID()
-	if err != nil {
-		return false
-	}
-
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		_ = RemovePID()
-		return false
-	}
-
-	// Signal 0 checks if the process exists without sending a real signal
-	err = process.Signal(syscall.Signal(0))
-	if err != nil {
-		_ = RemovePID()
-		return false
-	}
-
-	return true
+	_, running := GetStatus()
+	return running
 }
 
 // Stop sends SIGTERM to the running daemon.
@@ -73,18 +59,22 @@ func GetStatus() (pid int, running bool) {
 	if err != nil {
 		return 0, false
 	}
-
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		_ = RemovePID()
-		return 0, false
-	}
-
-	err = process.Signal(syscall.Signal(0))
-	if err != nil {
+	if !isDaemonPID(pid) {
 		_ = RemovePID()
 		return pid, false
 	}
-
 	return pid, true
+}
+
+// processImage returns the path or name of the program pid runs, or "".
+func processImage(pid int) string {
+	if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil {
+		// A binary replaced by an upgrade reads as "/path/shepherd (deleted)".
+		return strings.TrimSuffix(exe, " (deleted)")
+	}
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

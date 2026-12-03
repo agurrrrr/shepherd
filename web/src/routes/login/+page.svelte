@@ -1,7 +1,8 @@
 <script>
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { login } from '$lib/api.js';
+	import { login, setupAccount, canSetupAccount } from '$lib/api.js';
+	import { t } from '$lib/i18n';
 	import BrandMark from '$lib/components/BrandMark.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { SHEEP, SHEEP_REST, DECO } from '$lib/pixel/sprites.js';
@@ -10,14 +11,21 @@
 	let password = $state('');
 	let error = $state('');
 	let loading = $state(false);
+	// No account exists yet: the form creates one.
+	let setup = $state(false);
+	let confirmPassword = $state('');
 
 	async function handleSubmit(e) {
 		e?.preventDefault();
 		if (loading) return;
 		error = '';
+		if (setup && password !== confirmPassword) {
+			error = $t('setup.mismatch');
+			return;
+		}
 		loading = true;
 
-		const result = await login(id, password);
+		const result = setup ? await setupAccount(id, password) : await login(id, password);
 
 		if (result.success) {
 			goto('/');
@@ -50,6 +58,7 @@
 	let now = $state(new Date());
 
 	onMount(() => {
+		canSetupAccount().then((v) => (setup = v));
 		const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const tick = setInterval(() => (now = new Date()), 30_000);
 		if (reduce) return () => clearInterval(tick);
@@ -153,8 +162,13 @@
 			</div>
 
 			<div class="login-header">
-				<h2>Welcome back</h2>
-				<p class="login-subtitle">Sign in to tend the flock.</p>
+				{#if setup}
+					<h2>{$t('setup.title')}</h2>
+					<p class="login-subtitle">{$t('setup.desc')}</p>
+				{:else}
+					<h2>Welcome back</h2>
+					<p class="login-subtitle">Sign in to tend the flock.</p>
+				{/if}
 			</div>
 
 			{#if error}
@@ -171,20 +185,29 @@
 
 			<div class="form-group">
 				<label for="password">Password</label>
-				<input id="password" class="input" type="password" autocomplete="current-password" bind:value={password} placeholder="••••••••" disabled={loading} />
+				<input id="password" class="input" type="password" autocomplete={setup ? 'new-password' : 'current-password'} bind:value={password} placeholder="••••••••" disabled={loading} />
 			</div>
+
+			{#if setup}
+				<div class="form-group">
+					<label for="confirm-password">{$t('setup.confirm')}</label>
+					<input id="confirm-password" class="input" type="password" autocomplete="new-password" bind:value={confirmPassword} placeholder="••••••••" disabled={loading} />
+				</div>
+			{/if}
 
 			<button type="submit" class="btn btn-primary btn-lg login-btn" disabled={loading}>
 				{#if loading}
 					<span class="spinner" aria-hidden="true"></span>
 					Opening the gate…
 				{:else}
-					Enter the fold
+					{setup ? $t('setup.submit') : 'Enter the fold'}
 					<Icon name="arrow-right" size={16} stroke={2.2} />
 				{/if}
 			</button>
 
-			<p class="hint">Forgot the password? Run <code>shepherd auth change-password</code> on the host.</p>
+			{#if !setup}
+				<p class="hint">Forgot the password? Run <code>shepherd auth change-password</code> on the host.</p>
+			{/if}
 		</form>
 	</main>
 </div>

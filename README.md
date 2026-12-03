@@ -103,6 +103,25 @@ shepherd auth setup     # create the Web UI login
 shepherd serve -d       # start the daemon
 ```
 
+### Start with a double click
+
+You do not need a terminal. Double-click the `shepherd` file (`shepherd.exe` on Windows, `Shepherd.app` on macOS). Shepherd then:
+
+1. starts the server if it is not running,
+2. installs the Web UI as an app (PWA) and opens it in its own window,
+3. adds Shepherd to the app menu. That menu entry also starts the server.
+
+On the first start the window asks you to create an account. Closing the window does not stop the server; use `shepherd serve stop`.
+
+| Command | Result |
+|---------|--------|
+| `shepherd app` | The same as a double click |
+| `shepherd app --remove` | Removes the menu entry and the app's browser profile |
+
+The app needs Chrome, Edge, Brave, Chromium, or Vivaldi. Without one of these, Shepherd opens a tab in your default browser. Keep the file in one place: if you move it, double-click it again to update the menu entry. On Linux, some file managers do not run programs with a double click; run `shepherd app` once and use the menu entry after that. All other commands work as before.
+
+### First project
+
 Open `http://localhost:8585`, sign in, and add your first project from **Projects → Add project**. Shepherd creates a sheep for it, and you can start sending tasks.
 
 Settings are stored in `~/.shepherd/config.yaml`, and the task database is `~/.shepherd/shepherd.db`. You can change almost every option from the **Settings** page. Uploads accept 10 MB per file by default; set a new limit in **Settings → Common → Max Upload Size**. A shell (`bash`) command may run for 10 minutes by default; set a new limit in **Settings → Common → Bash Tool Timeout**. For access from outside your network, put a reverse proxy with HTTPS in front of the daemon, and give that proxy the same body-size limit as the upload setting.
