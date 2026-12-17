@@ -126,9 +126,18 @@ func isProcessAlive(pid int) bool {
 	if err != nil {
 		return false
 	}
-	syscall.CloseHandle(handle)
-	return true
+	defer syscall.CloseHandle(handle)
+	// OpenProcess also succeeds for a process that exited while another
+	// process still holds a handle to it. Only STILL_ACTIVE means alive.
+	var code uint32
+	if err := syscall.GetExitCodeProcess(handle, &code); err != nil {
+		return true
+	}
+	return code == stillActive
 }
+
+// stillActive is the exit code GetExitCodeProcess reports for a live process.
+const stillActive = 259
 
 var procQueryFullProcessImageName = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryFullProcessImageNameW")
 

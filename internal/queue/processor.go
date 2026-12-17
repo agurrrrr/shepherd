@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agurrrrr/shepherd/ent/sheep"
+	enttask "github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -211,9 +212,34 @@ func (p *Processor) processLoop() {
 	for {
 		select {
 		case <-ticker.C:
+			p.stopTasksStoppedElsewhere()
 			p.checkAndExecutePendingTasks()
 		case <-p.stopCh:
 			return
+		}
+	}
+}
+
+// stopTasksStoppedElsewhere kills the local runs whose task row another process
+// marked stopped. The stop request can come from a process that does not hold
+// the provider process: a CLI or MCP process, or a second daemon on the same
+// DB. That process can only change the row, so this daemon must end the run.
+// Only "stopped" counts: MCP task_complete and task_error mark the row
+// completed or failed while the provider process still ends normally.
+func (p *Processor) stopTasksStoppedElsewhere() {
+	ids := worker.WatchedTaskIDs()
+	if len(ids) == 0 {
+		return
+	}
+	stopped, err := db.Client().Task.Query().
+		Where(enttask.IDIn(ids...), enttask.StatusEQ(enttask.StatusStopped)).
+		IDs(context.Background())
+	if err != nil {
+		return
+	}
+	for _, id := range stopped {
+		if worker.StopLocalTask(id) {
+			log.Printf("[processor] task #%d was stopped from another process; ended its run here", id)
 		}
 	}
 }

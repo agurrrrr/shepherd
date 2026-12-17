@@ -240,6 +240,43 @@ func RequestStop(taskID int) bool {
 	return true
 }
 
+// WatchedTaskIDs returns the IDs of the tasks whose executeTask goroutine runs
+// in this process and has no stop request yet.
+func WatchedTaskIDs() []int {
+	stopRequestsMu.Lock()
+	defer stopRequestsMu.Unlock()
+	ids := make([]int, 0, len(stopRequests))
+	for id, r := range stopRequests {
+		if !r.closed {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// StopLocalTask stops taskID when its execution lives in this process. It
+// kills the provider process when one runs, and signals the executeTask
+// goroutine in all cases. It returns false when this process does not run
+// the task.
+func StopLocalTask(taskID int) bool {
+	runningTasksMu.RLock()
+	sheepName := ""
+	for name, t := range runningTasks {
+		if t.TaskID == taskID {
+			sheepName = name
+			break
+		}
+	}
+	runningTasksMu.RUnlock()
+
+	if sheepName != "" {
+		if _, err := StopTaskForID(sheepName, taskID); err == nil {
+			return true
+		}
+	}
+	return RequestStop(taskID)
+}
+
 // IsStopRequested reports whether RequestStop was called for a watched task.
 func IsStopRequested(taskID int) bool {
 	stopRequestsMu.Lock()

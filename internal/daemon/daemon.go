@@ -60,10 +60,21 @@ func isDaemonPID(pid int) bool {
 	return IsPIDAlive(pid) && isShepherdName(processImage(pid))
 }
 
-// IsShepherdPID reports whether pid is alive and runs a shepherd binary. Use it
-// for task owner_pid checks: IsPIDAlive alone also matches an unrelated process
-// that reused the PID after a restart or reboot, and a task owned by such a PID
-// was never recovered nor stoppable.
-func IsShepherdPID(pid int) bool {
+// IsLiveTaskOwner reports whether pid is the shepherd daemon that runs now.
+// Use it for task owner_pid checks. Only the daemon runs the task queue, so
+// only the daemon named in the PID file can own a running task row. Every
+// other PID means the row is an orphan: a dead process, a PID that an
+// unrelated program or a `shepherd mcp` child reused, or an old daemon that
+// shuts down after a restart. A check of "alive and runs a shepherd binary"
+// matched those processes too, and a stop then failed with "owned by another
+// shepherd process" until a manual DB edit (#12457).
+func IsLiveTaskOwner(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	filePID, err := ReadPID()
+	if err != nil || filePID != pid {
+		return false
+	}
 	return isDaemonPID(pid)
 }

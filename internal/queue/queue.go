@@ -804,20 +804,23 @@ func StopTaskByID(id int, reason string) error {
 	// button, a daemon restart (recovery skipped the row) and the CLI all hit
 	// the same error, and only a manual DB edit ended the task.
 	//
-	// Refuse only when another live shepherd process owns the row — that
-	// process holds the provider process, so it must do the stop.
-	if t.OwnerPid != 0 && t.OwnerPid != os.Getpid() && daemon.IsShepherdPID(t.OwnerPid) {
-		return fmt.Errorf("task #%d is owned by another shepherd process (PID %d); stop it there", id, t.OwnerPid)
-	}
-
-	// Either the executeTask goroutine is between provider runs (checkpoint,
-	// rate-limit backoff; StopTaskForID already signalled it and it exits on
-	// its own), or the run is gone and the row is an orphan. Record the stop
-	// now in both cases so the UI and the queue see it at once.
+	// A stop never fails because of the owner. The cases:
+	//   - The executeTask goroutine is in this process, between provider runs
+	//     (checkpoint, rate-limit backoff). StopTaskForID signalled it, and it
+	//     ends on its own.
+	//   - The running daemon owns the row and this is a different process (a
+	//     CLI or MCP process). The daemon processor sees the stopped row on its
+	//     next tick and kills its provider process (stopTasksStoppedElsewhere).
+	//   - The run is gone and the row is an orphan.
+	// Record the stop now in all cases, so the UI and the queue see it at once.
+	// An earlier version refused when the owner PID looked like a live shepherd
+	// process. That check also matched reused PIDs and old daemons, and the
+	// row then stayed "running" forever (#12457).
+	foreignOwner := t.OwnerPid != 0 && t.OwnerPid != os.Getpid() && daemon.IsLiveTaskOwner(t.OwnerPid)
 	if err := StopTaskWithOutput(id, reason, nil); err != nil {
 		return err
 	}
-	if !worker.IsTaskRunning(sheepName) && !worker.IsStopRequested(id) {
+	if !foreignOwner && !worker.IsTaskRunning(sheepName) && !worker.IsStopRequested(id) {
 		_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
 	}
 	return nil
@@ -1112,7 +1115,7 @@ func RecoverStuckTasks() (int, error) {
 	var recoveredIDs []int
 	for _, t := range running {
 		// Skip tasks still owned by a live, different process.
-		if t.OwnerPid != 0 && t.OwnerPid != selfPID && daemon.IsShepherdPID(t.OwnerPid) {
+		if t.OwnerPid != 0 && t.OwnerPid != selfPID && daemon.IsLiveTaskOwner(t.OwnerPid) {
 			continue
 		}
 		update := client.Task.UpdateOneID(t.ID).

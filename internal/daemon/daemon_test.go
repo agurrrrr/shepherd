@@ -3,6 +3,8 @@ package daemon
 import (
 	"os"
 	"testing"
+
+	"github.com/agurrrrr/shepherd/internal/config"
 )
 
 func TestIsShepherdName(t *testing.T) {
@@ -29,5 +31,29 @@ func TestIsDaemonPID(t *testing.T) {
 	// A reused PID: alive, but another program.
 	if parent := os.Getppid(); isShepherdName(processImage(parent)) == false && isDaemonPID(parent) {
 		t.Error("another program must not count")
+	}
+}
+
+// Only the daemon named in the PID file can own a running task. A live
+// process that the PID file does not name is not an owner (#12457).
+func TestIsLiveTaskOwner(t *testing.T) {
+	prev := config.UseTempConfigDir(t.TempDir())
+	t.Cleanup(func() { config.UseTempConfigDir(prev) })
+	self := os.Getpid()
+
+	if IsLiveTaskOwner(self) {
+		t.Error("no PID file: want false")
+	}
+	if err := WritePID(); err != nil {
+		t.Fatalf("WritePID: %v", err)
+	}
+	if !IsLiveTaskOwner(self) {
+		t.Error("PID file names this live process: want true")
+	}
+	if IsLiveTaskOwner(os.Getppid()) {
+		t.Error("live process that the PID file does not name: want false")
+	}
+	if IsLiveTaskOwner(0) {
+		t.Error("PID 0: want false")
 	}
 }
