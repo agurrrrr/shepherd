@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -121,25 +122,48 @@ type StopTaskResult struct {
 	OutputLines []string
 }
 
-// StopTask stops the running task for the specified sheep.
-// Returns the stopped task's ID and collected output.
+// ErrNoLiveTask is returned by StopTaskForID when this process has no live
+// execution for the requested task. The registry is in-memory, so this is the
+// normal answer for a task row whose run is gone (daemon restart, crash, a CLI
+// process asking) or whose sheep now runs a different task. Callers must then
+// decide from the DB row alone; there is no process to kill here.
+var ErrNoLiveTask = errors.New("no live execution for task in this process")
+
+// StopTask stops whatever task runs for the specified sheep. Prefer
+// StopTaskForID: it refuses to kill a different task on the same sheep.
 func StopTask(sheepName string) (*StopTaskResult, error) {
+	return StopTaskForID(sheepName, 0)
+}
+
+// StopTaskForID stops the running task for the specified sheep and returns the
+// collected output. taskID > 0 restricts the stop to that task: when the sheep
+// runs a different task, that task is left alone and ErrNoLiveTask is returned.
+// A stop is also recorded with RequestStop, so a run that is between processes
+// (checkpoint, rate-limit backoff) ends instead of starting again.
+func StopTaskForID(sheepName string, taskID int) (*StopTaskResult, error) {
+	if taskID > 0 {
+		RequestStop(taskID)
+	}
+
 	runningTasksMu.Lock()
 	task, ok := runningTasks[sheepName]
+	if ok && taskID > 0 && task.TaskID != 0 && task.TaskID != taskID {
+		ok = false
+	}
 	if ok {
 		delete(runningTasks, sheepName)
 	}
 	runningTasksMu.Unlock()
 
 	if !ok {
-		return nil, fmt.Errorf("no running task for '%s'", sheepName)
+		return nil, fmt.Errorf("'%s': %w", sheepName, ErrNoLiveTask)
 	}
 
 	// Collect output (before process termination)
 	task.outputMu.Lock()
 	output := make([]string, len(task.OutputLines))
 	copy(output, task.OutputLines)
-	taskID := task.TaskID
+	stoppedID := task.TaskID
 	task.outputMu.Unlock()
 
 	// Cancel context
@@ -160,9 +184,68 @@ func StopTask(sheepName string) (*StopTaskResult, error) {
 		Save(ctx)
 
 	return &StopTaskResult{
-		TaskID:      taskID,
+		TaskID:      stoppedID,
 		OutputLines: output,
 	}, nil
+}
+
+// Stop requests for tasks whose executeTask goroutine lives in this process.
+// The registry above only holds a task while a provider process runs. Between
+// runs (checkpoint snapshot, rate-limit backoff) a stop has nothing to cancel,
+// so the queue processor watches this channel instead.
+var (
+	stopRequests   = make(map[int]*stopRequest)
+	stopRequestsMu sync.Mutex
+)
+
+type stopRequest struct {
+	ch     chan struct{}
+	closed bool
+}
+
+// WatchStop starts tracking stop requests for taskID and returns a channel
+// that closes when RequestStop(taskID) is called. Call UnwatchStop when the
+// task ends.
+func WatchStop(taskID int) <-chan struct{} {
+	stopRequestsMu.Lock()
+	defer stopRequestsMu.Unlock()
+	if r, ok := stopRequests[taskID]; ok {
+		return r.ch
+	}
+	r := &stopRequest{ch: make(chan struct{})}
+	stopRequests[taskID] = r
+	return r.ch
+}
+
+// UnwatchStop removes the stop tracking for taskID.
+func UnwatchStop(taskID int) {
+	stopRequestsMu.Lock()
+	defer stopRequestsMu.Unlock()
+	delete(stopRequests, taskID)
+}
+
+// RequestStop signals the watcher of taskID. It returns true when a goroutine
+// in this process watches the task (its execution is still alive here).
+func RequestStop(taskID int) bool {
+	stopRequestsMu.Lock()
+	defer stopRequestsMu.Unlock()
+	r, ok := stopRequests[taskID]
+	if !ok {
+		return false
+	}
+	if !r.closed {
+		close(r.ch)
+		r.closed = true
+	}
+	return true
+}
+
+// IsStopRequested reports whether RequestStop was called for a watched task.
+func IsStopRequested(taskID int) bool {
+	stopRequestsMu.Lock()
+	defer stopRequestsMu.Unlock()
+	r, ok := stopRequests[taskID]
+	return ok && r.closed
 }
 
 // CancelAllRunningTasks cancels and force-kills the process group of every

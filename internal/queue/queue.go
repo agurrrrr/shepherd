@@ -790,12 +790,37 @@ func StopTaskByID(id int, reason string) error {
 		return fmt.Errorf("task #%d has no assigned sheep", id)
 	}
 
-	result, err := worker.StopTask(t.Edges.Sheep.Name)
-	if err != nil {
+	sheepName := t.Edges.Sheep.Name
+	result, err := worker.StopTaskForID(sheepName, id)
+	if err == nil {
+		return StopTaskWithOutput(id, reason, result.OutputLines)
+	}
+	if !errors.Is(err, worker.ErrNoLiveTask) {
 		return fmt.Errorf("stop provider process: %w", err)
 	}
 
-	return StopTaskWithOutput(id, reason, result.OutputLines)
+	// This process has no provider process for the task. Before this fallback
+	// the stop failed here and the row stayed "running" forever: the web stop
+	// button, a daemon restart (recovery skipped the row) and the CLI all hit
+	// the same error, and only a manual DB edit ended the task.
+	//
+	// Refuse only when another live shepherd process owns the row — that
+	// process holds the provider process, so it must do the stop.
+	if t.OwnerPid != 0 && t.OwnerPid != os.Getpid() && daemon.IsShepherdPID(t.OwnerPid) {
+		return fmt.Errorf("task #%d is owned by another shepherd process (PID %d); stop it there", id, t.OwnerPid)
+	}
+
+	// Either the executeTask goroutine is between provider runs (checkpoint,
+	// rate-limit backoff; StopTaskForID already signalled it and it exits on
+	// its own), or the run is gone and the row is an orphan. Record the stop
+	// now in both cases so the UI and the queue see it at once.
+	if err := StopTaskWithOutput(id, reason, nil); err != nil {
+		return err
+	}
+	if !worker.IsTaskRunning(sheepName) && !worker.IsStopRequested(id) {
+		_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
+	}
+	return nil
 }
 
 // SetTaskCheckpointStart records the start checkpoint of a task. dir is the
@@ -1087,7 +1112,7 @@ func RecoverStuckTasks() (int, error) {
 	var recoveredIDs []int
 	for _, t := range running {
 		// Skip tasks still owned by a live, different process.
-		if t.OwnerPid != 0 && t.OwnerPid != selfPID && daemon.IsPIDAlive(t.OwnerPid) {
+		if t.OwnerPid != 0 && t.OwnerPid != selfPID && daemon.IsShepherdPID(t.OwnerPid) {
 			continue
 		}
 		update := client.Task.UpdateOneID(t.ID).

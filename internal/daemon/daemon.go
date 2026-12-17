@@ -59,3 +59,11 @@ func isShepherdName(name string) bool {
 func isDaemonPID(pid int) bool {
 	return IsPIDAlive(pid) && isShepherdName(processImage(pid))
 }
+
+// IsShepherdPID reports whether pid is alive and runs a shepherd binary. Use it
+// for task owner_pid checks: IsPIDAlive alone also matches an unrelated process
+// that reused the PID after a restart or reboot, and a task owned by such a PID
+// was never recovered nor stoppable.
+func IsShepherdPID(pid int) bool {
+	return isDaemonPID(pid)
+}

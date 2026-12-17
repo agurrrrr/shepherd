@@ -137,3 +137,11 @@ func forwardToDaemon(toolName string, args map[string]interface{}) (string, erro
 	}
 	return "", fmt.Errorf("daemon returned unexpected data type: %T", envelope.Data)
 }
+
+// CallDaemonTool runs one MCP tool inside the running daemon. CLI commands use
+// it for actions that only the daemon can do, such as task_stop: the provider
+// process of a task lives in the daemon, so a stop from the CLI process found
+// nothing to kill.
+func CallDaemonTool(toolName string, args map[string]interface{}) (string, error) {
+	return forwardToDaemon(toolName, args)
+}

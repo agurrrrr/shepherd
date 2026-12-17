@@ -1337,13 +1337,21 @@ var taskStopCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		result, err := worker.StopTask(t.Edges.Sheep.Name)
-		if err != nil {
+		// The provider process lives in the daemon, so the daemon must do the
+		// stop. A stop in this CLI process found no process to kill and
+		// always failed. Without a daemon, StopTaskByID closes the orphan row.
+		if daemon.IsRunning() {
+			if _, err := mcp.CallDaemonTool("task_stop", map[string]interface{}{
+				"task_id": id,
+				"reason":  "stopped by user",
+			}); err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to stop task: %v\n", err)
+				os.Exit(1)
+			}
+		} else if err := queue.StopTaskByID(id, "stopped by user"); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to stop task: %v\n", err)
 			os.Exit(1)
 		}
-
-		_ = queue.FailTaskWithOutput(id, "stopped by user", result.OutputLines)
 		fmt.Printf("🛑 Task #%d stopped.\n", id)
 	},
 }

@@ -595,6 +595,12 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	// and was unregistered normally.
 	defer worker.ReleaseDispatch(sheepName, taskID)
 
+	// stopReq closes when the user stops this task while no provider process
+	// is registered (checkpoint snapshot, rate-limit backoff). Without it such
+	// a stop found nothing to cancel and the run started again (#12455).
+	stopReq := worker.WatchStop(taskID)
+	defer worker.UnwatchStop(taskID)
+
 	// finishCheckpoint is installed after the start snapshot succeeds. The panic
 	// recovery defer invokes it too, so a panicking task still records its end
 	// snapshot before the task row is marked failed.
@@ -786,6 +792,10 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	retryCount := 0
 
 	for {
+		if worker.IsStopRequested(taskID) {
+			execErr = errTaskCancelled
+			break
+		}
 		result, execErr = worker.ExecuteInteractive(sheepName, prompt, opts)
 
 		if execErr == nil {
@@ -831,9 +841,10 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 				select {
 				case <-time.After(delay):
 					continue // Retry
+				case <-stopReq:
+					execErr = errTaskCancelled
 				case <-p.stopCh:
 					execErr = fmt.Errorf("task cancelled during rate limit wait")
-					break
 				}
 			}
 		}
@@ -1042,6 +1053,11 @@ func shortSHA(sha string) string {
 	}
 	return sha
 }
+
+// errTaskCancelled ends a task that was stopped between provider runs. The
+// text matches what a cancelled provider run returns, so worker.IsCancelledError
+// sends it down the same "stopped" branch.
+var errTaskCancelled = errors.New("task was cancelled")
 
 // calculateBackoff returns the delay for exponential backoff.
 func calculateBackoff(attempt int) time.Duration {

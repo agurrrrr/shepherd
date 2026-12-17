@@ -318,8 +318,11 @@ func TestApproveStopTaskPendingKeepsIssueWithLiveSibling(t *testing.T) {
 }
 
 // TestApproveStopTaskRunningStillUsesStopPath shows the running branch is
-// unchanged: it still calls queue.StopTaskByID (the worker kill), so a running
-// row with no live provider process fails softly instead of being cancelled.
+// unchanged: it still calls queue.StopTaskByID, not the pending-cancel path.
+// No provider process is registered in tests, so the row is an orphan; since
+// #12455 StopTaskByID ends such a row instead of failing and leaving it
+// running. The stop reason proves which branch ran: the cancel path would
+// write "cancelled by user".
 func TestApproveStopTaskRunningStillUsesStopPath(t *testing.T) {
 	ctx := context.Background()
 	client := withRequestTestEnv(t)
@@ -340,14 +343,15 @@ func TestApproveStopTaskRunningStillUsesStopPath(t *testing.T) {
 	}
 	row := out["data"].(map[string]any)["request"].(map[string]any)
 	result := row["result"].(string)
-	// No provider process is registered for this sheep in tests, so the stop
-	// path fails at the worker layer — proof it took the STOP branch and never
-	// touched the pending-cancel branch.
-	if !strings.Contains(result, "작업 중지 실패") || !strings.Contains(result, "no running task") {
-		t.Errorf("running target must go through StopTaskByID: %v", result)
+	if strings.Contains(result, "실패") {
+		t.Errorf("stop of an orphan running row must succeed: %v", result)
 	}
-	if got := client.Task.GetX(ctx, live.ID); got.Status != entTask.StatusRunning {
-		t.Errorf("running task status = %s, want untouched running row", got.Status)
+	got := client.Task.GetX(ctx, live.ID)
+	if got.Status != entTask.StatusStopped {
+		t.Errorf("running task status = %s, want stopped", got.Status)
+	}
+	if got.Error != "stopped by shepherd request" {
+		t.Errorf("error = %q, want the StopTaskByID reason", got.Error)
 	}
 }
 

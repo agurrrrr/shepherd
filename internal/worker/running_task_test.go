@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"os/exec"
 	"testing"
 )
@@ -90,5 +91,60 @@ func TestUnregisterRunningTask_SelfGuard(t *testing.T) {
 	}
 	if IsTaskRunning(name) {
 		t.Fatal("expected no running task after Task B unregister")
+	}
+}
+
+// StopTaskForID must not kill a different task that runs on the same sheep.
+func TestStopTaskForID_DifferentTaskIsKept(t *testing.T) {
+	const name = "test-sheep-stop-for-id"
+	unregisterRunningTask(name, runningTasks[name])
+
+	if !ClaimDispatch(name, 7) {
+		t.Fatal("claim should succeed")
+	}
+	defer ReleaseDispatch(name, 7)
+
+	if _, err := StopTaskForID(name, 8); !errors.Is(err, ErrNoLiveTask) {
+		t.Fatalf("err = %v, want ErrNoLiveTask", err)
+	}
+	if !IsTaskRunning(name) {
+		t.Fatal("entry of task 7 must stay registered")
+	}
+}
+
+func TestStopTaskForID_NoEntry(t *testing.T) {
+	const name = "test-sheep-stop-no-entry"
+	unregisterRunningTask(name, runningTasks[name])
+
+	if _, err := StopTaskForID(name, 9); !errors.Is(err, ErrNoLiveTask) {
+		t.Fatalf("err = %v, want ErrNoLiveTask", err)
+	}
+}
+
+func TestStopRequest_WatchedAndUnwatched(t *testing.T) {
+	if RequestStop(101) {
+		t.Fatal("RequestStop on an unwatched task must return false")
+	}
+	if IsStopRequested(101) {
+		t.Fatal("unwatched task must not report a stop")
+	}
+
+	ch := WatchStop(101)
+	defer UnwatchStop(101)
+	if IsStopRequested(101) {
+		t.Fatal("fresh watch must not report a stop")
+	}
+	if !RequestStop(101) {
+		t.Fatal("RequestStop on a watched task must return true")
+	}
+	// A second request must not panic on a closed channel.
+	RequestStop(101)
+	select {
+	case <-ch:
+	default:
+		t.Fatal("channel must close on RequestStop")
+	}
+	if !IsStopRequested(101) {
+		t.Fatal("IsStopRequested must be true after RequestStop")
 	}
 }

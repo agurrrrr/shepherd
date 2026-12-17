@@ -12,6 +12,7 @@ import (
 
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/config"
+	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/embedded"
 	"github.com/agurrrrr/shepherd/internal/i18n"
 	"github.com/agurrrrr/shepherd/internal/project"
@@ -543,6 +544,23 @@ func (s *Server) handleRestart(c *fiber.Ctx) error {
 
 		// Shutdown current server to release the port
 		s.Shutdown()
+
+		// Stop dispatching and end the running work before the new process
+		// starts. os.Exit below skips the graceful cleanup in
+		// runServeForeground, so without this the provider processes kept
+		// running as orphans and their task rows stayed "running". The new
+		// process could then start its recovery while this process was still
+		// alive, skip those rows as "owned by a live process", and leave
+		// tasks that no stop request could end (#12455).
+		if s.processor != nil {
+			s.processor.Stop()
+		}
+		worker.CancelAllRunningTasks()
+		_, _ = worker.RecoverStuckSheep()
+		_, _ = queue.RecoverStuckTasks()
+		// The new process refuses to start while the PID file names a live
+		// shepherd process, and this process is still alive for a moment.
+		_ = daemon.RemovePID()
 
 		// Small delay to ensure port is released
 		time.Sleep(200 * time.Millisecond)

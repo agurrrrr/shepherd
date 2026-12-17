@@ -119,7 +119,7 @@ func Reset(sheepName string, opts ResetOptions) (*ResetResult, error) {
 	}
 	var orphans []*ent.Task
 	for _, t := range running {
-		if isLiveForeignOwned(t.OwnerPid, selfPID, daemon.IsPIDAlive) {
+		if isLiveForeignOwned(t.OwnerPid, selfPID, daemon.IsShepherdPID) {
 			return nil, fmt.Errorf(
 				"'%s' owns running task #%d under live PID %d; refuse to reset",
 				sheepName, t.ID, t.OwnerPid,
@@ -198,7 +198,7 @@ func RecoverStuckSheep() (int, error) {
 		return 0, fmt.Errorf("failed to query running tasks: %w", err)
 	}
 	for _, t := range running {
-		if t.OwnerPid != 0 && t.OwnerPid != selfPID && daemon.IsPIDAlive(t.OwnerPid) && t.Edges.Sheep != nil {
+		if t.OwnerPid != 0 && t.OwnerPid != selfPID && daemon.IsShepherdPID(t.OwnerPid) && t.Edges.Sheep != nil {
 			protected[t.Edges.Sheep.ID] = true
 		}
 	}
