@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-17
+
+### Fixed
+- A stop could fail with "task #N is owned by another shepherd process", and the row stayed `running`, also after a restart. The owner check accepted any live process that ran a Shepherd binary: a reused PID, a `shepherd mcp` child, an old daemon that was shutting down, or (on Windows) an exited process that another process still held open. Now only the daemon named in the PID file owns a running row. A stop always records the stop; when the running daemon owns the row and the stop comes from another process (for example `shepherd task stop`), the daemon sees the stopped row on its next tick and ends its provider process. On Windows, a process counts as alive only while its exit code is `STILL_ACTIVE`
+
 ## [0.4.4] - 2026-12-17
 
 ### Fixed
