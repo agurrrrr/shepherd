@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-17
+
+### Fixed
+- A stop did not end a running task when no provider process was registered for it: during a rate-limit backoff, during the checkpoint phase, after "Restart server" left an orphaned process, or from `shepherd task stop` in the CLI. The row stayed `running` until a manual database edit. Now a stop marks an orphan row stopped (unless another live Shepherd process owns it), the task checks for stop requests before each run and during the backoff wait, and "Restart server" stops running work, recovers rows, and removes the PID file before the new process starts. Owner checks now also confirm that the PID belongs to a Shepherd binary, so a reused PID no longer blocks recovery
+
 ## [0.4.3] - 2026-12-03
 
 ### Added

@@ -37,7 +37,7 @@ import (
 )
 
 // Version can be set by the caller to reflect in /api/health.
-var Version = "0.4.3"
+var Version = "0.4.4"
 
 // Server is the Fiber HTTP server with SSE hub.
 type Server struct {
