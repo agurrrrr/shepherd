@@ -13,6 +13,7 @@ import (
 	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/queue"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 const threadTimeLayout = "2006-01-02 15:04:05"
@@ -154,6 +155,31 @@ func (s *Server) handleUpdateThread(c *fiber.Ctx) error {
 		queue.NotifyThreadUpdated(ctx, client, id)
 	}
 	return s.respondThread(c, id)
+}
+
+// POST /api/threads/:id/setup — rerun the project's worktree preparation
+// steps in this thread's worktree. Refused while the thread has a running or
+// pending task (409), when parallelism is 1 (400), or when the worktree does
+// not exist yet (400).
+func (s *Server) handleThreadSetup(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil {
+		return fail(c, fiber.StatusBadRequest, "invalid thread ID")
+	}
+	lines, err := queue.RerunThreadSetup(context.Background(), id)
+	if err != nil {
+		switch {
+		case ent.IsNotFound(err):
+			return fail(c, fiber.StatusNotFound, "thread not found")
+		case errors.Is(err, queue.ErrThreadHasActiveTask):
+			return fail(c, fiber.StatusConflict, err.Error())
+		case errors.Is(err, queue.ErrParallelismTooLow), errors.Is(err, worktree.ErrWorktreeNotFound):
+			return fail(c, fiber.StatusBadRequest, err.Error())
+		default:
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
+	}
+	return success(c, map[string]interface{}{"output": lines})
 }
 
 // POST /api/threads/:id/resolve — let a sheep resolve a merge conflict (#19).

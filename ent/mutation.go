@@ -27,6 +27,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/agurrrrr/shepherd/ent/wikipageversion"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 const (
@@ -3371,6 +3372,8 @@ type ProjectMutation struct {
 	hidden               *bool
 	parallelism          *int
 	addparallelism       *int
+	worktree_setup       *[]worktree.SetupStep
+	appendworktree_setup []worktree.SetupStep
 	created_at           *time.Time
 	updated_at           *time.Time
 	clearedFields        map[string]struct{}
@@ -3907,6 +3910,71 @@ func (m *ProjectMutation) ResetParallelism() {
 	m.addparallelism = nil
 }
 
+// SetWorktreeSetup sets the "worktree_setup" field.
+func (m *ProjectMutation) SetWorktreeSetup(ws []worktree.SetupStep) {
+	m.worktree_setup = &ws
+	m.appendworktree_setup = nil
+}
+
+// WorktreeSetup returns the value of the "worktree_setup" field in the mutation.
+func (m *ProjectMutation) WorktreeSetup() (r []worktree.SetupStep, exists bool) {
+	v := m.worktree_setup
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWorktreeSetup returns the old "worktree_setup" field's value of the Project entity.
+// If the Project object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectMutation) OldWorktreeSetup(ctx context.Context) (v []worktree.SetupStep, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWorktreeSetup is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWorktreeSetup requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWorktreeSetup: %w", err)
+	}
+	return oldValue.WorktreeSetup, nil
+}
+
+// AppendWorktreeSetup adds ws to the "worktree_setup" field.
+func (m *ProjectMutation) AppendWorktreeSetup(ws []worktree.SetupStep) {
+	m.appendworktree_setup = append(m.appendworktree_setup, ws...)
+}
+
+// AppendedWorktreeSetup returns the list of values that were appended to the "worktree_setup" field in this mutation.
+func (m *ProjectMutation) AppendedWorktreeSetup() ([]worktree.SetupStep, bool) {
+	if len(m.appendworktree_setup) == 0 {
+		return nil, false
+	}
+	return m.appendworktree_setup, true
+}
+
+// ClearWorktreeSetup clears the value of the "worktree_setup" field.
+func (m *ProjectMutation) ClearWorktreeSetup() {
+	m.worktree_setup = nil
+	m.appendworktree_setup = nil
+	m.clearedFields[project.FieldWorktreeSetup] = struct{}{}
+}
+
+// WorktreeSetupCleared returns if the "worktree_setup" field was cleared in this mutation.
+func (m *ProjectMutation) WorktreeSetupCleared() bool {
+	_, ok := m.clearedFields[project.FieldWorktreeSetup]
+	return ok
+}
+
+// ResetWorktreeSetup resets all changes to the "worktree_setup" field.
+func (m *ProjectMutation) ResetWorktreeSetup() {
+	m.worktree_setup = nil
+	m.appendworktree_setup = nil
+	delete(m.clearedFields, project.FieldWorktreeSetup)
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *ProjectMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -4391,7 +4459,7 @@ func (m *ProjectMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProjectMutation) Fields() []string {
-	fields := make([]string, 0, 11)
+	fields := make([]string, 0, 12)
 	if m.name != nil {
 		fields = append(fields, project.FieldName)
 	}
@@ -4418,6 +4486,9 @@ func (m *ProjectMutation) Fields() []string {
 	}
 	if m.parallelism != nil {
 		fields = append(fields, project.FieldParallelism)
+	}
+	if m.worktree_setup != nil {
+		fields = append(fields, project.FieldWorktreeSetup)
 	}
 	if m.created_at != nil {
 		fields = append(fields, project.FieldCreatedAt)
@@ -4451,6 +4522,8 @@ func (m *ProjectMutation) Field(name string) (ent.Value, bool) {
 		return m.Hidden()
 	case project.FieldParallelism:
 		return m.Parallelism()
+	case project.FieldWorktreeSetup:
+		return m.WorktreeSetup()
 	case project.FieldCreatedAt:
 		return m.CreatedAt()
 	case project.FieldUpdatedAt:
@@ -4482,6 +4555,8 @@ func (m *ProjectMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldHidden(ctx)
 	case project.FieldParallelism:
 		return m.OldParallelism(ctx)
+	case project.FieldWorktreeSetup:
+		return m.OldWorktreeSetup(ctx)
 	case project.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	case project.FieldUpdatedAt:
@@ -4558,6 +4633,13 @@ func (m *ProjectMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetParallelism(v)
 		return nil
+	case project.FieldWorktreeSetup:
+		v, ok := value.([]worktree.SetupStep)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWorktreeSetup(v)
+		return nil
 	case project.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -4632,6 +4714,9 @@ func (m *ProjectMutation) ClearedFields() []string {
 	if m.FieldCleared(project.FieldDefaultModel) {
 		fields = append(fields, project.FieldDefaultModel)
 	}
+	if m.FieldCleared(project.FieldWorktreeSetup) {
+		fields = append(fields, project.FieldWorktreeSetup)
+	}
 	return fields
 }
 
@@ -4660,6 +4745,9 @@ func (m *ProjectMutation) ClearField(name string) error {
 		return nil
 	case project.FieldDefaultModel:
 		m.ClearDefaultModel()
+		return nil
+	case project.FieldWorktreeSetup:
+		m.ClearWorktreeSetup()
 		return nil
 	}
 	return fmt.Errorf("unknown Project nullable field %s", name)
@@ -4695,6 +4783,9 @@ func (m *ProjectMutation) ResetField(name string) error {
 		return nil
 	case project.FieldParallelism:
 		m.ResetParallelism()
+		return nil
+	case project.FieldWorktreeSetup:
+		m.ResetWorktreeSetup()
 		return nil
 	case project.FieldCreatedAt:
 		m.ResetCreatedAt()

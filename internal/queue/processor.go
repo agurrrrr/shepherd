@@ -20,6 +20,7 @@ import (
 	"github.com/agurrrrr/shepherd/internal/names"
 	"github.com/agurrrrr/shepherd/internal/wiki"
 	"github.com/agurrrrr/shepherd/internal/worker"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 const (
@@ -878,11 +879,18 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	// folder's current state, so uncommitted user changes are included.
 	if !isShepherdTask {
 		var err error
-		wtRun, err = beginWorktreeRun(context.Background(), taskID, coalescer.Append)
+		wtRun, err = beginWorktreeRun(context.Background(), taskID, coalescer.Append, stopReq)
 		if err != nil {
 			_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
 			if p.OnStatusChange != nil {
 				p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
+			}
+			if errors.Is(err, worktree.ErrSetupStopped) || worker.IsStopRequested(taskID) {
+				if p.OnTaskStop != nil {
+					p.OnTaskStop(TaskStopEvent{EventIdentity: id, Reason: err.Error()})
+				}
+				_ = StopTaskWithOutput(taskID, err.Error(), outputLines)
+				return
 			}
 			if p.OnTaskFail != nil {
 				p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: err.Error()})

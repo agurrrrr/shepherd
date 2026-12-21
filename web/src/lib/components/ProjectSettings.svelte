@@ -1,7 +1,8 @@
 <script>
 	import Icon from './Icon.svelte';
 	import { onMount } from 'svelte';
-	import { apiGet, apiPut } from '$lib/api.js';
+	import { apiGet, apiPatch, apiPut } from '$lib/api.js';
+	import { t } from '$lib/i18n/index.js';
 
 	// The sheep rename/candidate UI moved to SheepManager (#11): sheep are no
 	// longer attached to a project, so renaming lives in the sheep pool screen.
@@ -11,22 +12,40 @@
 	let loaded = $state(false);
 	let saving = $state(false);
 	let saveMsg = $state('');
+	let parallelism = $state(1);
+
+	let steps = $state([]);
+	let savingSetup = $state(false);
+	let setupMsg = $state('');
 
 	// Track per-server enabled state locally
 	let serverEnabled = $state({});
 
 	async function loadSettings() {
-		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/mcp-servers`);
-		if (res?.data) {
-			mcpServers = res.data;
-			// Initialize local enabled state
+		const encoded = encodeURIComponent(projectName);
+		const [mcpRes, projectRes] = await Promise.all([
+			apiGet(`/api/projects/${encoded}/mcp-servers`),
+			apiGet(`/api/projects/${encoded}`)
+		]);
+		if (mcpRes?.data) {
+			mcpServers = mcpRes.data;
 			const enabled = {};
-			for (const srv of res.data) {
+			for (const srv of mcpRes.data) {
 				enabled[srv.name] = srv.project_enabled;
 			}
 			serverEnabled = enabled;
-			loaded = true;
 		}
+		if (projectRes?.data) {
+			parallelism = projectRes.data.parallelism ?? 1;
+			const list = projectRes.data.worktree_setup || [];
+			steps = list.map((step) => ({
+				kind: step.kind || 'copy',
+				path: step.path || '',
+				command: step.command || '',
+				timeout_seconds: step.timeout_seconds || 0
+			}));
+		}
+		loaded = true;
 	}
 
 	function toggleServer(name) {
@@ -44,12 +63,59 @@
 
 		const res = await apiPut(`/api/projects/${encodeURIComponent(projectName)}/mcp-servers`, body);
 		if (res?.success || res?.data) {
-			saveMsg = 'Settings saved';
+			saveMsg = $t('projectSettings.saved');
 		} else {
-			saveMsg = 'Error: ' + (res?.message || 'Failed to save');
+			saveMsg = $t('projectSettings.saveFailed', { message: res?.message || '' });
 		}
 		saving = false;
 		setTimeout(() => { saveMsg = ''; }, 3000);
+	}
+
+	function addStep() {
+		steps = [...steps, { kind: 'copy', path: '', command: '', timeout_seconds: 0 }];
+	}
+
+	function removeStep(index) {
+		steps = steps.filter((_, i) => i !== index);
+	}
+
+	function moveStep(index, delta) {
+		const target = index + delta;
+		if (target < 0 || target >= steps.length) return;
+		const next = [...steps];
+		const [item] = next.splice(index, 1);
+		next.splice(target, 0, item);
+		steps = next;
+	}
+
+	function updateStep(index, field, value) {
+		steps = steps.map((step, i) => (i === index ? { ...step, [field]: value } : step));
+	}
+
+	function setupPayload() {
+		return steps.map((step) => {
+			if (step.kind === 'run') {
+				const out = { kind: 'run', command: step.command };
+				if (step.timeout_seconds > 0) out.timeout_seconds = step.timeout_seconds;
+				return out;
+			}
+			return { kind: step.kind, path: step.path };
+		});
+	}
+
+	async function saveSetup() {
+		savingSetup = true;
+		setupMsg = '';
+		const res = await apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, {
+			worktree_setup: setupPayload()
+		});
+		if (res?.success) {
+			setupMsg = $t('projectSettings.saved');
+		} else {
+			setupMsg = $t('projectSettings.saveFailed', { message: res?.message || '' });
+		}
+		savingSetup = false;
+		setTimeout(() => { setupMsg = ''; }, 4000);
 	}
 
 	onMount(loadSettings);
@@ -57,47 +123,131 @@
 
 <div class="project-settings">
 	{#if !loaded}
-		<p class="text-muted">Loading...</p>
-	{:else if mcpServers.length === 0}
-		<p class="text-muted">No MCP servers configured. Register MCP servers in Settings → Embedded tab first.</p>
+		<p class="text-muted">{$t('projectSettings.loading')}</p>
 	{:else}
 		<div class="project-settings-section">
-			<h4><Icon name="database" size={15} /> MCP Servers</h4>
-			<p class="hint">MCP servers are off by default. Toggle a server on to make it available for this project.</p>
+			<h4><Icon name="terminal" size={15} /> {$t('projectSettings.worktreeTitle')}</h4>
+			<p class="hint">{$t('projectSettings.worktreeHint')}</p>
+			{#if parallelism < 2}
+				<p class="notice">{$t('projectSettings.parallelismNotice')}</p>
+			{/if}
+			<p class="hint">{$t('projectSettings.examples')}</p>
 
-			<div class="mcp-toggle-list">
-				{#each mcpServers as srv}
-					<div class="mcp-toggle-item" class:on={serverEnabled[srv.name]}>
-						<div class="mcp-toggle-info">
-							<span class="mcp-toggle-name">{srv.label || srv.name}</span>
-							<code class="mcp-toggle-id">{srv.name}</code>
-							<span class="badge badge-transport">{srv.transport}</span>
-							{#if srv.description}
-								<span class="mcp-toggle-desc">{srv.description}</span>
+			{#if steps.length === 0}
+				<p class="text-muted">{$t('projectSettings.empty')}</p>
+			{:else}
+				<div class="setup-list">
+					{#each steps as step, index}
+						<div class="setup-row">
+							<span class="setup-index mono">{index + 1}</span>
+							<select
+								class="setup-kind"
+								value={step.kind}
+								onchange={(e) => updateStep(index, 'kind', e.currentTarget.value)}
+								aria-label={$t('projectSettings.kind')}
+							>
+								<option value="copy">{$t('projectSettings.kindCopy')}</option>
+								<option value="link">{$t('projectSettings.kindLink')}</option>
+								<option value="run">{$t('projectSettings.kindRun')}</option>
+							</select>
+							{#if step.kind === 'run'}
+								<input
+									class="setup-value mono"
+									type="text"
+									value={step.command}
+									oninput={(e) => updateStep(index, 'command', e.currentTarget.value)}
+									placeholder={$t('projectSettings.commandPlaceholder')}
+									aria-label={$t('projectSettings.command')}
+								/>
+							{:else}
+								<input
+									class="setup-value mono"
+									type="text"
+									value={step.path}
+									oninput={(e) => updateStep(index, 'path', e.currentTarget.value)}
+									placeholder={$t('projectSettings.pathPlaceholder')}
+									aria-label={$t('projectSettings.path')}
+								/>
 							{/if}
+							<button
+								class="btn btn-icon"
+								onclick={() => moveStep(index, -1)}
+								disabled={index === 0}
+								title={$t('projectSettings.moveUp')}
+								aria-label={$t('projectSettings.moveUp')}
+							><Icon name="chevron-up" size={14} /></button>
+							<button
+								class="btn btn-icon"
+								onclick={() => moveStep(index, 1)}
+								disabled={index === steps.length - 1}
+								title={$t('projectSettings.moveDown')}
+								aria-label={$t('projectSettings.moveDown')}
+							><Icon name="chevron-down" size={14} /></button>
+							<button
+								class="btn btn-icon"
+								onclick={() => removeStep(index)}
+								title={$t('projectSettings.remove')}
+								aria-label={$t('projectSettings.remove')}
+							><Icon name="trash" size={14} /></button>
 						</div>
-						<div class="mcp-toggle-control">
-							<span class="mcp-toggle-status mono">{serverEnabled[srv.name] ? 'ON' : 'OFF'}</span>
-							<input
-								type="checkbox"
-								class="switch"
-								checked={serverEnabled[srv.name]}
-								onchange={() => toggleServer(srv.name)}
-								aria-label={`${srv.label || srv.name} for this project`}
-							/>
-						</div>
-					</div>
-				{/each}
-			</div>
+					{/each}
+				</div>
+			{/if}
 
 			<div class="project-settings-actions">
-				<button class="btn btn-primary" onclick={saveSettings} disabled={saving}>
-					{saving ? 'Saving...' : 'Save'}
+				<button class="btn" onclick={addStep}>
+					<Icon name="plus" size={14} /> {$t('projectSettings.addStep')}
 				</button>
-				{#if saveMsg}
-					<span class="save-msg">{saveMsg}</span>
+				<button class="btn btn-primary" onclick={saveSetup} disabled={savingSetup}>
+					{savingSetup ? $t('common.saving') : $t('common.save')}
+				</button>
+				{#if setupMsg}
+					<span class="save-msg">{setupMsg}</span>
 				{/if}
 			</div>
+		</div>
+
+		<div class="project-settings-section">
+			<h4><Icon name="database" size={15} /> MCP Servers</h4>
+			{#if mcpServers.length === 0}
+				<p class="text-muted">No MCP servers configured. Register MCP servers in Settings → Embedded tab first.</p>
+			{:else}
+				<p class="hint">MCP servers are off by default. Toggle a server on to make it available for this project.</p>
+
+				<div class="mcp-toggle-list">
+					{#each mcpServers as srv}
+						<div class="mcp-toggle-item" class:on={serverEnabled[srv.name]}>
+							<div class="mcp-toggle-info">
+								<span class="mcp-toggle-name">{srv.label || srv.name}</span>
+								<code class="mcp-toggle-id">{srv.name}</code>
+								<span class="badge badge-transport">{srv.transport}</span>
+								{#if srv.description}
+									<span class="mcp-toggle-desc">{srv.description}</span>
+								{/if}
+							</div>
+							<div class="mcp-toggle-control">
+								<span class="mcp-toggle-status mono">{serverEnabled[srv.name] ? 'ON' : 'OFF'}</span>
+								<input
+									type="checkbox"
+									class="switch"
+									checked={serverEnabled[srv.name]}
+									onchange={() => toggleServer(srv.name)}
+									aria-label={`${srv.label || srv.name} for this project`}
+								/>
+							</div>
+						</div>
+					{/each}
+				</div>
+
+				<div class="project-settings-actions">
+					<button class="btn btn-primary" onclick={saveSettings} disabled={saving}>
+						{saving ? 'Saving...' : 'Save'}
+					</button>
+					{#if saveMsg}
+						<span class="save-msg">{saveMsg}</span>
+					{/if}
+				</div>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -108,6 +258,11 @@
 		font-size: var(--fs-xs);
 		color: var(--text-muted);
 		margin: 4px 0 12px;
+	}
+	.notice {
+		font-size: var(--fs-xs);
+		color: var(--accent);
+		margin: 4px 0 8px;
 	}
 
 	.project-settings-section {
@@ -124,6 +279,41 @@
 
 	.project-settings-section h4 :global(svg) {
 		color: var(--accent);
+	}
+
+	.setup-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-bottom: 12px;
+	}
+	.setup-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 10px;
+		background: var(--bg-secondary);
+		box-shadow: var(--px-ring), var(--px-bevel);
+	}
+	.setup-index {
+		font-size: var(--fs-xs);
+		color: var(--text-tertiary);
+		min-width: 16px;
+		text-align: center;
+	}
+	.setup-kind {
+		width: 110px;
+		flex-shrink: 0;
+	}
+	.setup-value {
+		flex: 1;
+		min-width: 0;
+	}
+	.btn-icon {
+		padding: 4px 6px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 	}
 
 	.mcp-toggle-list {

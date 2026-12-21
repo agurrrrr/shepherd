@@ -18,6 +18,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/agurrrrr/shepherd/ent/wikipageversion"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 // ProjectCreate is the builder for creating a Project entity.
@@ -126,6 +127,12 @@ func (_c *ProjectCreate) SetNillableParallelism(v *int) *ProjectCreate {
 	if v != nil {
 		_c.SetParallelism(*v)
 	}
+	return _c
+}
+
+// SetWorktreeSetup sets the "worktree_setup" field.
+func (_c *ProjectCreate) SetWorktreeSetup(v []worktree.SetupStep) *ProjectCreate {
+	_c.mutation.SetWorktreeSetup(v)
 	return _c
 }
 
@@ -411,6 +418,10 @@ func (_c *ProjectCreate) createSpec() (*Project, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Parallelism(); ok {
 		_spec.SetField(project.FieldParallelism, field.TypeInt, value)
 		_node.Parallelism = value
+	}
+	if value, ok := _c.mutation.WorktreeSetup(); ok {
+		_spec.SetField(project.FieldWorktreeSetup, field.TypeJSON, value)
+		_node.WorktreeSetup = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(project.FieldCreatedAt, field.TypeTime, value)
