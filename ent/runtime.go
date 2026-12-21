@@ -300,7 +300,7 @@ func init() {
 	// task.DefaultHandoffDepth holds the default value on creation for the handoff_depth field.
 	task.DefaultHandoffDepth = taskDescHandoffDepth.Default.(int)
 	// taskDescCreatedAt is the schema descriptor for created_at field.
-	taskDescCreatedAt := taskFields[23].Descriptor()
+	taskDescCreatedAt := taskFields[26].Descriptor()
 	// task.DefaultCreatedAt holds the default value on creation for the created_at field.
 	task.DefaultCreatedAt = taskDescCreatedAt.Default.(func() time.Time)
 	threadFields := schema.Thread{}.Fields()

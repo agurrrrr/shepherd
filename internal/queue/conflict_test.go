@@ -68,6 +68,15 @@ func TestResolveThreadConflictMergesResolvedWorktree(t *testing.T) {
 	ctx := context.Background()
 	newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
 	proj, th := conflictFixture(t, client, "resolve")
+	wt, err := projectWorktreeManager(proj.Path).Find(ctx, proj.Path, threadWorktreeKey(th.ID))
+	if err != nil {
+		t.Fatalf("find worktree: %v", err)
+	}
+	// The finished task that created the conflict left its change in the same
+	// worktree; the resolution merges it too.
+	earlier := client.Task.Create().SetPrompt("conflicting work").
+		SetStatus(enttask.StatusCompleted).SetProject(proj).SetThread(th).
+		SetCheckpointDir(wt.WorkDir).SaveX(ctx)
 
 	task, err := ResolveThreadConflict(ctx, th.ID)
 	if err != nil {
@@ -117,6 +126,11 @@ func TestResolveThreadConflictMergesResolvedWorktree(t *testing.T) {
 	}
 	if got := readText(t, filepath.Join(proj.Path, "base.txt")); got != "both changes\n" {
 		t.Errorf("project folder = %q, want the resolved content", got)
+	}
+	original := client.Task.GetX(ctx, earlier.ID)
+	if original.MergedAt.IsZero() || original.MergePre == "" || original.MergePost == "" {
+		t.Errorf("conflicting task merge record = merged_at:%v pre:%q post:%q, want all set",
+			original.MergedAt, original.MergePre, original.MergePost)
 	}
 	th = client.Thread.GetX(ctx, th.ID)
 	if th.MergeState != entThread.MergeStateMerged {
@@ -207,6 +221,9 @@ func TestMergeThreadWorktreeAfterManualProjectFix(t *testing.T) {
 	if got := readText(t, filepath.Join(proj.Path, "base.txt")); got != "project change\n" {
 		t.Errorf("project folder changed on failed merge: %q", got)
 	}
+	if ProjectMergeInProgress(proj.Path) {
+		t.Error("project merge lock left held after failed merge")
+	}
 
 	// The user puts the project line back to the common base; the worktree
 	// change now applies cleanly.
@@ -222,6 +239,54 @@ func TestMergeThreadWorktreeAfterManualProjectFix(t *testing.T) {
 	}
 	if got := readText(t, filepath.Join(proj.Path, "base.txt")); got != "thread change\n" {
 		t.Errorf("project folder = %q, want the merged worktree change", got)
+	}
+	if ProjectMergeInProgress(proj.Path) {
+		t.Error("project merge lock left held after successful merge")
+	}
+}
+
+// A manual merge records merged_at and the merge snapshots on every finished
+// task of that conversation whose changes lived in the worktree, and leaves
+// tasks that checkpointed in the project folder alone.
+func TestMergeThreadWorktreeRecordsAllWorktreeTasks(t *testing.T) {
+	client := assignTestEnv(t)
+	ctx := context.Background()
+	proj, th := conflictFixture(t, client, "manual-record")
+	wt, err := projectWorktreeManager(proj.Path).Find(ctx, proj.Path, threadWorktreeKey(th.ID))
+	if err != nil {
+		t.Fatalf("find worktree: %v", err)
+	}
+	completed := client.Task.Create().SetPrompt("earlier merged work").
+		SetStatus(enttask.StatusCompleted).SetProject(proj).SetThread(th).
+		SetCheckpointDir(wt.WorkDir).SaveX(ctx)
+	failed := client.Task.Create().SetPrompt("earlier failed work").
+		SetStatus(enttask.StatusFailed).SetProject(proj).SetThread(th).
+		SetCheckpointDir(wt.WorkDir).SaveX(ctx)
+	projectRan := client.Task.Create().SetPrompt("ran in project folder").
+		SetStatus(enttask.StatusCompleted).SetProject(proj).SetThread(th).
+		SetCheckpointDir(proj.Path).SaveX(ctx)
+
+	if err := os.WriteFile(filepath.Join(proj.Path, "base.txt"), []byte("line one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := MergeThreadWorktree(ctx, th.ID); err != nil {
+		t.Fatalf("MergeThreadWorktree: %v", err)
+	}
+	for _, id := range []int{completed.ID, failed.ID} {
+		row := client.Task.GetX(ctx, id)
+		if row.MergedAt.IsZero() || row.MergePre == "" || row.MergePost == "" {
+			t.Errorf("task #%d merge record = merged_at:%v pre:%q post:%q, want all set",
+				id, row.MergedAt, row.MergePre, row.MergePost)
+		}
+		if _, ok := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(id, "merge-pre")); !ok {
+			t.Errorf("task #%d missing merge-pre ref", id)
+		}
+		if _, ok := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(id, "merge-post")); !ok {
+			t.Errorf("task #%d missing merge-post ref", id)
+		}
+	}
+	if got := client.Task.GetX(ctx, projectRan.ID); !got.MergedAt.IsZero() {
+		t.Errorf("project-folder task merged_at = %v, want unset", got.MergedAt)
 	}
 }
 

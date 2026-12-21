@@ -230,14 +230,18 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 
 `internal/checkpoint`는 git 플러밍만으로 프로젝트 작업 트리를 스냅샷합니다. `internal/procutil`과 표준 라이브러리만 import하고 `ent`, `queue`, `server`는 import하지 않으므로, 큐와 API가 순환 의존 없이 함께 사용할 수 있습니다.
 
-- **Ref 구조**: `refs/shepherd/tasks/<id>/start`, `end`, `pre-revert`, `reverted`. 이 prefix만 조회·삭제하므로 호출 버그가 사용자의 브랜치나 태그를 건드릴 수 없습니다.
+- **Ref 구조**: `refs/shepherd/tasks/<id>/start`, `end`, `pre-revert`, `reverted`, `merge-pre`, `merge-post`. 이 prefix만 조회·삭제하므로 호출 버그가 사용자의 브랜치나 태그를 건드릴 수 없습니다.
 - **임시 인덱스**: 스냅샷마다 실제 인덱스를 mtime을 보존해 복사한 뒤 git 공통 디렉터리 아래 `shepherd-ckpt-index-<랜덤>`을 만들고 `GIT_INDEX_FILE`로 `git add -A`를 실행합니다. 사용자의 실제 인덱스는 바뀌지 않으며, 임시 인덱스와 lock 파일은 성공·실패 모두에서 지웁니다. 커밋이 없는 저장소에서는 부모 없는 스냅샷 커밋을 만듭니다.
 - **크기 제한**: 추적되지 않은 파일 20,000개, 파일 하나 50MB, 합계 200MB. 제한을 넘으면 `ErrTooLarge`를 돌려주고 ref를 만들지 않습니다. 큰 파일만 빼고 찍으면 시작과 종료 스냅샷의 대상이 달라져 가짜 추가·삭제가 생기기 때문입니다.
 - **Diff와 복원**: diff에는 항상 `--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/`를 붙여 사용자 git 설정이 파싱을 깨지 않게 합니다. 복원은 `git merge-tree --write-tree`로 3-way 병합하고 `git apply`(`--index` 없이)로 적용해 사용자의 인덱스를 건드리지 않습니다. 충돌이면 파일 목록을 돌려주고 작업 트리는 바꾸지 않습니다.
+- **worktree 작업**: 병렬 수 2 이상 프로젝트의 작업은 대화별 worktree 안에서 체크포인트를 찍고, 스냅샷 커밋과 ref는 저장소의 공통 git 디렉터리에 있습니다. worktree가 지워진 뒤에는 변경 보기가 프로젝트 폴더에서 스냅샷을 읽고, 하위 폴더 프로젝트의 경로 접두사도 worktree와 프로젝트 폴더에서 같게 나옵니다. 병렬 수 1 작업은 예전처럼 프로젝트 폴더에서 체크포인트를 찍습니다.
+- **병합 기록**: worktree 작업의 병합이 프로젝트 폴더에 적용되면 프로세서가 프로젝트 폴더의 병합 전후 스냅샷을 `merge-pre`, `merge-post` ref로 남기고 작업 행에 `merged_at`, `merge_pre`, `merge_post`를 저장합니다. 작업 응답에는 `merged_at`이 들어가고, 작업 상세 응답에는 두 스냅샷 SHA도 들어갑니다.
+- **되돌리기 규칙**: 병렬 수 1 작업은 예전처럼 프로젝트 폴더에서 되돌립니다. 병합된 worktree 작업은 프로젝트 폴더에서 기존 3-way `Transplant`로 되돌리며(다른 대화가 병합한 변경과 사용자의 미커밋 변경은 남고, 충돌이면 파일 목록을 돌려주고 아무것도 바꾸지 않음) 다음 작업 시작 때 `Sync`가 worktree를 맞춥니다. 아직 병합되지 않은 worktree 작업(대화 상태 `pending` 또는 `conflict`)은 그 대화의 worktree만 되돌리고 프로젝트 폴더는 건드리지 않으며, worktree가 이미 지워졌으면 명확한 오류를 돌려줍니다. 되돌리기 취소도 같은 대상을 따릅니다.
+- **실행 중 검사**: 프로젝트 폴더를 바꾸는 되돌리기는 그 폴더에서 직접 실행 중인 작업(병렬 수 1)과 진행 중인 병합이 있으면 거부하지만, 다른 대화의 worktree에서 실행 중인 작업은 막지 않습니다. worktree를 바꾸는 되돌리기는 같은 대화에 실행 중인 작업이 있을 때만 거부합니다.
 - **프로세스 안전성**: `Take`와 `Transplant`는 공통 git 디렉터리(`CommonGitDir`) 기준으로 `internal/worktree`와 같은 프로세스 내 뮤텍스로 직렬화합니다. merge-tree 충돌 메시지를 파싱하므로 모든 git 호출에 `LC_ALL=C`를 사용합니다. 작성자와 커미터는 `shepherd <shepherd@localhost>`로 고정합니다.
-- **보존 정책**: `task_checkpoint_retention_days`(기본값 30, `0`이면 비활성)에 따라 데몬 시작 직후 한 번, 그 뒤 매일 정리합니다. 작업 ID별 ref를 모아 DB에 없는 작업과 기준 시각(`completed_at`, 되돌린 작업은 `reverted_at`)이 지난 작업의 ref를 지우고 `[checkpoint] pruned N refs in <dir>`를 로그로 남깁니다. 스냅샷 객체는 git 기본 gc(도달 불가 객체 2주 후 삭제)에 맡깁니다. 작업 삭제 시에는 행을 지우기 전에 ref를 지우고, 실패하면 로그만 남기고 다음 정리에서 다시 시도합니다.
-- **알려진 한계**: 스냅샷이 작업 트리 전체이므로 작업 중 다른 프로세스가 만든 변경도 함께 포함됩니다. 데몬이 작업 중 비정상 종료하면 종료 스냅샷이 없고, 복구된 작업에는 조용한 부분 diff 대신 `checkpoint_error`가 기록됩니다. 내보내기·가져오기는 체크포인트 메타데이터만 옮기고 ref는 옮기지 않으므로 다른 곳에서 복원하면 diff 이력이 없습니다.
-- **작업 삭제**: `queue.DeleteTask`가 행을 지우기 전에 체크포인트 ref를 지웁니다. 실패는 로그만 남기고 삭제를 막지 않습니다.
+- **보존 정책**: `task_checkpoint_retention_days`(기본값 30, `0`이면 비활성)에 따라 데몬 시작 직후 한 번, 그 뒤 매일 정리합니다. 병합 ref를 포함한 작업 ID별 ref를 모아 DB에 없는 작업과 기준 시각(`completed_at`, 되돌린 작업은 `reverted_at`)이 지난 작업의 ref를 지우고 `[checkpoint] pruned N refs in <dir>`를 로그로 남깁니다. worktree가 지워진 작업은 프로젝트 폴더를 통해 정리합니다. 스냅샷 객체는 git 기본 gc(도달 불가 객체 2주 후 삭제)에 맡깁니다. 작업 삭제 시에는 행을 지우기 전에 ref를 지우고, 실패하면 로그만 남기고 다음 정리에서 다시 시도합니다.
+- **알려진 한계**: 병렬 수 1 작업은 스냅샷이 프로젝트 작업 트리 전체이므로 작업 중 다른 프로세스가 만든 변경도 함께 포함됩니다. worktree 작업은 격리된 worktree를 찍으므로 다른 프로세스의 변경이 들어가지 않습니다. 데몬이 작업 중 비정상 종료하면 종료 스냅샷이 없고, 복구된 작업에는 조용한 부분 diff 대신 `checkpoint_error`가 기록됩니다. 내보내기·가져오기는 체크포인트 메타데이터만 옮기고 ref는 옮기지 않으므로 다른 곳에서 복원하면 diff 이력이 없습니다.
+- **작업 삭제**: `queue.DeleteTask`가 행을 지우기 전에 병합 ref를 포함한 체크포인트 ref를 지우며, worktree가 지워졌으면 프로젝트 폴더에서 지웁니다. 실패는 로그만 남기고 삭제를 막지 않습니다.
 
 ## 대화 (thread)
 

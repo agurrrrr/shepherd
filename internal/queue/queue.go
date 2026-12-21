@@ -450,6 +450,7 @@ func ListTasksByStatus(status task.Status) ([]*ent.Task, error) {
 		Where(task.StatusEQ(status)).
 		WithSheep().
 		WithProject().
+		WithThread().
 		Order(ent.Asc(task.FieldCreatedAt)).
 		All(ctx)
 	if err != nil {
@@ -1325,6 +1326,33 @@ func CancelPendingTask(id int) error {
 	return nil
 }
 
+// taskRefDir returns a readable git folder that owns the task's checkpoint
+// refs: its checkpoint folder when it still exists, otherwise its project
+// folder (the common git dir holds refs of every worktree).
+func taskRefDir(ctx context.Context, t *ent.Task) string {
+	if dir := usableGitDir(ctx, t.CheckpointDir); dir != "" {
+		return dir
+	}
+	if t.Edges.Project != nil {
+		return usableGitDir(ctx, t.Edges.Project.Path)
+	}
+	return ""
+}
+
+func usableGitDir(ctx context.Context, dir string) string {
+	if dir == "" {
+		return ""
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	if _, _, err := checkpoint.Probe(ctx, dir); err != nil {
+		return ""
+	}
+	return dir
+}
+
 // DeleteTask removes a task row. The linked issue is synced to failed first —
 // updateIssueStatusOnTaskComplete re-queries the task row, so it must run
 // before the delete (afterwards the query would match 0 rows). The #626 guard
@@ -1337,6 +1365,7 @@ func DeleteTask(id int) error {
 	t, err := client.Task.Query().
 		Where(task.ID(id)).
 		WithIssue().
+		WithProject().
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -1351,10 +1380,12 @@ func DeleteTask(id int) error {
 		notifyTaskFinished(id)
 	}
 
-	// Remove the task's checkpoint refs before the row disappears. A failure
-	// here must not block deletion; the retention pruner will retry later.
-	if t.CheckpointDir != "" {
-		if err := checkpoint.DeleteTaskRefs(ctx, t.CheckpointDir, id); err != nil {
+	// Remove the task's checkpoint refs before the row disappears. A worktree
+	// task's folder may already be gone; the project folder still sees the same
+	// refs in the shared git directory. A failure here must not block deletion;
+	// the retention pruner will retry later.
+	if dir := taskRefDir(ctx, t); dir != "" {
+		if err := checkpoint.DeleteTaskRefs(ctx, dir, id); err != nil {
 			log.Printf("[queue] task #%d delete checkpoint refs: %v", id, err)
 		}
 	}

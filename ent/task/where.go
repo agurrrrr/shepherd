@@ -155,6 +155,21 @@ func RevertPre(v string) predicate.Task {
 	return predicate.Task(sql.FieldEQ(FieldRevertPre, v))
 }
 
+// MergedAt applies equality check predicate on the "merged_at" field. It's identical to MergedAtEQ.
+func MergedAt(v time.Time) predicate.Task {
+	return predicate.Task(sql.FieldEQ(FieldMergedAt, v))
+}
+
+// MergePre applies equality check predicate on the "merge_pre" field. It's identical to MergePreEQ.
+func MergePre(v string) predicate.Task {
+	return predicate.Task(sql.FieldEQ(FieldMergePre, v))
+}
+
+// MergePost applies equality check predicate on the "merge_post" field. It's identical to MergePostEQ.
+func MergePost(v string) predicate.Task {
+	return predicate.Task(sql.FieldEQ(FieldMergePost, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.Task {
 	return predicate.Task(sql.FieldEQ(FieldCreatedAt, v))
@@ -1463,6 +1478,206 @@ func RevertPreEqualFold(v string) predicate.Task {
 // RevertPreContainsFold applies the ContainsFold predicate on the "revert_pre" field.
 func RevertPreContainsFold(v string) predicate.Task {
 	return predicate.Task(sql.FieldContainsFold(FieldRevertPre, v))
+}
+
+// MergedAtEQ applies the EQ predicate on the "merged_at" field.
+func MergedAtEQ(v time.Time) predicate.Task {
+	return predicate.Task(sql.FieldEQ(FieldMergedAt, v))
+}
+
+// MergedAtNEQ applies the NEQ predicate on the "merged_at" field.
+func MergedAtNEQ(v time.Time) predicate.Task {
+	return predicate.Task(sql.FieldNEQ(FieldMergedAt, v))
+}
+
+// MergedAtIn applies the In predicate on the "merged_at" field.
+func MergedAtIn(vs ...time.Time) predicate.Task {
+	return predicate.Task(sql.FieldIn(FieldMergedAt, vs...))
+}
+
+// MergedAtNotIn applies the NotIn predicate on the "merged_at" field.
+func MergedAtNotIn(vs ...time.Time) predicate.Task {
+	return predicate.Task(sql.FieldNotIn(FieldMergedAt, vs...))
+}
+
+// MergedAtGT applies the GT predicate on the "merged_at" field.
+func MergedAtGT(v time.Time) predicate.Task {
+	return predicate.Task(sql.FieldGT(FieldMergedAt, v))
+}
+
+// MergedAtGTE applies the GTE predicate on the "merged_at" field.
+func MergedAtGTE(v time.Time) predicate.Task {
+	return predicate.Task(sql.FieldGTE(FieldMergedAt, v))
+}
+
+// MergedAtLT applies the LT predicate on the "merged_at" field.
+func MergedAtLT(v time.Time) predicate.Task {
+	return predicate.Task(sql.FieldLT(FieldMergedAt, v))
+}
+
+// MergedAtLTE applies the LTE predicate on the "merged_at" field.
+func MergedAtLTE(v time.Time) predicate.Task {
+	return predicate.Task(sql.FieldLTE(FieldMergedAt, v))
+}
+
+// MergedAtIsNil applies the IsNil predicate on the "merged_at" field.
+func MergedAtIsNil() predicate.Task {
+	return predicate.Task(sql.FieldIsNull(FieldMergedAt))
+}
+
+// MergedAtNotNil applies the NotNil predicate on the "merged_at" field.
+func MergedAtNotNil() predicate.Task {
+	return predicate.Task(sql.FieldNotNull(FieldMergedAt))
+}
+
+// MergePreEQ applies the EQ predicate on the "merge_pre" field.
+func MergePreEQ(v string) predicate.Task {
+	return predicate.Task(sql.FieldEQ(FieldMergePre, v))
+}
+
+// MergePreNEQ applies the NEQ predicate on the "merge_pre" field.
+func MergePreNEQ(v string) predicate.Task {
+	return predicate.Task(sql.FieldNEQ(FieldMergePre, v))
+}
+
+// MergePreIn applies the In predicate on the "merge_pre" field.
+func MergePreIn(vs ...string) predicate.Task {
+	return predicate.Task(sql.FieldIn(FieldMergePre, vs...))
+}
+
+// MergePreNotIn applies the NotIn predicate on the "merge_pre" field.
+func MergePreNotIn(vs ...string) predicate.Task {
+	return predicate.Task(sql.FieldNotIn(FieldMergePre, vs...))
+}
+
+// MergePreGT applies the GT predicate on the "merge_pre" field.
+func MergePreGT(v string) predicate.Task {
+	return predicate.Task(sql.FieldGT(FieldMergePre, v))
+}
+
+// MergePreGTE applies the GTE predicate on the "merge_pre" field.
+func MergePreGTE(v string) predicate.Task {
+	return predicate.Task(sql.FieldGTE(FieldMergePre, v))
+}
+
+// MergePreLT applies the LT predicate on the "merge_pre" field.
+func MergePreLT(v string) predicate.Task {
+	return predicate.Task(sql.FieldLT(FieldMergePre, v))
+}
+
+// MergePreLTE applies the LTE predicate on the "merge_pre" field.
+func MergePreLTE(v string) predicate.Task {
+	return predicate.Task(sql.FieldLTE(FieldMergePre, v))
+}
+
+// MergePreContains applies the Contains predicate on the "merge_pre" field.
+func MergePreContains(v string) predicate.Task {
+	return predicate.Task(sql.FieldContains(FieldMergePre, v))
+}
+
+// MergePreHasPrefix applies the HasPrefix predicate on the "merge_pre" field.
+func MergePreHasPrefix(v string) predicate.Task {
+	return predicate.Task(sql.FieldHasPrefix(FieldMergePre, v))
+}
+
+// MergePreHasSuffix applies the HasSuffix predicate on the "merge_pre" field.
+func MergePreHasSuffix(v string) predicate.Task {
+	return predicate.Task(sql.FieldHasSuffix(FieldMergePre, v))
+}
+
+// MergePreIsNil applies the IsNil predicate on the "merge_pre" field.
+func MergePreIsNil() predicate.Task {
+	return predicate.Task(sql.FieldIsNull(FieldMergePre))
+}
+
+// MergePreNotNil applies the NotNil predicate on the "merge_pre" field.
+func MergePreNotNil() predicate.Task {
+	return predicate.Task(sql.FieldNotNull(FieldMergePre))
+}
+
+// MergePreEqualFold applies the EqualFold predicate on the "merge_pre" field.
+func MergePreEqualFold(v string) predicate.Task {
+	return predicate.Task(sql.FieldEqualFold(FieldMergePre, v))
+}
+
+// MergePreContainsFold applies the ContainsFold predicate on the "merge_pre" field.
+func MergePreContainsFold(v string) predicate.Task {
+	return predicate.Task(sql.FieldContainsFold(FieldMergePre, v))
+}
+
+// MergePostEQ applies the EQ predicate on the "merge_post" field.
+func MergePostEQ(v string) predicate.Task {
+	return predicate.Task(sql.FieldEQ(FieldMergePost, v))
+}
+
+// MergePostNEQ applies the NEQ predicate on the "merge_post" field.
+func MergePostNEQ(v string) predicate.Task {
+	return predicate.Task(sql.FieldNEQ(FieldMergePost, v))
+}
+
+// MergePostIn applies the In predicate on the "merge_post" field.
+func MergePostIn(vs ...string) predicate.Task {
+	return predicate.Task(sql.FieldIn(FieldMergePost, vs...))
+}
+
+// MergePostNotIn applies the NotIn predicate on the "merge_post" field.
+func MergePostNotIn(vs ...string) predicate.Task {
+	return predicate.Task(sql.FieldNotIn(FieldMergePost, vs...))
+}
+
+// MergePostGT applies the GT predicate on the "merge_post" field.
+func MergePostGT(v string) predicate.Task {
+	return predicate.Task(sql.FieldGT(FieldMergePost, v))
+}
+
+// MergePostGTE applies the GTE predicate on the "merge_post" field.
+func MergePostGTE(v string) predicate.Task {
+	return predicate.Task(sql.FieldGTE(FieldMergePost, v))
+}
+
+// MergePostLT applies the LT predicate on the "merge_post" field.
+func MergePostLT(v string) predicate.Task {
+	return predicate.Task(sql.FieldLT(FieldMergePost, v))
+}
+
+// MergePostLTE applies the LTE predicate on the "merge_post" field.
+func MergePostLTE(v string) predicate.Task {
+	return predicate.Task(sql.FieldLTE(FieldMergePost, v))
+}
+
+// MergePostContains applies the Contains predicate on the "merge_post" field.
+func MergePostContains(v string) predicate.Task {
+	return predicate.Task(sql.FieldContains(FieldMergePost, v))
+}
+
+// MergePostHasPrefix applies the HasPrefix predicate on the "merge_post" field.
+func MergePostHasPrefix(v string) predicate.Task {
+	return predicate.Task(sql.FieldHasPrefix(FieldMergePost, v))
+}
+
+// MergePostHasSuffix applies the HasSuffix predicate on the "merge_post" field.
+func MergePostHasSuffix(v string) predicate.Task {
+	return predicate.Task(sql.FieldHasSuffix(FieldMergePost, v))
+}
+
+// MergePostIsNil applies the IsNil predicate on the "merge_post" field.
+func MergePostIsNil() predicate.Task {
+	return predicate.Task(sql.FieldIsNull(FieldMergePost))
+}
+
+// MergePostNotNil applies the NotNil predicate on the "merge_post" field.
+func MergePostNotNil() predicate.Task {
+	return predicate.Task(sql.FieldNotNull(FieldMergePost))
+}
+
+// MergePostEqualFold applies the EqualFold predicate on the "merge_post" field.
+func MergePostEqualFold(v string) predicate.Task {
+	return predicate.Task(sql.FieldEqualFold(FieldMergePost, v))
+}
+
+// MergePostContainsFold applies the ContainsFold predicate on the "merge_post" field.
+func MergePostContainsFold(v string) predicate.Task {
+	return predicate.Task(sql.FieldContainsFold(FieldMergePost, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

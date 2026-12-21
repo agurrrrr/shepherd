@@ -68,6 +68,12 @@ type Task struct {
 	RevertedAt time.Time `json:"reverted_at,omitempty"`
 	// 되돌리기 직전 스냅샷 SHA (되돌리기 취소용)
 	RevertPre string `json:"revert_pre,omitempty"`
+	// 작업이 프로젝트 폴더에 병합된 시각
+	MergedAt time.Time `json:"merged_at,omitempty"`
+	// 프로젝트 폴더 병합 직전 스냅샷 SHA
+	MergePre string `json:"merge_pre,omitempty"`
+	// 프로젝트 폴더 병합 직후 스냅샷 SHA
+	MergePost string `json:"merge_post,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -150,9 +156,9 @@ func (*Task) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullFloat64)
 		case task.FieldID, task.FieldPromptTokens, task.FieldCompletionTokens, task.FieldOwnerPid, task.FieldPriority, task.FieldHandoffDepth:
 			values[i] = new(sql.NullInt64)
-		case task.FieldPrompt, task.FieldSummary, task.FieldStatus, task.FieldError, task.FieldModel, task.FieldProviderOverride, task.FieldShepherdKind, task.FieldCheckpointDir, task.FieldCheckpointStart, task.FieldCheckpointEnd, task.FieldCheckpointError, task.FieldRevertPre:
+		case task.FieldPrompt, task.FieldSummary, task.FieldStatus, task.FieldError, task.FieldModel, task.FieldProviderOverride, task.FieldShepherdKind, task.FieldCheckpointDir, task.FieldCheckpointStart, task.FieldCheckpointEnd, task.FieldCheckpointError, task.FieldRevertPre, task.FieldMergePre, task.FieldMergePost:
 			values[i] = new(sql.NullString)
-		case task.FieldStartedAt, task.FieldCompletedAt, task.FieldRevertedAt, task.FieldCreatedAt:
+		case task.FieldStartedAt, task.FieldCompletedAt, task.FieldRevertedAt, task.FieldMergedAt, task.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
 		case task.ForeignKeys[0]: // issue_tasks
 			values[i] = new(sql.NullInt64)
@@ -325,6 +331,24 @@ func (_m *Task) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.RevertPre = value.String
 			}
+		case task.FieldMergedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field merged_at", values[i])
+			} else if value.Valid {
+				_m.MergedAt = value.Time
+			}
+		case task.FieldMergePre:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field merge_pre", values[i])
+			} else if value.Valid {
+				_m.MergePre = value.String
+			}
+		case task.FieldMergePost:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field merge_post", values[i])
+			} else if value.Valid {
+				_m.MergePost = value.String
+			}
 		case task.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
@@ -483,6 +507,15 @@ func (_m *Task) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("revert_pre=")
 	builder.WriteString(_m.RevertPre)
+	builder.WriteString(", ")
+	builder.WriteString("merged_at=")
+	builder.WriteString(_m.MergedAt.Format(time.ANSIC))
+	builder.WriteString(", ")
+	builder.WriteString("merge_pre=")
+	builder.WriteString(_m.MergePre)
+	builder.WriteString(", ")
+	builder.WriteString("merge_post=")
+	builder.WriteString(_m.MergePost)
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

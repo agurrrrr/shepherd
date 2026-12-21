@@ -100,6 +100,7 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 			entTask.FieldStartedAt,
 			entTask.FieldCompletedAt,
 			entTask.FieldRevertedAt,
+			entTask.FieldMergedAt,
 			entTask.FieldCreatedAt,
 			entTask.FieldShepherdKind,
 		).
@@ -131,6 +132,7 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 		ThreadID         int     `json:"thread_id,omitempty"`
 		ShepherdKind     string  `json:"shepherd_kind,omitempty"`
 		RevertedAt       string  `json:"reverted_at,omitempty"`
+		MergedAt         string  `json:"merged_at,omitempty"`
 		CreatedAt        string  `json:"created_at"`
 	}
 
@@ -162,6 +164,9 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 		}
 		if !t.RevertedAt.IsZero() {
 			item.RevertedAt = t.RevertedAt.Format("2006-01-02 15:04:05")
+		}
+		if !t.MergedAt.IsZero() {
+			item.MergedAt = t.MergedAt.Format("2006-01-02 15:04:05")
 		}
 		items = append(items, item)
 	}
@@ -323,6 +328,9 @@ func (s *Server) handleGetTask(c *fiber.Ctx) error {
 		"total_tokens":      t.PromptTokens + t.CompletionTokens,
 		"reverted_at":       "",
 		"revert_pre":        t.RevertPre,
+		"merged_at":         "",
+		"merge_pre":         t.MergePre,
+		"merge_post":        t.MergePost,
 		"model":             t.Model,
 		// shepherd_kind marks 목자 tasks (#598): the task detail page hides the
 		// project link and shows a "no checkpoints" notice when it is non-empty.
@@ -338,6 +346,9 @@ func (s *Server) handleGetTask(c *fiber.Ctx) error {
 	}
 	if !t.RevertedAt.IsZero() {
 		result["reverted_at"] = t.RevertedAt.Format("2006-01-02 15:04:05")
+	}
+	if !t.MergedAt.IsZero() {
+		result["merged_at"] = t.MergedAt.Format("2006-01-02 15:04:05")
 	}
 	if t.Edges.Sheep != nil {
 		result["sheep"] = t.Edges.Sheep.Name
