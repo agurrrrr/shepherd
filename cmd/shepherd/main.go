@@ -584,13 +584,15 @@ var projectListCmd = &cobra.Command{
 	},
 }
 
+var projectRemoveForce bool
+
 var projectRemoveCmd = &cobra.Command{
 	Use:   "remove <name>",
 	Short: "Remove a project",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		name := args[0]
-		if err := project.Remove(name); err != nil {
+		if err := project.Remove(name, projectRemoveForce); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to remove project: %v\n", err)
 			os.Exit(1)
 		}
@@ -2943,6 +2945,10 @@ func runServeForeground() {
 	defer close(checkpointPruneStop)
 	go queue.StartCheckpointPruner(checkpointPruneStop)
 
+	// Clean finished thread worktrees and branches once after startup, then
+	// daily (same schedule as the checkpoint pruner).
+	go queue.StartWorktreePruner(checkpointPruneStop)
+
 	// Seed bundled skills
 	if err := skill.SeedBundledSkills(); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Failed to seed bundled skills: %v\n", err)
@@ -4006,6 +4012,7 @@ func init() {
 	projectAddCmd.Flags().StringVarP(&projectAddDesc, "desc", "d", "", i18n.T().CLIFlagProjectDesc)
 	projectCmd.AddCommand(projectAddCmd)
 	projectCmd.AddCommand(projectListCmd)
+	projectRemoveCmd.Flags().BoolVarP(&projectRemoveForce, "force", "f", false, "Delete the project even when threads have unmerged changes")
 	projectCmd.AddCommand(projectRemoveCmd)
 	rootCmd.AddCommand(projectCmd)
 

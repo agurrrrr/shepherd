@@ -125,7 +125,7 @@ func TestRemoveProjectKeepsSheep(t *testing.T) {
 
 	sh := client.Sheep.Create().SetName("양동이").SaveX(ctx)
 	client.Project.Create().SetName("demo").SetPath("/tmp/demo").SaveX(ctx)
-	if err := Remove("demo"); err != nil {
+	if err := Remove("demo", false); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 	if n, err := client.Project.Query().Count(ctx); err != nil || n != 0 {

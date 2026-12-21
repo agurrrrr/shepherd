@@ -287,10 +287,13 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	api.Delete("/projects/:name", s.handleDeleteProject)
 
 	// Threads (conversations) of a project
+	api.Get("/projects/:name/worktrees", s.handleListProjectWorktrees)
+	api.Post("/projects/:name/worktrees/prune", s.handlePruneProjectWorktrees)
 	api.Get("/projects/:name/threads", s.handleListThreads)
 	api.Post("/projects/:name/threads", s.handleCreateThread)
 	api.Get("/threads/:id", s.handleGetThread)
 	api.Patch("/threads/:id", s.handleUpdateThread)
+	api.Delete("/threads/:id", s.handleDeleteThread)
 	api.Post("/threads/:id/setup", s.handleThreadSetup)
 	api.Post("/threads/:id/merge", s.handleMergeThread)
 	api.Post("/threads/:id/resolve", s.handleResolveThread)

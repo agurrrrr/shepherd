@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -52,15 +51,7 @@ func threadWorktreeKey(threadID int) string {
 // (<parent>/<project>.worktrees, docs/parallel-worktrees.md); otherwise it
 // falls back to the config directory. The root is never inside the project.
 func projectWorktreeManager(projectDir string) worktree.Manager {
-	clean := filepath.Clean(projectDir)
-	parent, base := filepath.Dir(clean), filepath.Base(clean)
-	if parent != "" && parent != clean {
-		candidate := filepath.Join(parent, base+".worktrees")
-		if err := os.MkdirAll(candidate, 0o755); err == nil {
-			return worktree.Manager{Root: candidate}
-		}
-	}
-	return worktree.Manager{Root: filepath.Join(config.GetConfigDir(), "worktrees")}
+	return worktree.ManagerForProject(projectDir, filepath.Join(config.GetConfigDir(), "worktrees"))
 }
 
 // setThreadMergeState writes a thread's merge state and detail, then

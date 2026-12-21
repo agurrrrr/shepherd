@@ -100,6 +100,10 @@ type Worktree struct {
 type RemoveOptions struct {
 	DeleteBranch bool
 	Force        bool
+	// ResetBranchToBaseline points shepherd/<key> at the recorded baseline when
+	// the worktree is removed but the branch is kept, so a recreated worktree
+	// starts from the merged state instead of the branch's stale start point.
+	ResetBranchToBaseline bool
 }
 
 // Supported reports whether projectDir is inside a git working tree. When it
@@ -413,6 +417,9 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 	}
 
 	if !opts.DeleteBranch {
+		if opts.ResetBranchToBaseline {
+			return m.resetBranchToBaseline(ctx, top, root, key)
+		}
 		return nil
 	}
 

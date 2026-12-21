@@ -1,7 +1,7 @@
 <script>
 	import Icon from './Icon.svelte';
 	import { onMount } from 'svelte';
-	import { apiGet, apiPatch, apiPut } from '$lib/api.js';
+	import { apiGet, apiPatch, apiPost, apiPut } from '$lib/api.js';
 	import { t } from '$lib/i18n/index.js';
 
 	// The sheep rename/candidate UI moved to SheepManager (#11): sheep are no
@@ -18,15 +18,23 @@
 	let savingSetup = $state(false);
 	let setupMsg = $state('');
 
+	let worktrees = $state([]);
+	let pruning = $state(false);
+	let pruneMsg = $state('');
+
 	// Track per-server enabled state locally
 	let serverEnabled = $state({});
 
 	async function loadSettings() {
 		const encoded = encodeURIComponent(projectName);
-		const [mcpRes, projectRes] = await Promise.all([
+		const [mcpRes, projectRes, worktreeRes] = await Promise.all([
 			apiGet(`/api/projects/${encoded}/mcp-servers`),
-			apiGet(`/api/projects/${encoded}`)
+			apiGet(`/api/projects/${encoded}`),
+			apiGet(`/api/projects/${encoded}/worktrees`)
 		]);
+		if (worktreeRes?.data) {
+			worktrees = worktreeRes.data;
+		}
 		if (mcpRes?.data) {
 			mcpServers = mcpRes.data;
 			const enabled = {};
@@ -118,6 +126,39 @@
 		setTimeout(() => { setupMsg = ''; }, 4000);
 	}
 
+	function formatSize(bytes) {
+		const n = Number(bytes) || 0;
+		if (n < 1024) return `${n} B`;
+		const units = ['KB', 'MB', 'GB', 'TB'];
+		let value = n / 1024;
+		let i = 0;
+		while (value >= 1024 && i < units.length - 1) {
+			value /= 1024;
+			i++;
+		}
+		return `${value.toFixed(1)} ${units[i]}`;
+	}
+
+	async function reloadWorktrees() {
+		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/worktrees`);
+		if (res?.data) worktrees = res.data;
+	}
+
+	async function pruneWorktrees() {
+		pruning = true;
+		pruneMsg = '';
+		const res = await apiPost(`/api/projects/${encodeURIComponent(projectName)}/worktrees/prune`, {});
+		if (res?.success || res?.data) {
+			const count = res?.data?.removed ?? 0;
+			pruneMsg = $t('projectSettings.worktreeRemoved', { count });
+			await reloadWorktrees();
+		} else {
+			pruneMsg = $t('projectSettings.worktreeCleanFailed', { message: res?.message || '' });
+		}
+		pruning = false;
+		setTimeout(() => { pruneMsg = ''; }, 4000);
+	}
+
 	onMount(loadSettings);
 </script>
 
@@ -203,6 +244,38 @@
 				</button>
 				{#if setupMsg}
 					<span class="save-msg">{setupMsg}</span>
+				{/if}
+			</div>
+		</div>
+
+		<div class="project-settings-section">
+			<h4><Icon name="folder" size={15} /> {$t('projectSettings.worktreesTitle')}</h4>
+			<p class="hint">{$t('projectSettings.worktreesHint')}</p>
+			{#if worktrees.length === 0}
+				<p class="text-muted">{$t('projectSettings.worktreesEmpty')}</p>
+			{:else}
+				<div class="worktree-list">
+					{#each worktrees as wt (wt.thread_id)}
+						<div class="worktree-row">
+							<div class="worktree-main">
+								<span class="worktree-title">#{wt.thread_id} {wt.title || wt.kind}</span>
+								<span class="badge badge-state">{wt.merge_state}</span>
+							</div>
+							<div class="worktree-meta">
+								<span class="mono">{formatSize(wt.size_bytes)}</span>
+								<span>{$t('projectSettings.worktreeLastActivity')}: {wt.last_activity}</span>
+								<span class="worktree-path mono">{wt.path}</span>
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+			<div class="project-settings-actions">
+				<button class="btn" onclick={pruneWorktrees} disabled={pruning}>
+					{pruning ? $t('projectSettings.worktreeCleaning') : $t('projectSettings.worktreeCleanNow')}
+				</button>
+				{#if pruneMsg}
+					<span class="save-msg">{pruneMsg}</span>
 				{/if}
 			</div>
 		</div>
@@ -314,6 +387,47 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+	}
+
+	.worktree-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-bottom: 12px;
+	}
+	.worktree-row {
+		padding: 8px 10px;
+		background: var(--bg-secondary);
+		box-shadow: var(--px-ring), var(--px-bevel);
+	}
+	.worktree-main {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.worktree-title {
+		font-size: var(--fs-sm);
+		font-weight: var(--fw-semibold);
+	}
+	.worktree-meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px;
+		margin-top: 4px;
+		font-size: var(--fs-xs);
+		color: var(--text-secondary);
+	}
+	.worktree-path {
+		color: var(--text-tertiary);
+		word-break: break-all;
+	}
+	.badge-state {
+		font-family: var(--font-mono);
+		font-size: var(--fs-2xs);
+		text-transform: uppercase;
+		padding: 0 6px;
+		background: var(--well);
+		color: var(--text-tertiary);
 	}
 
 	.mcp-toggle-list {

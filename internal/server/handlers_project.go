@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -259,10 +260,24 @@ func checkParallelism(p *ent.Project, parallelism int) string {
 	return ""
 }
 
-// DELETE /api/projects/:name
+// DELETE /api/projects/:name?force=true — deletes the project and its thread
+// worktrees and shepherd/ branches. Without force=true, a project with threads
+// that still have unmerged changes is refused with 409.
 func (s *Server) handleDeleteProject(c *fiber.Ctx) error {
 	name := paramDecoded(c, "name")
-	if err := project.Remove(name); err != nil {
+	force := c.Query("force") == "true" || c.Query("force") == "1"
+	if !force && len(c.Body()) > 0 {
+		var body struct {
+			Force bool `json:"force"`
+		}
+		if err := c.BodyParser(&body); err == nil {
+			force = body.Force
+		}
+	}
+	if err := project.Remove(name, force); err != nil {
+		if errors.Is(err, project.ErrUnmergedChanges) {
+			return fail(c, fiber.StatusConflict, err.Error())
+		}
 		return fail(c, fiber.StatusNotFound, err.Error())
 	}
 	return success(c, nil)

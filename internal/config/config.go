@@ -28,6 +28,12 @@ const DefaultMaxUploadMB = 10
 // value, so the ceiling also bounds what a client can push at one request.
 const MaxUploadMBHardCeil = 512
 
+// DefaultWorktreeRetentionDays is the fallback for worktree_retention_days: an
+// open merged thread keeps its worktree for 7 days after its last activity,
+// then the daily cleanup removes the worktree (the branch and baseline stay so
+// the next task recreates it). 0 disables this period rule.
+const DefaultWorktreeRetentionDays = 7
+
 // DefaultBashTimeoutSeconds is the fallback for bash_timeout — the default time
 // a single shell (bash/shell/powershell/pwsh) tool call may run before the
 // daemon kills its process group. It was 120 seconds until this setting raised it
@@ -349,6 +355,11 @@ func Init() error {
 	viper.SetDefault("task_checkpoint_enabled", true)
 	// 체크포인트 ref 보존 기간(일). 0이면 자동 정리를 하지 않는다.
 	viper.SetDefault("task_checkpoint_retention_days", 30)
+	// 열린 대화가 병합된 뒤 worktree를 유지하는 기간(일). 7일은 최근 대화의
+	// worktree는 남겨 두면서 한 주에 한 번 디스크를 되찾는 값이다. 병합된
+	// worktree는 브랜치와 기준점에서 다시 만들 수 있으므로 짧게 잡아도 된다.
+	// 0이면 기간에 따른 정리를 하지 않는다(닫힌 대화와 고아 정리는 그대로).
+	viper.SetDefault("worktree_retention_days", DefaultWorktreeRetentionDays)
 
 	// 위키 자동 ingest — 작업 완료 후 위키 페이지 자동 업데이트
 	viper.SetDefault("wiki_enabled", true)
@@ -394,6 +405,16 @@ func GetString(key string) string {
 
 func GetInt(key string) int {
 	return viper.GetInt(key)
+}
+
+// GetWorktreeRetentionDays returns the worktree retention setting, falling
+// back to DefaultWorktreeRetentionDays when no layer sets it (for example a
+// test environment that resets viper). An explicit 0 stays 0.
+func GetWorktreeRetentionDays() int {
+	if !viper.IsSet("worktree_retention_days") {
+		return DefaultWorktreeRetentionDays
+	}
+	return viper.GetInt("worktree_retention_days")
 }
 
 func GetBool(key string) bool {

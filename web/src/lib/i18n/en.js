@@ -393,6 +393,8 @@ export default {
 	'commonSettings.maxUploadHint': 'Per-file upload limit. Currently in effect: {current}. You may set up to {max} MB.',
 	'commonSettings.bashTimeoutLabel': 'Bash Tool Timeout (seconds)',
 	'commonSettings.bashTimeoutHint': 'Default time one shell (bash) command may run before it is killed, when the model does not pass its own timeout. Accepts seconds or a duration like 5m. Up to {max}s. Default: {def}s.',
+	'commonSettings.worktreeRetentionLabel': 'Worktree Retention (days)',
+	'commonSettings.worktreeRetentionHint': 'Days an open merged conversation keeps its worktree after its last activity. 0 disables retention cleanup (finished threads and orphans are still cleaned).',
 	'commonSettings.sheepMemoryHint': 'Per-sheep memory accumulated under ~/.shepherd/sheep/<name>/',
 	'commonSettings.sheepMemoryPromptPlaceholder': 'Memory guidelines passed to the sheep. {{.MemoryDir}} is replaced with the actual directory path.',
 	'commonSettings.memoryDirTokenHint': 'The {{.MemoryDir}} token is replaced with the sheep\'s actual memory directory path when a task runs.',
@@ -837,6 +839,15 @@ export default {
 	'projectSettings.remove': 'Remove step',
 	'projectSettings.addStep': 'Add step',
 	'projectSettings.saved': 'Settings saved',
-	'projectSettings.saveFailed': 'Error: {message}'
+	'projectSettings.saveFailed': 'Error: {message}',
+	'projectSettings.worktreesTitle': 'Conversation worktrees',
+	'projectSettings.worktreesHint': 'Worktrees currently on disk. Cleaning removes finished threads, idle merged worktrees past the retention period, and orphans.',
+	'projectSettings.worktreesEmpty': 'No conversation worktrees on disk.',
+	'projectSettings.worktreeCleanNow': 'Clean now',
+	'projectSettings.worktreeCleaning': 'Cleaning…',
+	'projectSettings.worktreeRemoved': 'Removed {count} worktree(s)',
+	'projectSettings.worktreeCleanFailed': 'Clean failed: {message}',
+	'projectSettings.worktreeSize': 'Size',
+	'projectSettings.worktreeLastActivity': 'Last activity'
 
 };
