@@ -229,6 +229,31 @@ web/                     # Svelte SPA (JavaScript only, no TypeScript)
 └── build/               # Production build → embedded via go:embed
 ```
 
+## Realtime Events (SSE)
+
+`GET /api/events` streams every daemon event to all subscribers (`internal/server/sse.go`; broadcast is not filtered per subscriber). The queue processor reports task events through small event structs (`internal/queue/processor.go`), the server turns them into payloads (`WireProcessorCallbacks` in `internal/server/server.go`), and thread creation and changes reach subscribers through the queue's thread hooks (`WireThreadEventCallbacks`).
+
+Every payload keeps the legacy fields — `sheep_name`, `project_name` — with their old names and meanings, and adds the identity of the task and its thread:
+
+| Event | When | Extra fields |
+|---|---|---|
+| `output` | one output line of a running task | `task_id`, `thread_id`, `text` |
+| `task_start` | the task begins running | `task_id`, `thread_id`, `prompt` |
+| `task_complete` | the task completed | `task_id`, `thread_id`, `summary` |
+| `task_fail` | the task failed (including a recovered panic) | `task_id`, `thread_id`, `error` |
+| `task_stop` | the task stopped (user stop, question) | `task_id`, `thread_id`, `reason` |
+| `task_update` | a task's revert state changed | `task_id`, `thread_id`, `reverted_at` |
+| `status_change` | a sheep's status changed | `status`; `task_id`, `thread_id` when a task caused it |
+| `thread_created` | a thread was created (task resolution, thread API, first use) | `thread_id`, `project_name`, `title`, `kind`, `status` |
+| `thread_updated` | a thread's title or open/closed state changed | `thread_id`, `project_name`, `title`, `status` |
+
+Identity rules:
+
+- `task_id` and `thread_id` are omitted when zero: a shepherd task without a thread omits `thread_id`, and a `status_change` no task caused (the error→idle auto-heal) omits both.
+- `thread_updated` currently covers title and open/closed changes; merge-state changes will join it when the worktree merge stage lands.
+- The project-less `shepherd` thread never emits thread events — it is internal session storage.
+- The other event kinds (`provider_change`, `sheep_renamed`, `schedule_*`, `skill_*`) are unchanged.
+
 ## Task Checkpoints
 
 `internal/checkpoint` snapshots a project's working tree with git plumbing only. It imports `internal/procutil` and the standard library, never `ent`, `queue`, or `server`, so the queue and API can share it without an import cycle.

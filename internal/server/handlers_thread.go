@@ -129,10 +129,12 @@ func (s *Server) handleUpdateThread(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
+	changed := false
 	if body.Title != nil {
 		if err := client.Thread.UpdateOneID(id).SetTitle(strings.TrimSpace(*body.Title)).Exec(ctx); err != nil {
 			return fail(c, fiber.StatusInternalServerError, err.Error())
 		}
+		changed = true
 	}
 	if body.Status != nil && entThread.Status(*body.Status) != th.Status {
 		if entThread.Status(*body.Status) == entThread.StatusClosed {
@@ -146,6 +148,10 @@ func (s *Server) handleUpdateThread(c *fiber.Ctx) error {
 		if err != nil {
 			return fail(c, fiber.StatusInternalServerError, err.Error())
 		}
+		changed = true
+	}
+	if changed {
+		queue.NotifyThreadUpdated(ctx, client, id)
 	}
 	return s.respondThread(c, id)
 }
