@@ -254,7 +254,65 @@ func setupExcludes(ctx context.Context, workDir string) []string {
 	if err != nil {
 		return nil
 	}
-	return normalizePathList(st.Paths)
+	paths := normalizePathList(st.Paths)
+	if len(paths) == 0 {
+		return nil
+	}
+	tracked, err := trackedSetupFiles(ctx, workDir)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if setupPathConflictsWithTracked(p, tracked) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// trackedSetupFiles lists the paths in the worktree baseline tree, relative to
+// workDir. A path in this set is a baseline file: setup outputs must never hide
+// it from snapshots, dirty checks or merges.
+func trackedSetupFiles(ctx context.Context, workDir string) (map[string]bool, error) {
+	treeish := "HEAD"
+	if out, err := checkpoint.GitOutput(ctx, workDir, nil, nil, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		branch := strings.TrimSpace(string(out))
+		if strings.HasPrefix(branch, branchPrefix) {
+			ref := baselineRef(strings.TrimPrefix(branch, branchPrefix))
+			if _, ok := checkpoint.ResolveRef(ctx, workDir, ref); ok {
+				treeish = ref
+			}
+		}
+	}
+	out, err := checkpoint.GitOutput(ctx, workDir, nil, nil, "ls-tree", "-r", "--name-only", "-z", treeish, "--", ".")
+	if err != nil {
+		return nil, fmt.Errorf("list tracked files in worktree baseline: %w", err)
+	}
+	tracked := make(map[string]bool)
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p == "" {
+			continue
+		}
+		tracked[p] = true
+	}
+	return tracked, nil
+}
+
+// setupPathConflictsWithTracked reports whether rel is a tracked baseline path
+// or a folder that contains one.
+func setupPathConflictsWithTracked(rel string, tracked map[string]bool) bool {
+	if tracked[rel] {
+		return true
+	}
+	prefix := rel + "/"
+	for p := range tracked {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizePathList(paths []string) []string {
@@ -293,9 +351,10 @@ func emitSetupLine(emit func(string), format string, args ...interface{}) {
 // RunSetup runs the project's preparation steps in the worktree. It skips the
 // steps when the worktree already recorded a completed run for the same step
 // list unless Force is set. A failed run leaves Done false so the next task
-// reruns every step from the beginning. Paths produced by the steps are
-// recorded in the worktree's git admin directory and excluded from worktree
-// snapshots and merges.
+// reruns every step from the beginning. Only paths outside the worktree
+// baseline tree are recorded in the worktree's git admin directory and excluded
+// from worktree snapshots and merges; a copy/link target or a run change that
+// touches a baseline path fails the setup with that path in the reason.
 func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	if opts.WorkDir == "" {
 		return false, errors.New("worktree setup: work directory is required")
@@ -328,9 +387,16 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	if !opts.Force && st.Done && st.Hash == hash {
 		return false, nil
 	}
+	tracked, err := trackedSetupFiles(ctx, opts.WorkDir)
+	if err != nil {
+		return false, err
+	}
 
 	known := make(map[string]bool, len(st.Paths))
 	for _, p := range normalizePathList(st.Paths) {
+		if setupPathConflictsWithTracked(p, tracked) {
+			continue
+		}
 		known[p] = true
 	}
 	for _, step := range steps {
@@ -338,6 +404,9 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 			clean, err := validateSetupPath(step.Path)
 			if err != nil {
 				return false, err
+			}
+			if setupPathConflictsWithTracked(clean, tracked) {
+				continue
 			}
 			known[clean] = true
 		}
@@ -377,6 +446,8 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 			} else if !exists {
 				emitSetupLine(opts.Emit, "🧰 worktree setup: [%d/%d] copy %s skipped (source not found)", i+1, n, clean)
 				continue
+			} else if setupPathConflictsWithTracked(clean, tracked) {
+				stepErr = fmt.Errorf("path %s is tracked in the worktree baseline tree; setup cannot replace tracked files", clean)
 			} else {
 				emitSetupLine(opts.Emit, "%s %s", prefix, clean)
 				stepErr = copySetupPath(opts.ProjectDir, opts.WorkDir, clean)
@@ -389,6 +460,8 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 			} else if !exists {
 				emitSetupLine(opts.Emit, "🧰 worktree setup: [%d/%d] link %s skipped (source not found)", i+1, n, clean)
 				continue
+			} else if setupPathConflictsWithTracked(clean, tracked) {
+				stepErr = fmt.Errorf("path %s is tracked in the worktree baseline tree; setup cannot replace tracked files", clean)
 			} else {
 				emitSetupLine(opts.Emit, "%s %s", prefix, clean)
 				stepErr = linkSetupPath(opts.ProjectDir, opts.WorkDir, clean)
@@ -420,15 +493,39 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 				stepErr = fmt.Errorf("snapshot worktree after setup: %w", err)
 			}
 		} else {
-			changes, err := checkpoint.Changes(ctx, opts.WorkDir, preCommit, post.Commit)
+			_, relPrefix, probeErr := checkpoint.Probe(ctx, opts.WorkDir)
+			var changes []checkpoint.FileChange
+			if probeErr != nil {
+				err = probeErr
+			} else {
+				changes, err = checkpoint.Changes(ctx, opts.WorkDir, preCommit, post.Commit)
+			}
 			if err != nil {
 				if stepErr == nil {
 					stepErr = fmt.Errorf("list worktree setup outputs: %w", err)
 				}
 			} else {
+				trackedChanged := make(map[string]bool)
 				for _, ch := range changes {
-					if p := normalizePathList([]string{ch.Path}); len(p) == 1 {
-						known[p[0]] = true
+					for _, raw := range []string{ch.OldPath, ch.Path} {
+						p := changePathRelative(raw, relPrefix)
+						if p == "" {
+							continue
+						}
+						if tracked[p] {
+							trackedChanged[p] = true
+						} else {
+							known[p] = true
+						}
+					}
+				}
+				if len(trackedChanged) > 0 {
+					trackedErr := fmt.Errorf("setup changed tracked file(s) in the worktree baseline tree: %s", strings.Join(sortedKeys(trackedChanged), ", "))
+					emitSetupLine(opts.Emit, "🧰 worktree setup: %v", trackedErr)
+					if stepErr == nil {
+						stepErr = trackedErr
+					} else {
+						stepErr = fmt.Errorf("%w; %v", stepErr, trackedErr)
 					}
 				}
 			}
@@ -457,6 +554,26 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// changePathRelative turns a repository-relative diff path from WorkDir into a
+// path relative to WorkDir, matching the setup state's path space.
+func changePathRelative(raw, prefix string) string {
+	if raw == "" {
+		return ""
+	}
+	p := path.Clean(strings.ReplaceAll(raw, `\`, "/"))
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") {
+		return ""
+	}
+	if prefix == "" {
+		return p
+	}
+	prefix = strings.TrimSuffix(prefix, "/") + "/"
+	if !strings.HasPrefix(p, prefix) {
+		return ""
+	}
+	return strings.TrimPrefix(p, prefix)
 }
 
 func setupSourceExists(projectDir, rel string) (bool, error) {

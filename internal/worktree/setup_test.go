@@ -314,40 +314,116 @@ func TestMergeExcludesSetupOutputs(t *testing.T) {
 	}
 }
 
-// A link step replaces a path already present in the worktree (for example
-// an untracked non-ignored folder included in the start snapshot) with a
-// symlink to the project folder.
-func TestLinkReplacesExistingWorktreePath(t *testing.T) {
+// A copy or link target in the worktree baseline tree fails the setup: tracked
+// files must never be hidden from snapshots or merges by setup excludes.
+func TestSetupRejectsCopyAndLinkOfTrackedPaths(t *testing.T) {
+	requireGit(t)
+	for _, tc := range []struct {
+		name string
+		step SetupStep
+		path string
+	}{
+		{"link tracked folder", SetupStep{Kind: SetupLink, Path: "shared"}, "shared"},
+		{"copy tracked file", SetupStep{Kind: SetupCopy, Path: "config/app.ini"}, "config/app.ini"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			writeFile(t, dir, "shared/data.txt", "project data\n")
+			writeFile(t, dir, "config/app.ini", "mode=1\n")
+			commitAll(t, dir, "initial")
+			m := newManager(t)
+			wt := ensureThread(t, m, dir, "proj", "thread-1", gitRun(t, dir, "rev-parse", "HEAD"))
+			if tc.step.Kind == SetupLink {
+				writeFile(t, dir, "shared/data.txt", "changed\n")
+			} else {
+				writeFile(t, dir, tc.path, "changed\n")
+			}
+
+			_, err := RunSetup(context.Background(), SetupOptions{
+				ProjectDir: dir,
+				WorkDir:    wt.WorkDir,
+				Steps:      []SetupStep{tc.step},
+			})
+			if err == nil || !strings.Contains(err.Error(), "tracked") || !strings.Contains(err.Error(), tc.path) {
+				t.Fatalf("RunSetup error = %v, want tracked path %s rejected", err, tc.path)
+			}
+			if paths := setupExcludes(context.Background(), wt.WorkDir); containsPath(paths, tc.path) {
+				t.Errorf("setup excludes = %v, must not exclude tracked %s", paths, tc.path)
+			}
+			if tc.step.Kind == SetupLink {
+				info, err := os.Lstat(filepath.Join(wt.WorkDir, "shared"))
+				if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+					t.Errorf("worktree shared = %v err %v, want unchanged real folder", info, err)
+				}
+			} else if got := readFile(t, wt.WorkDir, "config/app.ini"); got != "mode=1\n" {
+				t.Errorf("worktree config/app.ini = %q, want baseline unchanged", got)
+			}
+		})
+	}
+}
+
+// A run step that changes a tracked baseline file fails the setup with the path
+// in the reason and never adds it to the excludes, so an agent edit to the same
+// file still merges into the project folder.
+func TestRunSetupRejectsTrackedFileChange(t *testing.T) {
 	requireGit(t)
 	dir := newRepo(t)
-	writeFile(t, dir, "shared/data.txt", "project data\n")
+	writeFile(t, dir, "lock.txt", "v1\n")
+	writeFile(t, dir, "base.txt", "base\n")
 	commitAll(t, dir, "initial")
 	m := newManager(t)
 	wt := ensureThread(t, m, dir, "proj", "thread-1", gitRun(t, dir, "rev-parse", "HEAD"))
-	if _, err := os.Stat(filepath.Join(wt.WorkDir, "shared", "data.txt")); err != nil {
-		t.Fatalf("start snapshot should contain shared/data.txt: %v", err)
-	}
-	if _, err := RunSetup(context.Background(), SetupOptions{
+
+	var out strings.Builder
+	ran, err := RunSetup(context.Background(), SetupOptions{
 		ProjectDir: dir,
 		WorkDir:    wt.WorkDir,
-		Steps:      []SetupStep{{Kind: SetupLink, Path: "shared"}},
-	}); err != nil {
-		t.Fatalf("RunSetup link: %v", err)
+		Steps:      []SetupStep{{Kind: SetupRun, Command: "echo v2 > lock.txt"}},
+		Emit:       func(s string) { out.WriteString(s) },
+	})
+	if err == nil || !strings.Contains(err.Error(), "tracked") || !strings.Contains(err.Error(), "lock.txt") {
+		t.Fatalf("RunSetup error = %v (ran=%v), want tracked lock.txt rejected\n%s", err, ran, out.String())
 	}
-	info, err := os.Lstat(filepath.Join(wt.WorkDir, "shared"))
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("worktree shared = %v err %v, want symlink", info, err)
+	if !ran {
+		t.Errorf("RunSetup ran = false, want true")
 	}
-	writeFile(t, wt.WorkDir, "agent.txt", "change\n")
+	if !strings.Contains(out.String(), "lock.txt") {
+		t.Errorf("setup output missing lock.txt reason:\n%s", out.String())
+	}
+	st, err := loadSetupState(context.Background(), wt.WorkDir)
+	if err != nil {
+		t.Fatalf("load setup state: %v", err)
+	}
+	if st.Done {
+		t.Errorf("setup state Done = true after tracked change, want false")
+	}
+	if paths := setupExcludes(context.Background(), wt.WorkDir); containsPath(paths, "lock.txt") {
+		t.Errorf("setup excludes = %v, must not exclude tracked lock.txt", paths)
+	}
+	if got := readFile(t, wt.WorkDir, "lock.txt"); got != "v2\n" {
+		t.Errorf("worktree lock.txt = %q, want run output v2", got)
+	}
+
+	writeFile(t, wt.WorkDir, "lock.txt", "agent edit\n")
+	writeFile(t, wt.WorkDir, "base.txt", "agent base\n")
 	res := mergeThread(t, m, dir, "thread-1")
 	if res.State != Merged {
 		t.Fatalf("Merge state = %s, want merged", res.State)
 	}
-	if info, err := os.Lstat(filepath.Join(dir, "shared")); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		t.Errorf("project shared should remain a real folder: info=%v err=%v", info, err)
+	mergedLock := false
+	for _, f := range res.Files {
+		if f.Path == "lock.txt" {
+			mergedLock = true
+		}
 	}
-	if got := readFile(t, dir, "shared/data.txt"); got != "project data\n" {
-		t.Errorf("project shared/data.txt = %q, want unchanged", got)
+	if !mergedLock {
+		t.Errorf("merge files = %+v, want lock.txt included", res.Files)
+	}
+	if got := readFile(t, dir, "lock.txt"); got != "agent edit\n" {
+		t.Errorf("project lock.txt = %q, want agent edit merged", got)
+	}
+	if got := readFile(t, dir, "base.txt"); got != "agent base\n" {
+		t.Errorf("project base.txt = %q, want agent base merged", got)
 	}
 }
 
