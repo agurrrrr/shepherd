@@ -519,6 +519,66 @@ func (_u *TaskUpdate) ClearRevertPre() *TaskUpdate {
 	return _u
 }
 
+// SetMergedAt sets the "merged_at" field.
+func (_u *TaskUpdate) SetMergedAt(v time.Time) *TaskUpdate {
+	_u.mutation.SetMergedAt(v)
+	return _u
+}
+
+// SetNillableMergedAt sets the "merged_at" field if the given value is not nil.
+func (_u *TaskUpdate) SetNillableMergedAt(v *time.Time) *TaskUpdate {
+	if v != nil {
+		_u.SetMergedAt(*v)
+	}
+	return _u
+}
+
+// ClearMergedAt clears the value of the "merged_at" field.
+func (_u *TaskUpdate) ClearMergedAt() *TaskUpdate {
+	_u.mutation.ClearMergedAt()
+	return _u
+}
+
+// SetMergePre sets the "merge_pre" field.
+func (_u *TaskUpdate) SetMergePre(v string) *TaskUpdate {
+	_u.mutation.SetMergePre(v)
+	return _u
+}
+
+// SetNillableMergePre sets the "merge_pre" field if the given value is not nil.
+func (_u *TaskUpdate) SetNillableMergePre(v *string) *TaskUpdate {
+	if v != nil {
+		_u.SetMergePre(*v)
+	}
+	return _u
+}
+
+// ClearMergePre clears the value of the "merge_pre" field.
+func (_u *TaskUpdate) ClearMergePre() *TaskUpdate {
+	_u.mutation.ClearMergePre()
+	return _u
+}
+
+// SetMergePost sets the "merge_post" field.
+func (_u *TaskUpdate) SetMergePost(v string) *TaskUpdate {
+	_u.mutation.SetMergePost(v)
+	return _u
+}
+
+// SetNillableMergePost sets the "merge_post" field if the given value is not nil.
+func (_u *TaskUpdate) SetNillableMergePost(v *string) *TaskUpdate {
+	if v != nil {
+		_u.SetMergePost(*v)
+	}
+	return _u
+}
+
+// ClearMergePost clears the value of the "merge_post" field.
+func (_u *TaskUpdate) ClearMergePost() *TaskUpdate {
+	_u.mutation.ClearMergePost()
+	return _u
+}
+
 // SetSheepID sets the "sheep" edge to the Sheep entity by ID.
 func (_u *TaskUpdate) SetSheepID(id int) *TaskUpdate {
 	_u.mutation.SetSheepID(id)
@@ -837,6 +897,24 @@ func (_u *TaskUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.RevertPreCleared() {
 		_spec.ClearField(task.FieldRevertPre, field.TypeString)
+	}
+	if value, ok := _u.mutation.MergedAt(); ok {
+		_spec.SetField(task.FieldMergedAt, field.TypeTime, value)
+	}
+	if _u.mutation.MergedAtCleared() {
+		_spec.ClearField(task.FieldMergedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.MergePre(); ok {
+		_spec.SetField(task.FieldMergePre, field.TypeString, value)
+	}
+	if _u.mutation.MergePreCleared() {
+		_spec.ClearField(task.FieldMergePre, field.TypeString)
+	}
+	if value, ok := _u.mutation.MergePost(); ok {
+		_spec.SetField(task.FieldMergePost, field.TypeString, value)
+	}
+	if _u.mutation.MergePostCleared() {
+		_spec.ClearField(task.FieldMergePost, field.TypeString)
 	}
 	if _u.mutation.SheepCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1460,6 +1538,66 @@ func (_u *TaskUpdateOne) ClearRevertPre() *TaskUpdateOne {
 	return _u
 }
 
+// SetMergedAt sets the "merged_at" field.
+func (_u *TaskUpdateOne) SetMergedAt(v time.Time) *TaskUpdateOne {
+	_u.mutation.SetMergedAt(v)
+	return _u
+}
+
+// SetNillableMergedAt sets the "merged_at" field if the given value is not nil.
+func (_u *TaskUpdateOne) SetNillableMergedAt(v *time.Time) *TaskUpdateOne {
+	if v != nil {
+		_u.SetMergedAt(*v)
+	}
+	return _u
+}
+
+// ClearMergedAt clears the value of the "merged_at" field.
+func (_u *TaskUpdateOne) ClearMergedAt() *TaskUpdateOne {
+	_u.mutation.ClearMergedAt()
+	return _u
+}
+
+// SetMergePre sets the "merge_pre" field.
+func (_u *TaskUpdateOne) SetMergePre(v string) *TaskUpdateOne {
+	_u.mutation.SetMergePre(v)
+	return _u
+}
+
+// SetNillableMergePre sets the "merge_pre" field if the given value is not nil.
+func (_u *TaskUpdateOne) SetNillableMergePre(v *string) *TaskUpdateOne {
+	if v != nil {
+		_u.SetMergePre(*v)
+	}
+	return _u
+}
+
+// ClearMergePre clears the value of the "merge_pre" field.
+func (_u *TaskUpdateOne) ClearMergePre() *TaskUpdateOne {
+	_u.mutation.ClearMergePre()
+	return _u
+}
+
+// SetMergePost sets the "merge_post" field.
+func (_u *TaskUpdateOne) SetMergePost(v string) *TaskUpdateOne {
+	_u.mutation.SetMergePost(v)
+	return _u
+}
+
+// SetNillableMergePost sets the "merge_post" field if the given value is not nil.
+func (_u *TaskUpdateOne) SetNillableMergePost(v *string) *TaskUpdateOne {
+	if v != nil {
+		_u.SetMergePost(*v)
+	}
+	return _u
+}
+
+// ClearMergePost clears the value of the "merge_post" field.
+func (_u *TaskUpdateOne) ClearMergePost() *TaskUpdateOne {
+	_u.mutation.ClearMergePost()
+	return _u
+}
+
 // SetSheepID sets the "sheep" edge to the Sheep entity by ID.
 func (_u *TaskUpdateOne) SetSheepID(id int) *TaskUpdateOne {
 	_u.mutation.SetSheepID(id)
@@ -1808,6 +1946,24 @@ func (_u *TaskUpdateOne) sqlSave(ctx context.Context) (_node *Task, err error) {
 	}
 	if _u.mutation.RevertPreCleared() {
 		_spec.ClearField(task.FieldRevertPre, field.TypeString)
+	}
+	if value, ok := _u.mutation.MergedAt(); ok {
+		_spec.SetField(task.FieldMergedAt, field.TypeTime, value)
+	}
+	if _u.mutation.MergedAtCleared() {
+		_spec.ClearField(task.FieldMergedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.MergePre(); ok {
+		_spec.SetField(task.FieldMergePre, field.TypeString, value)
+	}
+	if _u.mutation.MergePreCleared() {
+		_spec.ClearField(task.FieldMergePre, field.TypeString)
+	}
+	if value, ok := _u.mutation.MergePost(); ok {
+		_spec.SetField(task.FieldMergePost, field.TypeString, value)
+	}
+	if _u.mutation.MergePostCleared() {
+		_spec.ClearField(task.FieldMergePost, field.TypeString)
 	}
 	if _u.mutation.SheepCleared() {
 		edge := &sqlgraph.EdgeSpec{

@@ -10420,6 +10420,9 @@ type TaskMutation struct {
 	checkpoint_error     *string
 	reverted_at          *time.Time
 	revert_pre           *string
+	merged_at            *time.Time
+	merge_pre            *string
+	merge_post           *string
 	created_at           *time.Time
 	clearedFields        map[string]struct{}
 	sheep                *int
@@ -11792,6 +11795,153 @@ func (m *TaskMutation) ResetRevertPre() {
 	delete(m.clearedFields, task.FieldRevertPre)
 }
 
+// SetMergedAt sets the "merged_at" field.
+func (m *TaskMutation) SetMergedAt(t time.Time) {
+	m.merged_at = &t
+}
+
+// MergedAt returns the value of the "merged_at" field in the mutation.
+func (m *TaskMutation) MergedAt() (r time.Time, exists bool) {
+	v := m.merged_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMergedAt returns the old "merged_at" field's value of the Task entity.
+// If the Task object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TaskMutation) OldMergedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMergedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMergedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMergedAt: %w", err)
+	}
+	return oldValue.MergedAt, nil
+}
+
+// ClearMergedAt clears the value of the "merged_at" field.
+func (m *TaskMutation) ClearMergedAt() {
+	m.merged_at = nil
+	m.clearedFields[task.FieldMergedAt] = struct{}{}
+}
+
+// MergedAtCleared returns if the "merged_at" field was cleared in this mutation.
+func (m *TaskMutation) MergedAtCleared() bool {
+	_, ok := m.clearedFields[task.FieldMergedAt]
+	return ok
+}
+
+// ResetMergedAt resets all changes to the "merged_at" field.
+func (m *TaskMutation) ResetMergedAt() {
+	m.merged_at = nil
+	delete(m.clearedFields, task.FieldMergedAt)
+}
+
+// SetMergePre sets the "merge_pre" field.
+func (m *TaskMutation) SetMergePre(s string) {
+	m.merge_pre = &s
+}
+
+// MergePre returns the value of the "merge_pre" field in the mutation.
+func (m *TaskMutation) MergePre() (r string, exists bool) {
+	v := m.merge_pre
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMergePre returns the old "merge_pre" field's value of the Task entity.
+// If the Task object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TaskMutation) OldMergePre(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMergePre is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMergePre requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMergePre: %w", err)
+	}
+	return oldValue.MergePre, nil
+}
+
+// ClearMergePre clears the value of the "merge_pre" field.
+func (m *TaskMutation) ClearMergePre() {
+	m.merge_pre = nil
+	m.clearedFields[task.FieldMergePre] = struct{}{}
+}
+
+// MergePreCleared returns if the "merge_pre" field was cleared in this mutation.
+func (m *TaskMutation) MergePreCleared() bool {
+	_, ok := m.clearedFields[task.FieldMergePre]
+	return ok
+}
+
+// ResetMergePre resets all changes to the "merge_pre" field.
+func (m *TaskMutation) ResetMergePre() {
+	m.merge_pre = nil
+	delete(m.clearedFields, task.FieldMergePre)
+}
+
+// SetMergePost sets the "merge_post" field.
+func (m *TaskMutation) SetMergePost(s string) {
+	m.merge_post = &s
+}
+
+// MergePost returns the value of the "merge_post" field in the mutation.
+func (m *TaskMutation) MergePost() (r string, exists bool) {
+	v := m.merge_post
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMergePost returns the old "merge_post" field's value of the Task entity.
+// If the Task object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TaskMutation) OldMergePost(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMergePost is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMergePost requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMergePost: %w", err)
+	}
+	return oldValue.MergePost, nil
+}
+
+// ClearMergePost clears the value of the "merge_post" field.
+func (m *TaskMutation) ClearMergePost() {
+	m.merge_post = nil
+	m.clearedFields[task.FieldMergePost] = struct{}{}
+}
+
+// MergePostCleared returns if the "merge_post" field was cleared in this mutation.
+func (m *TaskMutation) MergePostCleared() bool {
+	_, ok := m.clearedFields[task.FieldMergePost]
+	return ok
+}
+
+// ResetMergePost resets all changes to the "merge_post" field.
+func (m *TaskMutation) ResetMergePost() {
+	m.merge_post = nil
+	delete(m.clearedFields, task.FieldMergePost)
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *TaskMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -12018,7 +12168,7 @@ func (m *TaskMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *TaskMutation) Fields() []string {
-	fields := make([]string, 0, 24)
+	fields := make([]string, 0, 27)
 	if m.prompt != nil {
 		fields = append(fields, task.FieldPrompt)
 	}
@@ -12088,6 +12238,15 @@ func (m *TaskMutation) Fields() []string {
 	if m.revert_pre != nil {
 		fields = append(fields, task.FieldRevertPre)
 	}
+	if m.merged_at != nil {
+		fields = append(fields, task.FieldMergedAt)
+	}
+	if m.merge_pre != nil {
+		fields = append(fields, task.FieldMergePre)
+	}
+	if m.merge_post != nil {
+		fields = append(fields, task.FieldMergePost)
+	}
 	if m.created_at != nil {
 		fields = append(fields, task.FieldCreatedAt)
 	}
@@ -12145,6 +12304,12 @@ func (m *TaskMutation) Field(name string) (ent.Value, bool) {
 		return m.RevertedAt()
 	case task.FieldRevertPre:
 		return m.RevertPre()
+	case task.FieldMergedAt:
+		return m.MergedAt()
+	case task.FieldMergePre:
+		return m.MergePre()
+	case task.FieldMergePost:
+		return m.MergePost()
 	case task.FieldCreatedAt:
 		return m.CreatedAt()
 	}
@@ -12202,6 +12367,12 @@ func (m *TaskMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldRevertedAt(ctx)
 	case task.FieldRevertPre:
 		return m.OldRevertPre(ctx)
+	case task.FieldMergedAt:
+		return m.OldMergedAt(ctx)
+	case task.FieldMergePre:
+		return m.OldMergePre(ctx)
+	case task.FieldMergePost:
+		return m.OldMergePost(ctx)
 	case task.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	}
@@ -12373,6 +12544,27 @@ func (m *TaskMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRevertPre(v)
+		return nil
+	case task.FieldMergedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMergedAt(v)
+		return nil
+	case task.FieldMergePre:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMergePre(v)
+		return nil
+	case task.FieldMergePost:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMergePost(v)
 		return nil
 	case task.FieldCreatedAt:
 		v, ok := value.(time.Time)
@@ -12549,6 +12741,15 @@ func (m *TaskMutation) ClearedFields() []string {
 	if m.FieldCleared(task.FieldRevertPre) {
 		fields = append(fields, task.FieldRevertPre)
 	}
+	if m.FieldCleared(task.FieldMergedAt) {
+		fields = append(fields, task.FieldMergedAt)
+	}
+	if m.FieldCleared(task.FieldMergePre) {
+		fields = append(fields, task.FieldMergePre)
+	}
+	if m.FieldCleared(task.FieldMergePost) {
+		fields = append(fields, task.FieldMergePost)
+	}
 	return fields
 }
 
@@ -12626,6 +12827,15 @@ func (m *TaskMutation) ClearField(name string) error {
 	case task.FieldRevertPre:
 		m.ClearRevertPre()
 		return nil
+	case task.FieldMergedAt:
+		m.ClearMergedAt()
+		return nil
+	case task.FieldMergePre:
+		m.ClearMergePre()
+		return nil
+	case task.FieldMergePost:
+		m.ClearMergePost()
+		return nil
 	}
 	return fmt.Errorf("unknown Task nullable field %s", name)
 }
@@ -12702,6 +12912,15 @@ func (m *TaskMutation) ResetField(name string) error {
 		return nil
 	case task.FieldRevertPre:
 		m.ResetRevertPre()
+		return nil
+	case task.FieldMergedAt:
+		m.ResetMergedAt()
+		return nil
+	case task.FieldMergePre:
+		m.ResetMergePre()
+		return nil
+	case task.FieldMergePost:
+		m.ResetMergePost()
 		return nil
 	case task.FieldCreatedAt:
 		m.ResetCreatedAt()

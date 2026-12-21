@@ -128,14 +128,17 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 		skip = 0
 	}
 
-	// Build git log command. Checkpoint snapshots live under refs/shepherd/*;
-	// exclude them from --all and from %D decorations so the commit graph only
-	// shows real user history. --exclude must precede --all to take effect.
+	// Build git log command. Checkpoint snapshots live under refs/shepherd/* and
+	// conversation worktrees use shepherd/* branches; exclude both from --all
+	// and from %D decorations so the commit graph only shows real user history.
+	// --exclude must precede --all to take effect.
 	args := []string{"-C", p.Path, "log",
 		"--format=%H|%h|%an|%ae|%aI|%s|%P|%D",
 		"--exclude=refs/shepherd/*",
+		"--exclude=refs/heads/shepherd/*",
 		"--all",
 		"--decorate-refs-exclude=refs/shepherd/*",
+		"--decorate-refs-exclude=refs/heads/shepherd/*",
 		fmt.Sprintf("-n%d", limit),
 		fmt.Sprintf("--skip=%d", skip),
 	}
@@ -147,6 +150,7 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 		args = []string{"-C", p.Path, "log",
 			"--format=%H|%h|%an|%ae|%aI|%s|%P|%D",
 			"--decorate-refs-exclude=refs/shepherd/*",
+			"--decorate-refs-exclude=refs/heads/shepherd/*",
 			fmt.Sprintf("-n%d", limit),
 			fmt.Sprintf("--skip=%d", skip),
 			branch,
@@ -198,7 +202,8 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 	}
 
 	// Get total commit count
-	countCmd := newGitCmd("-C", p.Path, "rev-list", "--count", "--exclude=refs/shepherd/*", "--all")
+	countCmd := newGitCmd("-C", p.Path, "rev-list", "--count",
+		"--exclude=refs/shepherd/*", "--exclude=refs/heads/shepherd/*", "--all")
 	countOut, _ := countCmd.Output()
 	total, _ := strconv.Atoi(strings.TrimSpace(string(countOut)))
 
@@ -239,6 +244,9 @@ func (s *Server) handleGitBranches(c *fiber.Ctx) error {
 		}
 		parts := strings.SplitN(line, "|", 3)
 		if len(parts) < 3 {
+			continue
+		}
+		if strings.HasPrefix(parts[0], "shepherd/") {
 			continue
 		}
 		branches = append(branches, gitBranch{

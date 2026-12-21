@@ -295,6 +295,33 @@ func TestDispatchParallelMergesIntoProjectFolder(t *testing.T) {
 	if !strings.Contains(strings.Join(row.Output, "\n"), "🔀 merged") {
 		t.Errorf("task output lacks the merge line: %+v", row.Output)
 	}
+	if row.MergedAt.IsZero() || row.MergePre == "" || row.MergePost == "" {
+		t.Errorf("merge record = merged_at:%v pre:%q post:%q, want all set",
+			row.MergedAt, row.MergePre, row.MergePost)
+	}
+	refs, err := checkpoint.ListTaskRefs(ctx, proj.Path)
+	if err != nil {
+		t.Fatalf("ListTaskRefs: %v", err)
+	}
+	hasRef := map[string]bool{}
+	for _, ref := range refs[task.ID] {
+		hasRef[ref] = true
+	}
+	for _, kind := range []string{"merge-pre", "merge-post"} {
+		ref := checkpoint.TaskRef(task.ID, kind)
+		if !hasRef[ref] {
+			t.Errorf("task refs = %v, want %s", refs[task.ID], ref)
+		}
+		if got, ok := checkpoint.ResolveRef(ctx, proj.Path, ref); !ok || got == "" {
+			t.Errorf("%s does not resolve: %q %v", ref, got, ok)
+		}
+	}
+	if got, _ := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(task.ID, "merge-pre")); got != row.MergePre {
+		t.Errorf("merge-pre ref = %q, want %q", got, row.MergePre)
+	}
+	if got, _ := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(task.ID, "merge-post")); got != row.MergePost {
+		t.Errorf("merge-post ref = %q, want %q", got, row.MergePost)
+	}
 }
 
 // Two threads edit the same line. The first merge lands; the second merge
@@ -625,5 +652,66 @@ func TestRecoverStuckTasksMarksPendingWorktreeThread(t *testing.T) {
 	th = client.Thread.GetX(ctx, th.ID)
 	if th.MergeState != entThread.MergeStatePending {
 		t.Errorf("thread merge_state = %q, want pending after recovery", th.MergeState)
+	}
+}
+
+// After a merged task is reverted in the project folder, the next task of its
+// conversation starts with Sync and brings the worktree back in line with the
+// reverted project folder.
+func TestDispatchParallelSyncAlignsWorktreeAfterMergedRevert(t *testing.T) {
+	setCheckpointEnabled(t, true)
+	client := assignTestEnv(t)
+	fake := installWorktreeExecutors(t, false)
+	ctx := context.Background()
+
+	proj := newGitProject(t, client, "sync-revert", 2)
+	newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
+	th := newThread(t, client, proj, "one")
+	task := newPendingInThread(t, client, "add agent file", proj, th)
+	fake.acts[task.ID] = func(runDir string) {
+		if err := os.WriteFile(filepath.Join(runDir, "agent.txt"), []byte("agent change\n"), 0o644); err != nil {
+			t.Errorf("write agent file: %v", err)
+		}
+	}
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	row := waitTaskSettled(t, client, assignedSheep(t, client, task.ID), task.ID)
+	if row.Status != enttask.StatusCompleted {
+		t.Fatalf("task status = %s (err %q), want completed", row.Status, row.Error)
+	}
+	agentPath := filepath.Join(proj.Path, "agent.txt")
+	if _, err := os.Stat(agentPath); err != nil {
+		t.Fatalf("merged agent.txt missing from project: %v", err)
+	}
+
+	// Reverting the merged task in the project folder removes only its change.
+	tr, err := checkpoint.Transplant(ctx, proj.Path, row.CheckpointEnd, row.CheckpointStart, "", "", false)
+	if err != nil {
+		t.Fatalf("revert transplant: %v (start=%q end=%q errText=%q)", err, row.CheckpointStart, row.CheckpointEnd, row.CheckpointError)
+	}
+	if !tr.Changed {
+		t.Fatalf("revert transplant changed=false (start=%q end=%q)", row.CheckpointStart, row.CheckpointEnd)
+	}
+	if _, err := os.Stat(agentPath); !os.IsNotExist(err) {
+		t.Fatalf("project agent.txt still exists after revert: %v", err)
+	}
+
+	next := newPendingInThread(t, client, "next task", proj, th)
+	sawReverted := false
+	fake.acts[next.ID] = func(runDir string) {
+		if _, err := os.Stat(filepath.Join(runDir, "agent.txt")); os.IsNotExist(err) {
+			sawReverted = true
+		} else {
+			t.Errorf("worktree still has the reverted agent.txt before the next run: %v", err)
+		}
+	}
+	p.checkAndExecutePendingTasks()
+	waitTaskSettled(t, client, assignedSheep(t, client, next.ID), next.ID)
+	if !sawReverted {
+		t.Error("next run did not observe the synced worktree")
+	}
+	if got, _ := os.ReadFile(filepath.Join(proj.Path, "base.txt")); string(got) != "line one\n" {
+		t.Errorf("project base.txt = %q, want unchanged", got)
 	}
 }

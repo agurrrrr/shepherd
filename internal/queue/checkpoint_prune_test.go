@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -145,5 +146,75 @@ func TestDeleteTaskRemovesCheckpointRefs(t *testing.T) {
 	}
 	if taskRefIDs(t, repo)[created.ID] {
 		t.Fatal("checkpoint refs should be deleted with the task")
+	}
+}
+
+func takeAllTaskRefs(t *testing.T, repo string, id int) {
+	t.Helper()
+	for _, kind := range []string{"start", "end", "merge-pre", "merge-post"} {
+		if _, err := checkpoint.Take(context.Background(), repo,
+			checkpoint.TaskRef(id, kind),
+			fmt.Sprintf("task %d %s", id, kind)); err != nil {
+			t.Fatalf("take ref %s for task %d: %v", kind, id, err)
+		}
+	}
+}
+
+func TestPruneTaskCheckpointsRemovesDeletedWorktreeAndMergeRefs(t *testing.T) {
+	withTestDB(t)
+	repo := newCheckpointRepo(t)
+	ctx := context.Background()
+	proj := db.Client().Project.Create().SetName("prune-wt").SetPath(repo).SetParallelism(2).SaveX(ctx)
+	gone := t.TempDir()
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	created := db.Client().Task.Create().
+		SetPrompt("deleted worktree").
+		SetStatus(task.StatusCompleted).
+		SetCompletedAt(time.Now().AddDate(0, 0, -40)).
+		SetCheckpointDir(gone).
+		SetProject(proj).
+		SaveX(ctx)
+	takeAllTaskRefs(t, repo, created.ID)
+
+	deleted, err := PruneTaskCheckpoints(ctx, 30)
+	if err != nil {
+		t.Fatalf("PruneTaskCheckpoints: %v", err)
+	}
+	if deleted != 4 {
+		t.Fatalf("deleted %d refs, want 4 (start, end, merge-pre, merge-post)", deleted)
+	}
+	if taskRefIDs(t, repo)[created.ID] {
+		t.Fatal("refs of the task whose worktree was removed should be pruned")
+	}
+}
+
+func TestDeleteTaskRemovesMergeRefsAfterWorktreeRemoved(t *testing.T) {
+	client := withTestDB(t)
+	repo := newCheckpointRepo(t)
+	ctx := context.Background()
+	proj := db.Client().Project.Create().SetName("delete-wt").SetPath(repo).SetParallelism(2).SaveX(ctx)
+	gone := t.TempDir()
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	created := db.Client().Task.Create().
+		SetPrompt("delete merged worktree task").
+		SetStatus(task.StatusCompleted).
+		SetCompletedAt(time.Now()).
+		SetCheckpointDir(gone).
+		SetProject(proj).
+		SaveX(ctx)
+	takeAllTaskRefs(t, repo, created.ID)
+
+	if err := DeleteTask(created.ID); err != nil {
+		t.Fatalf("DeleteTask: %v", err)
+	}
+	if taskRefIDs(t, repo)[created.ID] {
+		t.Fatal("all task refs should be deleted even after the worktree was removed")
+	}
+	if _, err := client.Task.Get(ctx, created.ID); err == nil {
+		t.Fatal("task row should be deleted")
 	}
 }

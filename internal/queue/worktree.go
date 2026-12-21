@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/agurrrrr/shepherd/ent"
 	enttask "github.com/agurrrrr/shepherd/ent/task"
@@ -116,6 +118,8 @@ func markThreadsPendingForRecoveredWorktrees(ctx context.Context, taskIDs []int)
 func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, taskID int, emit func(string)) {
 	key := threadWorktreeKey(threadID)
 	mgr := projectWorktreeManager(project.Path)
+	release := beginProjectMerge(project.Path)
+	defer release()
 	res, err := mgr.Merge(ctx, worktree.MergeSpec{ProjectDir: project.Path, Key: key})
 	if err != nil {
 		if emit != nil {
@@ -127,6 +131,7 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 	}
 	switch res.State {
 	case worktree.Merged:
+		recordTaskMerge(ctx, project.Path, taskID, res.Pre, res.Post)
 		setThreadMergeState(threadID, entThread.MergeStateMerged, "")
 		if emit != nil {
 			emit(fmt.Sprintf("🔀 merged %d file(s) into the project folder\n", len(res.Files)))
@@ -143,6 +148,70 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 				len(res.Conflicts), strings.Join(res.Conflicts, ", ")))
 		}
 	}
+}
+
+// recordTaskMerge links the project-folder snapshots and time of a merge to
+// the task that produced it. The task detail reads them back to decide whether
+// a revert changes the project folder or the thread's worktree.
+func recordTaskMerge(ctx context.Context, projectDir string, taskID int, pre, post string) {
+	if pre != "" {
+		if err := checkpoint.RecordTaskRef(ctx, projectDir, taskID, "merge-pre", pre); err != nil {
+			log.Printf("[queue] task #%d record merge-pre ref: %v", taskID, err)
+		}
+	}
+	if post != "" {
+		if err := checkpoint.RecordTaskRef(ctx, projectDir, taskID, "merge-post", post); err != nil {
+			log.Printf("[queue] task #%d record merge-post ref: %v", taskID, err)
+		}
+	}
+	update := db.Client().Task.UpdateOneID(taskID).SetMergedAt(time.Now())
+	if pre != "" {
+		update = update.SetMergePre(pre)
+	}
+	if post != "" {
+		update = update.SetMergePost(post)
+	}
+	if _, err := update.Save(ctx); err != nil {
+		log.Printf("[queue] task #%d save merge record: %v", taskID, err)
+	}
+}
+
+var (
+	projectMergesMu sync.Mutex
+	projectMerges   = make(map[string]int)
+)
+
+func projectMergeKey(dir string) string {
+	clean := filepath.Clean(dir)
+	if abs, err := filepath.Abs(clean); err == nil {
+		return abs
+	}
+	return clean
+}
+
+func beginProjectMerge(projectDir string) func() {
+	key := projectMergeKey(projectDir)
+	projectMergesMu.Lock()
+	projectMerges[key]++
+	projectMergesMu.Unlock()
+	return func() {
+		projectMergesMu.Lock()
+		if projectMerges[key] <= 1 {
+			delete(projectMerges, key)
+		} else {
+			projectMerges[key]--
+		}
+		projectMergesMu.Unlock()
+	}
+}
+
+// ProjectMergeInProgress reports whether a worktree merge is currently being
+// applied to projectDir.
+func ProjectMergeInProgress(projectDir string) bool {
+	key := projectMergeKey(projectDir)
+	projectMergesMu.Lock()
+	defer projectMergesMu.Unlock()
+	return projectMerges[key] > 0
 }
 
 // prepareWorktreeRun brings the thread's worktree up to date with the project
