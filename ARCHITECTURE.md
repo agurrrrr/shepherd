@@ -7,7 +7,8 @@
 1. **All AI interactions go through CLI subprocesses** — no direct API calls, no API key management
 2. **Daemon owns all business logic** — CLI, Web UI, and MCP are pure presentation layers
 3. **Sheep are a shared pool** — each sheep has a provider and an optional model, and every task runs on an idle sheep that fits
-4. **Single binary deployment** — Web UI is embedded via `go:embed`
+4. **Conversations are the work unit** — every project task belongs to one thread (conversation); a parallel project runs each conversation in its own git worktree and merges successful runs back into the project folder automatically
+5. **Single binary deployment** — Web UI is embedded via `go:embed`
 
 ## System Overview
 
@@ -40,36 +41,66 @@
 └─────────┘   └─────────────┘  └────────────┘
 ```
 
+The queue processor assigns each task with `internal/assign` (provider/model resolution and idle sheep pick). Parallel projects run every conversation in a git worktree managed by `internal/worktree`, which snapshots and merges with `internal/checkpoint`.
+
 ## Data Flow
 
 ### Task Execution
 
 ```
-1. User submits task
+1. Task submitted
    ├── CLI:   shepherd "Add login feature" → POST /api/embedded/run (embedded run in cwd)
    ├── WebUI: POST /api/tasks (project screen) or POST /api/shepherd/tasks (shepherd console)
-   └── MCP:   task_start tool call
+   ├── MCP:   task_start tool call
+   └── Issue execution and schedules create tasks through the same queue
 
-2. Task is queued
-   ├── A project task joins one thread (conversation) of its project; see Threads
-   └── Queue Processor takes pending tasks by priority, then age, and for
-       each task:
-       ├── Resolve provider and model (task → issue → project default →
-       │   global default, first set wins; internal/assign)
-       ├── Pick an idle sheep of that provider (internal/assign; prefers the
-       │   sheep that ran the previous task of the task's thread)
-       └── start at most one task per project and per thread, respecting
-           max_concurrent_tasks and concurrency_limits
+2. Thread decided (internal/queue/thread.go, every path the same way)
+   ├── An explicit thread_id joins that thread (closed or foreign-project: refused)
+   ├── Issue tasks join the issue's thread; schedule tasks the schedule's thread
+   ├── Everything else joins the project's default thread (created on first use)
+   └── Retries, retry-from and handoff follow-ups stay in the original thread
 
-3. Worker executes
+3. Queue processor dispatches
+   ├── Takes pending tasks by priority, then age
+   ├── Resolve provider and model (task → issue → project default →
+   │   global default, first set wins; internal/assign)
+   ├── Pick an idle sheep of that provider (internal/assign; prefers the
+   │   sheep that ran the previous task of the task's thread)
+   └── Gate each task: at most one task per thread, at most the project's
+       parallelism per project, a conflicted thread is not dispatched,
+       and max_concurrent_tasks / concurrency_limits apply
+
+4. Worktree prepared (parallelism 2+ projects only; internal/queue/worktree.go)
+   ├── New conversation: the worktree is created from a snapshot of the
+   │   project folder (uncommitted changes included), then the project's
+   │   worktree_setup steps run in it
+   └── Existing worktree: Sync with the project folder; a sync conflict puts
+       the thread into conflict and the run does not start
+
+5. Worker executes
+   ├── In the conversation's worktree (parallel projects) or the project
+   │   folder (parallelism 1), with SHEPHERD_SLOT and the other identity
+   │   variables (see Task Environment Variables)
    ├── Claude Code CLI: claude --print --resume <session_id> -p <prompt>
    ├── Or OpenCode CLI: opencode --resume <session_id> -p <prompt>
-   └── Output is streamed in real-time via SSE
+   └── Output is streamed in real-time via SSE (task_id and thread_id on
+       every task event)
 
-4. Results recorded
-   ├── Task status: running → completed/failed
-   ├── Summary, modified files, error (if any)
+6. Results recorded
+   ├── Checkpoint snapshots at start and end refs; parallel runs snapshot the
+   │   worktree, serial runs the project folder
+   ├── Task status: running → completed/failed; summary, modified files, error
    └── Session ID stored on the task's thread for conversation continuity
+
+7. Merge (parallelism 2+ projects only; internal/worktree Merge)
+   ├── Success: a 3-way merge-tree of the worktree into the project folder's
+   │   snapshot, applied to the folder (HEAD, branches and index untouched);
+   │   the thread shows merged and merge-pre/merge-post refs are recorded
+   ├── Conflict: the folder stays untouched, the thread shows conflict with
+   │   the file list and raises a needs-attention item; the user resolves it
+   │   with resolve / merge / discard (see Threads)
+   └── Failed or stopped: no merge; the thread shows pending while its
+       worktree holds the changes
 ```
 
 ### Assignment Rules (`internal/assign`)
@@ -251,7 +282,7 @@ Every payload keeps the legacy fields — `sheep_name`, `project_name` — with 
 Identity rules:
 
 - `task_id` and `thread_id` are omitted when zero: a shepherd task without a thread omits `thread_id`, and a `status_change` no task caused (the error→idle auto-heal) omits both.
-- `thread_updated` currently covers title and open/closed changes; merge-state changes will join it when the worktree merge stage lands.
+- `thread_updated` fires for title, open/closed and merge-state changes; its payload carries `thread_id`, `project_name`, `title` and `status`, so clients refresh the merge state from the thread list.
 - The project-less `shepherd` thread never emits thread events — it is internal session storage.
 - The other event kinds (`provider_change`, `sheep_renamed`, `schedule_*`, `skill_*`) are unchanged.
 
@@ -277,7 +308,7 @@ Identity rules:
 A thread is one conversation of a project (`ent/schema/thread.go`). Every project task belongs to exactly one thread; shepherd tasks have none.
 
 - **Which thread**: `internal/queue/thread.go` decides it when the task is created, the same way for every path (API, MCP, CLI, issues, schedules, retries). An explicit `thread_id` joins that thread and is refused when the thread is closed or in another project. An issue task joins the issue's thread, a schedule task the schedule's thread, any other task the project's default thread; each is created on first use. Retries, retry-from and handoff follow-ups stay in the original task's thread.
-- **One task at a time**: the queue processor skips a pending task while its thread (or, for now, its project) runs a task. It prefers the sheep that ran the thread's previous task.
+- **One task at a time**: a thread runs one task at a time, and a project runs at most its parallelism tasks at once (default 1). A conflicted thread is not dispatched until the conflict is resolved. The processor prefers the sheep that ran the thread's previous task.
 - **Session**: the provider session lives on the thread, not on the sheep. A run resumes it when `session_reuse` is on, the run is not forced fresh, and the session was made by the same provider in the same working directory (`docs/parallel-worktrees.md` A); otherwise it starts fresh. When the run ends, its session replaces the thread's. The shepherd's commands keep their session in the one project-less `shepherd` thread; review and patrol runs always start fresh.
 - **Closing**: chat and schedule threads can be closed when no task is pending or running; default, issue and shepherd threads stay open. A schedule's next run reopens its thread.
 - **Merge conflicts**: when a thread's worktree merge or sync conflicts, the thread enters `merge_state=conflict` with the conflicting files in `merge_detail` and its queued tasks wait. It appears in the needs-attention list as kind `merge_conflict` (severity 8, action kind `resolve_merge_conflict`, Detail carries `thread_id` and `conflict_files`; the fingerprint uses the thread's updated_at so it stays stable during one conflict and changes on a new one). Entering conflict sends one Discord and Web Push notice. Three actions resolve it, all refused with 409 while the thread has a running task: `POST /api/threads/:id/resolve` (allowed only in conflict) merges the project folder into the worktree with conflict markers via `worktree.SyncWithMarkers`, queues a priority resolution task in that worktree with the file list and build/test instructions, and moves the thread to `pending`; the normal merge on task success then moves it to `merged`, or back to `conflict` on another conflict with no automatic retry. `POST /api/threads/:id/merge` (conflict or pending) retries the worktree merge and records `merged`, `none`, or `conflict`. `POST /api/threads/:id/discard` (conflict only, body `{"confirm": true}`) removes the thread worktree and branch without touching the project folder and sets `none`; pending tasks are kept and the next one starts from a fresh worktree.
@@ -341,6 +372,16 @@ Project 0:N Skill        # A project can have project-scoped skills
 | Config-based auth | Single-user tool; no need for user table in DB |
 | Sheep pool, per-task assignment | Provider and model are chosen per task (task → issue → project → global); sheep stay reusable across projects |
 | Sessions on threads | A conversation continues whichever sheep runs its next task. Browser sessions and sheep memory stay per sheep: a sheep runs one task at a time, so nothing shares them concurrently |
+| Auto-merge on success, ask only on conflict | Parallel conversations must land in one folder without manual steps; a conflict is the one case where a wrong guess costs, so it stops and asks (resolve / merge / discard) |
+| One task per sheep | Sheep state, the circuit breaker, live output and browser profiles all assume one sheep = one run; more parallelism means more sheep, not more slots per sheep |
+| Non-git projects stay serial | Worktrees need a git repository; parallelism is pinned to 1 and the settings screen shows the reason |
+| Conversation as the work unit | Issues are conversations (retries and review rounds reuse the worktree and branch), and free "new conversations" open beside them; sessions live on the thread, not the sheep |
+
+Considered and rejected:
+
+- **Several sheep running in the same folder at once**: files, build artifacts, and checkpoints interleave, and because a checkpoint snapshots the whole folder, revert stops being exact.
+- **Copying the whole folder per task**: works without git, but it is heavy and there is no sound way to combine the results back.
+- **Several execution slots per sheep**: sheep state, the circuit breaker, streamed output, and browser profiles are built on "one sheep, one run".
 
 ## Multi-Provider Architecture
 
@@ -352,9 +393,8 @@ AgentProvider (interface)
                       # Falls back on rate limit
 ```
 
-Each sheep carries a provider and an optional model. Per task, the provider
-and model resolve from task → issue → project default → global default
-(see Assignment Rules above).
+Each sheep carries a provider and an optional model; how a task's provider
+and model are resolved, see Assignment Rules (`internal/assign`) above.
 
 ## Security Model
 

@@ -1,5 +1,27 @@
 # Parallel worktrees: session, start-point, merge and untracked-file measurements
 
+> **This is a pre-implementation measurement record.** It was written for the
+> design review before the parallel-worktree code landed. The final behaviour
+> is documented in `README.md` (Parallel work) and `ARCHITECTURE.md` (Threads
+> and Worktrees); the measurement text below is unchanged and describes the
+> probe environment, not the shipped code. How the recommendations turned out:
+>
+> - **Merge Method A was implemented** as recommended: `internal/worktree`
+>   `Merge`/`Sync` use `merge-tree --write-tree` plus patch apply, leave the
+>   project HEAD, branches and index untouched, and serialize per repository.
+> - **The worktree root beside the project folder was implemented** with the
+>   config-directory fallback the document recommends.
+> - **Fixed per-conversation worktree paths were implemented**: a thread owns
+>   its worktree, and a conversation whose run directory changed starts a
+>   fresh session, as recommended (the session resumes only within the same
+>   provider and directory).
+> - **Added after the measurement, not covered here**: per-project preparation
+>   steps (`worktree_setup` copy/link/run), the per-task `SHEPHERD_SLOT` and
+>   identity environment variables, worktree retention and cleanup, and the
+>   merge-conflict resolution actions.
+> - The measurement limits below still stand (Windows not measured, some
+>   providers not installed, submodules and large trees not measured).
+
 This document records the measurements behind stage 2 of the parallel-worktree
 design (issue shepherd#4). Baseline commit: `c01dfa5` (v0.4.5, 2026-12-17).
 No Go or Web code is changed by this document; the scripts below are probes

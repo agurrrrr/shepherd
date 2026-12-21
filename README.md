@@ -9,6 +9,7 @@ A self-hosted control room for a flock of AI coding agents. Sheep are a shared p
 ## Highlights
 
 - **A shared sheep pool.** You create sheep and pick each one's provider and model. Every task runs on an idle sheep that fits, and sheep run in parallel with live streamed output.
+- **Parallel work per project.** Set a project's parallelism to 2 or more and its conversations run at the same time, each in its own git worktree; successful runs merge back into the project folder automatically and conflicts ask for your decision.
 - **A shepherd that manages the flock.** You tell the shepherd what you want. It writes issues, runs them as tasks on the right project, wakes up when the work finishes, and reviews the result.
 - **Every change is reversible.** Shepherd snapshots the working tree before and after each task, so you can see exactly what a task changed and revert it.
 - **Many AI backends.** Claude Code, OpenCode, Pi, Grok, Codex, and Antigravity CLIs, local or hosted models through the built-in agent, and MAGI, a three-model consensus engine.
@@ -38,7 +39,7 @@ The shepherd screen also has its task history, the patrol log, a **cross-project
 
 ### Project workspace
 
-Each project has a workspace with these tabs: **Live Output**, **Task History**, **Files**, **Git**, **Schedules**, **Skills**, **Issues**, **Wiki**, and **Settings**. From Live Output you send tasks, add instructions to a running task, or stop it. The header sets the project's default provider and model ("follow global default" is an option), and shows the sheep running the project's current task. Tasks carry no fixed sheep: an idle sheep of the matching provider runs each one.
+Each project has a workspace with these tabs: **Live Output**, **Task History**, **Files**, **Git**, **Schedules**, **Skills**, **Issues**, **Wiki**, and **Settings**. Live Output holds one tab per conversation: **New conversation** opens one, each tab has its own output, input box, Stop button, running sheep, and merge-state badge, and you can rename or close tabs. Every task belongs to exactly one conversation — issue tasks run in the issue's conversation (an issue is one conversation), scheduled tasks in the schedule's conversation, and everything else in the project's default conversation. The header sets the project's default provider and model ("follow global default" is an option), and shows the sheep running the project's current task. Tasks carry no fixed sheep: an idle sheep of the matching provider runs each one.
 
 ![Project live output](assets/webui-project-output.png)
 
@@ -46,17 +47,39 @@ Each project has a workspace with these tabs: **Live Output**, **Task History**,
 - **Git**: commit graph, branches, and diffs. Stage, commit, fetch, pull, and push from the browser. Fetch refreshes the ahead/behind counters from the remote without touching the working tree; pull updates the current branch from its upstream, and when the branches diverge it offers rebase or merge. A conflicted rebase or merge is rolled back to the pre-pull state and lists the conflicted files. Pull is refused while a task is running in the same repository.
 - **Issues**: a small tracker (design, feature, bug). **Execute** turns an issue into a queued task that stays linked to the issue.
 - **Schedules**: cron or interval jobs that create tasks automatically.
-- **Settings**: per-project options, such as which MCP servers the sheep can use.
+- **Settings**: per-project options — the Parallelism setting, worktree preparation steps, the worktree list with **Clean now**, and which MCP servers the sheep can use.
 
-### Parallel tasks and `SHEPHERD_SLOT`
+### Parallel work
 
-A project can run several tasks at once (per-project parallelism of 2 or more): each conversation works in its own git worktree and a successful run merges back into the project folder. Concurrent tasks of one project must not collide on ports, test database names, or temp files, so the dispatcher gives each running task a slot number and exposes it as an environment variable to the provider process, the shell tool, and the worktree setup commands:
+A project runs one task at a time by default. Set its **parallelism** to 2 or more in the project **Settings** tab (Parallelism section, at most 8) or with `PATCH /api/projects/:name` (`{"parallelism": 2}`), and its conversations run at the same time:
+
+- Every conversation works in its own git worktree beside the project folder (`<parent>/<project>.worktrees/...` on a `shepherd/` branch). A new worktree starts from a snapshot of the project folder's current state, so uncommitted changes are included, and it is synced with the folder before every run.
+- A successful run merges its changes back into the project folder automatically and the conversation shows **merged**. Your HEAD, branches, and index are untouched, and uncommitted changes in the folder survive the merge.
+- A merge conflict leaves the project folder untouched and the conversation shows **conflict** with the conflicting files. It appears in the needs-attention list; open its merge status card and choose **Let a sheep resolve**, **Merge now** (after you fixed the folder by hand), or **Discard changes**. A conflicted conversation does not run new tasks until the conflict is resolved.
+- A failed or stopped task is not merged: the conversation shows **merge pending** while its worktree holds the changes, until you merge or discard them.
+
+How many conversations actually run at once is the smallest of: the project's parallelism, the number of idle sheep that fit the tasks, the global `max_concurrent_tasks`, and the per-provider `concurrency_limits`.
+
+Things to know:
+
+- **Non-git projects stay serial.** Parallelism 2 or more is only accepted when the project folder is a git repository; the setting shows the reason when it is not.
+- **Untracked files are not in the worktree** (`.env`, `node_modules`, build caches). Per-project preparation steps fill them in (**Settings** tab, Worktree setup section, or `worktree_setup` in the `PATCH /api/projects/:name` body): `copy` a file or folder, `link` it by symbolic link, or `run` a shell command in the worktree execution folder. The steps run in order before the conversation's first task in a new worktree, and their outputs never merge into the project folder.
+- **One conversation's changes are invisible to the others until merged.** The tab's merge badge shows the state.
+- **Worktrees are cleaned up automatically.** Closed conversations and finished issue conversations lose their worktree and branch; an open merged conversation keeps its worktree for `worktree_retention_days` (default 7, `0` disables the period rule) after its last activity. The project **Settings** tab lists the worktrees with a **Clean now** button.
+
+Ports and databases can collide between concurrent tasks, so the dispatcher gives each running task a slot number and exposes it as an environment variable to the provider process, the shell tool, and the worktree setup commands:
 
 - `SHEPHERD_SLOT` — the task's slot number in its project (always `0` when the project runs one task at a time). Add it to anything that must stay apart: `PORT=$((3000 + SHEPHERD_SLOT)) npm run dev`, `createdb "test_$SHEPHERD_SLOT"`, `docker compose -p "app-$SHEPHERD_SLOT" up -d`.
 - `SHEPHERD_TASK_ID` and `SHEPHERD_THREAD_ID` — the queue task and conversation numbers of the run.
 - `SHEPHERD_PROJECT_DIR` — the original project folder; `SHEPHERD_WORKTREE` — the worktree folder when the run works in one, empty otherwise.
 
 Tasks of a parallel project also get a short system-prompt notice telling them to add `SHEPHERD_SLOT` to ports and database names.
+
+Preparation step examples (all three were run end to end on real worktrees):
+
+- **Node** (with `node_modules/` and `.env` gitignored, dependencies installed in the project folder): `[{"kind":"copy","path":".env"}, {"kind":"link","path":"node_modules"}, {"kind":"run","command":"npm run build"}]`. A linked `node_modules` serves read-only builds; have tasks install packages inside the worktree instead when they add dependencies.
+- **Python**: `[{"kind":"copy","path":".env"}, {"kind":"run","command":"python3 -m venv .venv"}, {"kind":"run","command":".venv/bin/pip install -r requirements.txt"}]`.
+- **Go**: `[{"kind":"run","command":"go build -o app ."}]`. Go builds share the machine's build cache, so a warm cache makes this step fast.
 
 ### Task changes and revert
 
