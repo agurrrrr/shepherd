@@ -168,9 +168,12 @@ internal/
 ├── skill/               # 스킬 시스템
 │   └── skill.go         # CRUD, 번들 스킬, import/export
 │
-└── worker/              # 양 실행
-    ├── worker.go        # CRUD, 상태 관리
-    └── interactive.go   # CLI 서브프로세스 실행, 출력 파싱
+├── worker/              # 양 실행
+│   ├── worker.go        # CRUD, 상태 관리
+│   └── interactive.go   # CLI 서브프로세스 실행, 출력 파싱
+│
+└── worktree/            # 관리 루트 아래 대화별 git worktree
+    └── worktree.go      # Manager, Ensure, List, Remove, Supported
 
 web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 ├── src/
@@ -204,6 +207,16 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 - **보존 정책**: `task_checkpoint_retention_days`(기본값 30, `0`이면 비활성)에 따라 데몬 시작 직후 한 번, 그 뒤 매일 정리합니다. 작업 ID별 ref를 모아 DB에 없는 작업과 기준 시각(`completed_at`, 되돌린 작업은 `reverted_at`)이 지난 작업의 ref를 지우고 `[checkpoint] pruned N refs in <dir>`를 로그로 남깁니다. 스냅샷 객체는 git 기본 gc(도달 불가 객체 2주 후 삭제)에 맡깁니다. 작업 삭제 시에는 행을 지우기 전에 ref를 지우고, 실패하면 로그만 남기고 다음 정리에서 다시 시도합니다.
 - **알려진 한계**: 스냅샷이 작업 트리 전체이므로 작업 중 다른 프로세스가 만든 변경도 함께 포함됩니다. 데몬이 작업 중 비정상 종료하면 종료 스냅샷이 없고, 복구된 작업에는 조용한 부분 diff 대신 `checkpoint_error`가 기록됩니다. 내보내기·가져오기는 체크포인트 메타데이터만 옮기고 ref는 옮기지 않으므로 다른 곳에서 복원하면 diff 이력이 없습니다.
 - **작업 삭제**: `queue.DeleteTask`가 행을 지우기 전에 체크포인트 ref를 지웁니다. 실패는 로그만 남기고 삭제를 막지 않습니다.
+
+## 워크트리
+
+`internal/worktree`는 대화(스레드)마다 호출자가 정한 `Manager.Root` 아래 git worktree 하나를 관리합니다. `internal/checkpoint`와 표준 라이브러리만 import하고 `ent`, `queue`, `server`는 import하지 않습니다.
+
+- **위치**: worktree는 `<Root>/<Project>/<Key>`에 있고 브랜치는 `shepherd/<Key>`입니다. `docs/parallel-worktrees.md`에 따라 호출자는 쓸 수 있는 부모 폴더가 있으면 프로젝트 폴더 옆(`<parent>/<project>.worktrees`)을 `Root`로 두고, 아니면 설정 디렉터리 경로를 씁니다. 프로젝트 작업 트리 안에는 두지 않습니다. worktree는 항상 저장소 전체이고, 프로젝트가 하위 폴더면 `WorkDir`는 worktree 최상위에 그 하위 폴더 prefix를 붙인 경로입니다.
+- **시작점**: `Ensure`는 새 worktree를 `StartPoint` 스냅샷 커밋에서 만듭니다(미커밋 변경이 포함되고 커밋이 없는 저장소도 동작). 같은 키의 worktree가 있으면 그대로 다시 쓰고 `StartPoint`는 무시합니다. 브랜치는 있는데 폴더가 지워졌으면 오래된 메타데이터를 prune한 뒤 그 브랜치에서 다시 만듭니다.
+- **제거**: `Remove`는 깨끗하지 않거나 추적되지 않은 파일이 있는 worktree를 `Force` 없이 지우면 `ErrDirtyWorktree`를 돌려줍니다. 이미 없는 worktree를 지우는 호출은 성공입니다. `DeleteBranch`는 어느 worktree도 checkout하지 않은 `shepherd/<Key>` 브랜치만 지웁니다.
+- **안전**: 경로 구분자, `..`, 공백, git ref에 쓸 수 없는 글자가 들어간 키는 거부하고 프로젝트 이름은 경로 조각 하나여야 합니다. `Root` 아래 경로와 `shepherd/` 아래 브랜치만 만들고 조회하고 지우므로, 사용자가 만든 worktree와 브랜치는 `List`에 나오지 않고 지워지지 않습니다. `List`는 관리 중인 worktree만 돌려줍니다.
+- **동시성**: `Ensure`, `List`, `Remove`는 저장소 공통 git 디렉터리(`git rev-parse --git-common-dir`) 기준으로 프로세스 안에서 직렬화하므로 같은 저장소의 worktree들이 하나의 잠금을 공유합니다. git 호출은 체크포인트와 같은 `LC_ALL=C` 환경에서 실행합니다.
 
 ## 엔티티 관계
 

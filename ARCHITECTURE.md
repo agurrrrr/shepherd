@@ -168,9 +168,12 @@ internal/
 ├── skill/               # Skill system
 │   └── skill.go         # CRUD, bundled skills, import/export
 │
-└── worker/              # Sheep execution
-    ├── worker.go        # CRUD, status management
-    └── interactive.go   # CLI subprocess execution, output parsing
+├── worker/              # Sheep execution
+│   ├── worker.go        # CRUD, status management
+│   └── interactive.go   # CLI subprocess execution, output parsing
+│
+└── worktree/            # Per-thread git worktrees below a manager root
+    └── worktree.go      # Manager, Ensure, List, Remove, Supported
 
 web/                     # Svelte SPA (JavaScript only, no TypeScript)
 ├── src/
@@ -204,6 +207,16 @@ web/                     # Svelte SPA (JavaScript only, no TypeScript)
 - **Retention**: `task_checkpoint_retention_days` (default 30, `0` disables) drives a pruner that runs once after daemon startup and then daily. It groups refs by task ID, deletes refs for tasks missing from the DB or older than the cutoff (`completed_at`, or `reverted_at` after a revert), and logs `[checkpoint] pruned N refs in <dir>`. Snapshot objects are left to git's default gc (unreachable after two weeks). Deleting a task removes its refs first; a failure there is logged and retried by the pruner.
 - **Known limits**: changes made by other processes during a task are included in its snapshot, because the snapshot is the whole working tree. If the daemon dies mid-task there is no end snapshot, and the recovered task records `checkpoint_error` instead of a silent partial diff. Export/import carries checkpoint metadata but not the refs, so a restore elsewhere has no diff history.
 - **Task deletion**: `queue.DeleteTask` deletes checkpoint refs before removing the row. The failure is logged and does not block deletion.
+
+## Worktrees
+
+`internal/worktree` gives each conversation (thread) one git worktree below a caller-supplied `Manager.Root`. It imports `internal/checkpoint` and the standard library only, never `ent`, `queue`, or `server`.
+
+- **Location**: a worktree lives at `<Root>/<Project>/<Key>` on branch `shepherd/<Key>`. Per `docs/parallel-worktrees.md`, callers put `Root` beside the project folder (`<parent>/<project>.worktrees`) when writable and fall back to a config-directory path; it must never be inside the project working tree. The worktree is always the full repository, while `WorkDir` is the worktree top level plus the project's subfolder prefix when the project is a subfolder.
+- **Start point**: `Ensure` creates a new worktree from `StartPoint`, a snapshot commit (so uncommitted changes are included and repositories without commits work). An existing worktree for the same key is reused unchanged and ignores `StartPoint`. If the branch still exists after its folder was deleted, stale metadata is pruned and the worktree is recreated from the branch.
+- **Removal**: `Remove` refuses a dirty or untracked worktree with `ErrDirtyWorktree` unless `Force` is set; removing a missing worktree succeeds. `DeleteBranch` deletes only `shepherd/<Key>` and only when no worktree has it checked out.
+- **Safety**: keys with path separators, `..`, whitespace, or characters git refs cannot hold are rejected; project names must be single path segments. Only paths below `Root` and branches below `shepherd/` are created, listed, or deleted, so user worktrees and branches never appear in `List` and cannot be removed. `List` returns only managed worktrees.
+- **Concurrency**: `Ensure`, `List`, and `Remove` serialize per repository by the common git directory (`git rev-parse --git-common-dir`), so worktrees of the same repository share one process-local lock. Git runs with the same `LC_ALL=C` environment as checkpoints.
 
 ## Entity Relationships
 
