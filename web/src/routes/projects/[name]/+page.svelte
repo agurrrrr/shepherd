@@ -1017,7 +1017,7 @@
 						>
 							<option value="">{$t('history.allThreads')}</option>
 							{#each threads as th (th.id)}
-								<option value={th.id}>{threadLabelText(th)}{th.status === 'closed' ? ` · {$t('threads.status.closed')}` : ''}</option>
+								<option value={th.id}>{threadLabelText(th)}{th.status === 'closed' ? ` · ${$t('threads.status.closed')}` : ''}</option>
 							{/each}
 						</select>
 					</div>
