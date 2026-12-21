@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Fetch and pull in the project Git tab, next to push. Fetch refreshes the ahead/behind counters from the remote without touching the working tree. Pull updates the current branch from its upstream: fast-forward by default, and when the branches diverge the screen offers rebase or merge. A conflicted rebase or merge is aborted, so the working tree returns to its pre-pull state and the conflicted files are listed. Pull is refused while a task is running in the same repository; fetch stays allowed
+
 ### Changed
 - The queue assigns sheep per task instead of draining each sheep's own queue. A task needs only a project; `POST /api/tasks`, `task_start`, issue execution, schedules and `shepherd queue add` no longer require the project to have a sheep. The processor takes pending tasks by priority, then age, runs at most one task per project, and gives each task an idle sheep whose provider matches the task, its issue, its project's `default_provider`, or the global `default_provider` (first set wins). It prefers the sheep that ran the project's previous task. `sheep_name` still pins a task to that sheep, and the task waits while that sheep is busy. A pinned task with its own provider runs on that sheep with that provider, so rate-limit handoff follow-ups queued by earlier versions still run. `max_concurrent_tasks` and `concurrency_limits` apply as before
 - A task whose provider has no sheep now fails with `no sheep for provider '<provider>': create a sheep with provider '<provider>'`

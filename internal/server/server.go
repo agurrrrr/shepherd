@@ -305,6 +305,8 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	api.Post("/projects/:name/git/unstage", s.handleGitUnstage)
 	api.Post("/projects/:name/git/commit", s.handleGitCommit)
 	api.Post("/projects/:name/git/push", s.handleGitPush)
+	api.Post("/projects/:name/git/fetch", s.handleGitFetch)
+	api.Post("/projects/:name/git/pull", s.handleGitPull)
 
 	// Task management
 	api.Get("/tasks", s.handleListTasks)

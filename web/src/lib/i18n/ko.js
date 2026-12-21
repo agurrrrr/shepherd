@@ -760,5 +760,32 @@ export default {
 
 	// 위키 사이드바 토글 (routes/projects/[name]/+page.svelte)
 	'wiki.expandNav': '페이지 목록 펼치기',
-	'wiki.collapseNav': '페이지 목록 접기'
+	'wiki.collapseNav': '페이지 목록 접기',
+
+	// Git 탭 (GitGraph.svelte) — 브랜치 배너의 가져오기/풀/푸시
+	'gitTab.fetch': '가져오기',
+	'gitTab.fetching': '가져오는 중…',
+	'gitTab.pull': '풀',
+	'gitTab.pulling': '풀하는 중…',
+	'gitTab.push': '푸시',
+	'gitTab.pushing': '푸시하는 중…',
+	'gitTab.pushed': '{branch} → {remote} 푸시 완료',
+	'gitTab.pushFailed': '푸시 실패',
+	'gitTab.fetched': '{remote} 가져오기 완료',
+	'gitTab.fetchFailed': '가져오기 실패',
+	'gitTab.pulled': '{upstream}에서 풀 완료',
+	'gitTab.pullFailed': '풀 실패',
+	'gitTab.diverged': '로컬과 원격 브랜치가 갈라졌습니다. rebase 또는 merge를 고르세요.',
+	'gitTab.rebase': 'rebase',
+	'gitTab.rebaseTitle': '로컬 커밋을 원격 브랜치 위에 재배치합니다',
+	'gitTab.merge': 'merge',
+	'gitTab.mergeTitle': '원격 브랜치를 로컬 브랜치에 병합합니다',
+	'gitTab.conflicts': '풀 중 충돌이 났습니다. pull 전 상태로 되돌렸습니다.',
+	'gitTab.conflictFiles': '충돌 파일 ({count}개)',
+	'gitTab.fetchTitle': '원격에서 가져오기',
+	'gitTab.pullTitle': '{upstream}에서 풀기',
+	'gitTab.pullDetached': '분리된 HEAD는 풀 수 없습니다. upstream이 있는 브랜치를 쓰세요',
+	'gitTab.pullNoUpstream': '이 브랜치에는 풀 대상 upstream이 없습니다',
+	'gitTab.pushTitle': '{upstream}에 푸시',
+	'gitTab.pushSetUpstream': '푸시 (upstream 설정)'
 };
