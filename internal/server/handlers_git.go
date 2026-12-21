@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,10 +15,16 @@ import (
 
 	"github.com/agurrrrr/shepherd/internal/procutil"
 	"github.com/agurrrrr/shepherd/internal/project"
+	"github.com/agurrrrr/shepherd/internal/taskrevert"
 )
 
-// gitCmdTimeout caps long-running git operations (push, fetch).
+// gitCmdTimeout caps local git operations (stage, unstage, abort).
 const gitCmdTimeout = 60 * time.Second
+
+// gitNetTimeout caps network-bound git operations (push, fetch, pull). They
+// move objects over the network, so a large repository or a slow remote can
+// take longer than the local-operation cap.
+const gitNetTimeout = 120 * time.Second
 
 // newGitCmd builds `git args...` with the console window suppressed so the
 // console-less daemon does not pop a cmd window per request on Windows.
@@ -34,6 +42,10 @@ func runGitWithTimeout(p string, args []string, timeout time.Duration) ([]byte, 
 	full := append([]string{"-C", p}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	procutil.HideWindow(cmd)
+	// The daemon has no terminal, so a credential prompt would hang until the
+	// deadline. GIT_TERMINAL_PROMPT=0 makes git fail the prompt instead;
+	// configured credential helpers still work.
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	return cmd.CombinedOutput()
 }
 
@@ -575,7 +587,7 @@ func (s *Server) handleGitPush(c *fiber.Ctx) error {
 	}
 	args = append(args, remote, branch)
 
-	out, cmdErr := runGitWithTimeout(p.Path, args, gitCmdTimeout)
+	out, cmdErr := runGitWithTimeout(p.Path, args, gitNetTimeout)
 	if cmdErr != nil {
 		return fail(c, fiber.StatusInternalServerError,
 			"git push failed: "+strings.TrimSpace(string(out)))
@@ -585,6 +597,206 @@ func (s *Server) handleGitPush(c *fiber.Ctx) error {
 		"branch": branch,
 		"output": string(out),
 	})
+}
+
+// POST /api/projects/:name/git/fetch  body: {"remote": "origin"}
+// Fetch updates remote-tracking refs without touching the working tree, so it
+// is allowed even while a task runs in the project.
+func (s *Server) handleGitFetch(c *fiber.Ctx) error {
+	name := paramDecoded(c, "name")
+	p, err := project.Get(name)
+	if err != nil {
+		return fail(c, fiber.StatusNotFound, "project not found")
+	}
+
+	var body struct {
+		Remote string `json:"remote"`
+	}
+	// Body is optional — empty body means "fetch origin".
+	_ = c.BodyParser(&body)
+
+	remote := body.Remote
+	if remote == "" {
+		remote = "origin"
+	}
+	if !isValidGitRef(remote) {
+		return fail(c, fiber.StatusBadRequest, "invalid remote name")
+	}
+
+	out, cmdErr := runGitWithTimeout(p.Path, []string{"fetch", "--prune", remote}, gitNetTimeout)
+	if cmdErr != nil {
+		return fail(c, fiber.StatusInternalServerError,
+			"git fetch failed: "+strings.TrimSpace(string(out)))
+	}
+	return success(c, fiber.Map{
+		"remote": remote,
+		"output": string(out),
+	})
+}
+
+// POST /api/projects/:name/git/pull  body: {"mode": "ff-only"|"rebase"|"merge"}
+// Pull updates the current branch from its upstream. ff-only refuses to merge
+// diverged branches; rebase and merge reconcile them, aborting back to the
+// pre-pull state when a conflict stops the operation.
+func (s *Server) handleGitPull(c *fiber.Ctx) error {
+	name := paramDecoded(c, "name")
+	p, err := project.Get(name)
+	if err != nil {
+		return fail(c, fiber.StatusNotFound, "project not found")
+	}
+
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	// Body is optional — empty body means fast-forward only.
+	_ = c.BodyParser(&body)
+
+	mode := body.Mode
+	if mode == "" {
+		mode = "ff-only"
+	}
+
+	branchOut, berr := newGitCmd("-C", p.Path, "symbolic-ref", "--short", "HEAD").Output()
+	if berr != nil {
+		return fail(c, fiber.StatusBadRequest, "cannot pull on a detached HEAD")
+	}
+	branch := strings.TrimSpace(string(branchOut))
+
+	upOut, uerr := newGitCmd("-C", p.Path,
+		"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}").Output()
+	if uerr != nil {
+		return fail(c, fiber.StatusBadRequest, "current branch has no upstream")
+	}
+	upstream := strings.TrimSpace(string(upOut))
+
+	// Pull rewrites the working tree an agent may be editing.
+	taskID, err := taskrevert.RunningTaskInRepo(context.Background(), p.Path)
+	if err != nil {
+		return fail(c, fiber.StatusInternalServerError, "failed to check running tasks: "+err.Error())
+	}
+	if taskID != 0 {
+		return fail(c, fiber.StatusConflict,
+			fmt.Sprintf("task #%d is running in this repository; wait for it to finish before pulling", taskID))
+	}
+
+	if op := operationInProgress(p.Path); op != "" {
+		return fail(c, fiber.StatusBadRequest,
+			"a "+op+" is already in progress; finish or abort it before pulling")
+	}
+
+	pullArgs := []string{"pull"}
+	switch mode {
+	case "ff-only":
+		pullArgs = append(pullArgs, "--ff-only")
+	case "rebase":
+		pullArgs = append(pullArgs, "--rebase")
+	case "merge":
+		pullArgs = append(pullArgs, "--no-rebase")
+	default:
+		return fail(c, fiber.StatusBadRequest, "invalid pull mode: use ff-only, rebase, or merge")
+	}
+
+	out, cmdErr := runGitWithTimeout(p.Path, pullArgs, gitNetTimeout)
+	if cmdErr == nil {
+		return success(c, fiber.Map{
+			"mode":     mode,
+			"branch":   branch,
+			"upstream": upstream,
+			"output":   string(out),
+		})
+	}
+	msg := strings.TrimSpace(string(out))
+
+	if mode == "ff-only" {
+		// A diverged branch cannot fast-forward; let the client choose
+		// rebase or merge instead of reporting a generic failure.
+		if diverged, _ := branchesDiverged(p.Path, upstream); diverged {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"success":  false,
+				"message":  "local and remote branches have diverged; choose rebase or merge",
+				"diverged": true,
+			})
+		}
+		return fail(c, fiber.StatusInternalServerError, "git pull failed: "+msg)
+	}
+
+	// A conflict stops rebase or merge mid-operation. List the conflicted
+	// files first, then abort so the working tree returns to its pre-pull
+	// state.
+	conflicts := unmergedFiles(p.Path)
+	if len(conflicts) > 0 {
+		abortArgs := []string{"merge", "--abort"}
+		if mode == "rebase" {
+			abortArgs = []string{"rebase", "--abort"}
+		}
+		if _, abortErr := runGitWithTimeout(p.Path, abortArgs, gitCmdTimeout); abortErr != nil {
+			return fail(c, fiber.StatusInternalServerError, "git pull failed: "+msg)
+		}
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"success":   false,
+			"message":   "pull hit conflicts; the working tree was restored to its pre-pull state",
+			"conflicts": conflicts,
+		})
+	}
+	return fail(c, fiber.StatusInternalServerError, "git pull failed: "+msg)
+}
+
+// branchesDiverged reports whether HEAD and remoteRef each hold commits the
+// other lacks. remoteRef comes from git's own @{upstream} resolution.
+func branchesDiverged(path, remoteRef string) (bool, error) {
+	out, err := runGitWithTimeout(path,
+		[]string{"rev-list", "--left-right", "--count", "HEAD..." + remoteRef}, gitCmdTimeout)
+	if err != nil {
+		return false, err
+	}
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) != 2 {
+		return false, nil
+	}
+	ahead, _ := strconv.Atoi(fields[0])
+	behind, _ := strconv.Atoi(fields[1])
+	return ahead > 0 && behind > 0, nil
+}
+
+// unmergedFiles lists the files left with unresolved conflicts in path.
+func unmergedFiles(path string) []string {
+	out, err := newGitCmd("-C", path, "diff", "--name-only", "--diff-filter=U", "-z").Output()
+	if err != nil {
+		return nil
+	}
+	files := []string{}
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
+// operationInProgress reports whether a rebase or merge is running in path,
+// returning "rebase" or "merge". git writes marker files under the git
+// directory while an operation is open; --git-path resolves their location
+// relative to the working directory.
+func operationInProgress(path string) string {
+	markerExists := func(name string) bool {
+		out, err := newGitCmd("-C", path, "rev-parse", "--git-path", name).Output()
+		if err != nil {
+			return false
+		}
+		p := strings.TrimSpace(string(out))
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(path, p)
+		}
+		_, err = os.Stat(p)
+		return err == nil
+	}
+	if markerExists("rebase-merge") || markerExists("rebase-apply") {
+		return "rebase"
+	}
+	if markerExists("MERGE_HEAD") {
+		return "merge"
+	}
+	return ""
 }
 
 // --- Diff types and parser ---
