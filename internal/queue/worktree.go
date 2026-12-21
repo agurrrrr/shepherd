@@ -55,7 +55,8 @@ func projectWorktreeManager(projectDir string) worktree.Manager {
 	return worktree.Manager{Root: filepath.Join(config.GetConfigDir(), "worktrees")}
 }
 
-// setThreadMergeState writes a thread's merge state and detail.
+// setThreadMergeState writes a thread's merge state and detail, then
+// announces the change so thread views refresh (thread_updated, #17/#18).
 func setThreadMergeState(threadID int, state entThread.MergeState, detail string) {
 	update := db.Client().Thread.Update().Where(entThread.ID(threadID))
 	switch state {
@@ -64,6 +65,7 @@ func setThreadMergeState(threadID int, state entThread.MergeState, detail string
 	default:
 		_, _ = update.SetMergeState(state).ClearMergeDetail().Save(context.Background())
 	}
+	NotifyThreadUpdated(context.Background(), db.Client(), threadID)
 }
 
 // setThreadConflict records a Sync or Merge conflict on the thread.

@@ -880,10 +880,10 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		if err != nil {
 			_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
 			if p.OnStatusChange != nil {
-				p.OnStatusChange(sheepName, "idle")
+				p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 			}
 			if p.OnTaskFail != nil {
-				p.OnTaskFail(taskID, sheepName, projectName, err.Error())
+				p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: err.Error()})
 			}
 			_ = FailTaskWithOutput(taskID, err.Error(), outputLines)
 			return
