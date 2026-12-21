@@ -7,9 +7,10 @@
 
 	// `thinking`: tri-state — true/false override the server default, null means
 	// "do not include the field" so the server applies opencode_thinking_default.
-	// `model`: per-project model override for OpenCode. Empty string or null means
-	// "use the global default".
-	let { projectName = '', sheepName = '', sheepStatus = 'idle', hasRunningTask = false, thinking = null, model = null } = $props();
+	// `runningSheepName`: the sheep running this project's current task (#11) —
+	// prompt injection targets it; a new task carries no sheep and the processor
+	// assigns one from the project's defaults.
+	let { projectName = '', runningSheepName = '', isWorking = false, thinking = null } = $props();
 
 	let prompt = $state('');
 	let loading = $state(false);
@@ -19,11 +20,6 @@
 	let attachedFiles = $state([]);
 	let fileInputEl = $state(null);
 	let fieldEl = $state(null);
-
-	// Show Stop/Inject when the sheep reports working OR a task is still marked
-	// running — the latter covers the desync where sheepStatus drops to 'idle'
-	// while a task is genuinely running (server restart, missed SSE event).
-	let isWorking = $derived(sheepStatus === 'working' || hasRunningTask);
 
 	// A textarea placeholder can't ellipsize, so phones get a shorter hint.
 	let compact = $state(false);
@@ -41,8 +37,8 @@
 		return 'Send a task…';
 	});
 	let hasAttachments = $derived(attachedFiles.length > 0);
-	// A task needs both a project and a sheep; otherwise sending is disabled.
-	let canSend = $derived(!!projectName && !!sheepName);
+	// A task needs a project; the processor assigns an idle sheep (#11).
+	let canSend = $derived(!!projectName);
 
 	function openFilePicker() {
 		fileInputEl?.click();
@@ -142,13 +138,14 @@
 
 	async function submit() {
 		if (loading) return;
-		// Without a project and sheep there is no task target; the shepherd
-		// console (/shepherd) handles free-form instructions instead.
-		if (!projectName || !sheepName) return;
+		// Without a project there is no task target; the processor assigns an
+		// idle sheep (#11), and the shepherd console (/shepherd) handles
+		// free-form instructions instead.
+		if (!projectName) return;
 		if (!prompt.trim() && !hasAttachments) return;
 
 		// Inject mode: send via inject API instead of creating a new task
-		if (injectMode && projectName && sheepName) {
+		if (injectMode && projectName && runningSheepName) {
 			await handleInject();
 			return;
 		}
@@ -185,16 +182,14 @@
 			}
 
 			let result;
+			// No sheep_name (#11): the task is unassigned and the processor
+			// picks an idle sheep from the project's default provider/model.
 			const taskBody = {
 				prompt: finalPrompt,
-				sheep_name: sheepName,
 				project_name: projectName
 			};
 			if (thinking !== null) {
 				taskBody.thinking = !!thinking;
-			}
-			if (model) {
-				taskBody.model = model;
 			}
 			result = await apiPost('/api/tasks', taskBody);
 			lastResult = result;
@@ -207,7 +202,7 @@
 
 	async function handleInject() {
 		const text = prompt.trim();
-		if (!text || loading || stopping) return;
+		if (!text || loading || stopping || !runningSheepName) return;
 
 		loading = true;
 		lastResult = null;
@@ -217,7 +212,7 @@
 		injectMode = false;
 
 		try {
-			const res = await apiPost(`/api/sheep/${encodeURIComponent(sheepName)}/inject`, { prompt: savedPrompt });
+			const res = await apiPost(`/api/sheep/${encodeURIComponent(runningSheepName)}/inject`, { prompt: savedPrompt });
 			if (res?.success) {
 				lastResult = { success: true, data: {}, message: translate('command.injected') };
 			} else {

@@ -4,7 +4,7 @@
 	import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '$lib/api.js';
 	import { onSSE } from '$lib/sse.js';
 	import { appendLiveOutput } from '$lib/liveOutput.js';
-	import { thinkingByProject, modelByProject } from '$lib/stores.js';
+	import { thinkingByProject } from '$lib/stores.js';
 	import { t } from '$lib/i18n/index.js';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import OutputViewer from '$lib/components/OutputViewer.svelte';
@@ -44,18 +44,21 @@
 	// Tracks whether the last liveOutput entry is an incomplete stream chunk
 	// (no trailing newline) so the next SSE payload appends instead of splitting.
 	let liveOutputOpen = $state(false);
-	let sheepStatus = $state('idle');
-	let sheepName = $state('');
-	let sheepProvider = $state('claude');
-	// Whether this project has a task in the 'running' state. Used as a fallback
-	// so Stop/Inject buttons show even when sheepStatus desyncs to 'idle' while a
-	// task is still marked running (e.g. after a server restart or missed SSE).
+	// The sheep running this project's current task (#11: assignment is per
+	// task, so the header shows whoever picked up the running task, not a
+	// project-attached sheep).
+	let runningSheepName = $state('');
+	// Whether this project has a task in the 'running' state. Drives the
+	// Working pill, Stop/Inject buttons, and the Live Output tab dot.
 	let hasRunningTask = $state(false);
 	// ID of the currently running task, displayed on the Working badge.
 	let runningTaskId = $state(null);
+	// Sheep pool (#11): the pool decides which sheep can pick up a task, so
+	// the page watches it for the "no sheep for this provider" banner.
+	let sheepList = $state([]);
 	// Tab list for the shared PageTabs bar (#621). The Live Output tab carries
-	// the pulsing dot while this project's sheep is working.
-	let pageTabs = $derived(PROJECT_TABS.map((t) => ({ ...t, live: t.id === 'output' && sheepStatus === 'working' })));
+	// the pulsing dot while this project has a running task.
+	let pageTabs = $derived(PROJECT_TABS.map((tab) => ({ ...tab, live: tab.id === 'output' && hasRunningTask })));
 	// Global OpenCode "thinking" default; per-project override lives in
 	// $thinkingByProject and wins when the user has explicitly toggled.
 	let opencodeThinkingDefault = $state(false);
@@ -72,31 +75,38 @@
 		thinkingByProject.update((m) => ({ ...(m || {}), [projectName]: checked }));
 	}
 
-	// Global model defaults per provider; per-project override lives in $modelByProject.
-	let opencodeModelDefault = $state('');
+	// Model option lists per provider (#11). The header's provider select now
+	// edits the project's defaults (PATCH /api/projects/:name), so the model
+	// selector lists the options of the *effective* provider: the project
+	// default, or the global default when the project follows it.
 	let opencodeModelOptions = $state([]);
-	let piModelDefault = $state('');
 	let piModelOptions = $state([]);
-	let grokModelDefault = $state('');
 	let grokModelOptions = $state([]);
-	let codexModelDefault = $state('');
 	let codexModelOptions = $state([]);
-	let antigravityModelDefault = $state('');
 	let antigravityModelOptions = $state([]);
 	let embeddedModelOptions = $state([]);
+	let globalDefaultProvider = $state('claude');
+
+	// The provider a task of this project resolves to when nothing more
+	// specific is set: project default → global default. "auto" folds into
+	// claude for display purposes, mirroring the processor.
+	let effectiveProvider = $derived.by(() => {
+		const p = project?.default_provider || globalDefaultProvider || 'claude';
+		return p === 'auto' ? 'claude' : p;
+	});
 
 	// Providers that take an explicit model selector. Claude uses a fixed CLI
 	// model, so it has no per-project selector here. Embedded gets a model
 	// selector (the configured endpoints) but no Thinking toggle — its thinking
 	// is configured per endpoint in Settings.
 	let providerHasModel = $derived(
-		sheepProvider === 'opencode' ||
-		sheepProvider === 'pi' || sheepProvider === 'grok' ||
-		sheepProvider === 'codex' || sheepProvider === 'antigravity' || sheepProvider === 'embedded'
+		effectiveProvider === 'opencode' ||
+		effectiveProvider === 'pi' || effectiveProvider === 'grok' ||
+		effectiveProvider === 'codex' || effectiveProvider === 'antigravity' || effectiveProvider === 'embedded'
 	);
 	// Thinking toggle applies only to the CLI-harness providers, not embedded.
 	let providerHasThinking = $derived(
-		sheepProvider === 'opencode' || sheepProvider === 'pi'
+		effectiveProvider === 'opencode' || effectiveProvider === 'pi'
 	);
 
 	// Detect subagent demux lines: any [SUB:… prefix → SubagentStreamPanel.
@@ -118,36 +128,66 @@
 		{ value: 'embedded', label: 'Embedded' },
 		{ value: 'magi', label: 'MAGI 🧠' }
 	];
-	// Model option list and global default for the sheep's current provider.
+	// Model option list for the effective provider.
 	let activeModelOptions = $derived(
-		sheepProvider === 'pi' ? piModelOptions :
-		sheepProvider === 'grok' ? grokModelOptions :
-		sheepProvider === 'codex' ? codexModelOptions :
-		sheepProvider === 'antigravity' ? antigravityModelOptions :
-		sheepProvider === 'embedded' ? embeddedModelOptions :
+		effectiveProvider === 'pi' ? piModelOptions :
+		effectiveProvider === 'grok' ? grokModelOptions :
+		effectiveProvider === 'codex' ? codexModelOptions :
+		effectiveProvider === 'antigravity' ? antigravityModelOptions :
+		effectiveProvider === 'embedded' ? embeddedModelOptions :
 		opencodeModelOptions
 	);
-	let activeModelDefault = $derived(
-		sheepProvider === 'pi' ? piModelDefault :
-		sheepProvider === 'grok' ? grokModelDefault :
-		sheepProvider === 'codex' ? codexModelDefault :
-		sheepProvider === 'antigravity' ? antigravityModelDefault :
-		sheepProvider === 'embedded' ? '' :
-		opencodeModelDefault
+
+	// A sheep can run the effective provider when its provider matches
+	// ("auto" sheep fold into claude, like the processor does). The banner
+	// above the input bar warns when the pool has none.
+	let hasSheepForProvider = $derived(
+		sheepList.some((s) => s.provider === effectiveProvider || (effectiveProvider === 'claude' && s.provider === 'auto'))
 	);
 
-	let modelSelected = $derived.by(() => {
-		const overrides = $modelByProject || {};
-		if (projectName && Object.prototype.hasOwnProperty.call(overrides, projectName)) {
-			const v = overrides[projectName];
-			if (v) return v;
-		}
-		return activeModelDefault;
-	});
-
-	function changeModel(e) {
+	async function changeDefaultProvider(e) {
 		const value = e.target.value;
-		modelByProject.update((m) => ({ ...(m || {}), [projectName]: value || null }));
+		const res = await apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, { default_provider: value });
+		if (res?.success) {
+			project = { ...project, default_provider: res.data?.default_provider ?? value };
+			await loadSheepPool();
+		}
+	}
+
+	async function changeDefaultModel(e) {
+		const value = e.target.value;
+		const res = await apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, { default_model: value });
+		if (res?.success) {
+			project = { ...project, default_model: res.data?.default_model ?? value };
+		}
+	}
+
+	async function loadSheepPool() {
+		const res = await apiGet('/api/sheep');
+		if (res?.data) sheepList = res.data;
+	}
+
+	// One-time migration (#11): the per-project model choice used to live in
+	// the browser (shepherd_model_by_project). Move it to the server's project
+	// default model when that field is still empty, then drop the local copy.
+	function migrateBrowserModelChoice() {
+		let stored = null;
+		try {
+			const raw = JSON.parse(localStorage.getItem('shepherd_model_by_project') || '{}');
+			stored = raw?.[projectName] || null;
+			if (stored) {
+				delete raw[projectName];
+				localStorage.setItem('shepherd_model_by_project', JSON.stringify(raw));
+			}
+		} catch {
+			return;
+		}
+		if (stored && project && !project.default_model) {
+			apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, { default_model: stored })
+				.then((res) => {
+					if (res?.success) project = { ...project, default_model: res.data?.default_model ?? stored };
+				});
+		}
 	}
 
 	// Task history
@@ -210,10 +250,10 @@
 		loading = true;
 		liveOutput = [];
 		liveOutputOpen = false;
-		sheepStatus = 'idle';
 		hasRunningTask = false;
 		runningTaskId = null;
-		sheepName = '';
+		runningSheepName = '';
+		sheepList = [];
 		tasks = [];
 		tasksLoaded = false;
 		taskPage = 1;
@@ -258,48 +298,35 @@
 			}
 		}));
 
-		// SSE: status change
-		unsubs.push(onSSE('status_change', (data) => {
-			if (sheepName && data.sheep_name === sheepName) {
-				sheepStatus = data.status;
-			}
-		}));
-
-		// SSE: provider change (rate limit fallback / restore / manual)
-		unsubs.push(onSSE('provider_change', (data) => {
-			if (sheepName && data.sheep_name === sheepName) {
-				sheepProvider = data.provider;
-			}
-		}));
-
-		// SSE: sheep renamed (#638) — the header chip and the Settings form key
-		// on sheepName, so patch it and re-fetch provider/status under the new name.
+		// SSE: sheep renamed (#638) — the header pill keys on the running
+		// sheep's name, so patch it when the running sheep is the renamed one.
 		unsubs.push(onSSE('sheep_renamed', (data) => {
-			if (data?.new_name && (data.new_name === sheepName || data.old_name === sheepName)) {
-				sheepName = data.new_name;
-				resyncSheep();
+			if (data?.new_name && (data.new_name === runningSheepName || data.old_name === runningSheepName)) {
+				runningSheepName = data.new_name;
 			}
 		}));
 
 		// SSE reconnect: events broadcast while disconnected are lost, so refetch
-		// the authoritative sheep status (otherwise a finished task can leave the
+		// the authoritative running task (otherwise a finished task can leave the
 		// UI stuck on "working" with the Stop button showing).
-		unsubs.push(onSSE('reconnect', () => resyncSheep()));
+		unsubs.push(onSSE('reconnect', () => refreshRunningTask()));
 
 		// Mobile browsers suspend EventSource when backgrounded and may not fire
 		// onerror, so the reconnect event can be missed too. Re-sync whenever the
 		// tab becomes visible again as a safety net.
 		if (typeof document !== 'undefined') {
-			const onVisible = () => { if (document.visibilityState === 'visible') resyncSheep(); };
+			const onVisible = () => { if (document.visibilityState === 'visible') refreshRunningTask(); };
 			document.addEventListener('visibilitychange', onVisible);
 			unsubs.push(() => document.removeEventListener('visibilitychange', onVisible));
 		}
 
-		// SSE: task events -> refresh history
+		// SSE: task events -> refresh history. task_start/complete/fail/stop
+		// carry sheep_name, which is who runs the project's task now (#11).
 		unsubs.push(onSSE('task_complete', (data) => {
 			if (data.project_name === projectName) {
 				hasRunningTask = false;
 				runningTaskId = null;
+				runningSheepName = '';
 				if (tasksLoaded) loadTasks();
 			}
 		}));
@@ -307,6 +334,7 @@
 			if (data.project_name === projectName) {
 				hasRunningTask = false;
 				runningTaskId = null;
+				runningSheepName = '';
 				if (tasksLoaded) loadTasks();
 			}
 		}));
@@ -315,6 +343,7 @@
 				if (data.task_id === runningTaskId) {
 					hasRunningTask = false;
 					runningTaskId = null;
+					runningSheepName = '';
 				}
 				if (tasksLoaded) loadTasks();
 			}
@@ -326,6 +355,7 @@
 				liveOutputOpen = false;
 				hasRunningTask = true;
 				runningTaskId = data.task_id;
+				runningSheepName = data.sheep_name || '';
 				if (tasksLoaded) loadTasks();
 			}
 		}));
@@ -334,18 +364,15 @@
 	onDestroy(() => unsubs.forEach(fn => fn()));
 
 	async function loadProject() {
-		const [res, configRes, modelRes] = await Promise.all([
+		const [res, configRes, modelRes, sheepRes] = await Promise.all([
 			apiGet(`/api/projects/${encodeURIComponent(projectName)}`),
 			apiGet('/api/config'),
-			apiGet('/api/config/model-options')
+			apiGet('/api/config/model-options'),
+			apiGet('/api/sheep')
 		]);
 		if (configRes?.data) {
 			opencodeThinkingDefault = !!configRes.data.opencode_thinking_default;
-			opencodeModelDefault = configRes.data.model_opencode || '';
-			piModelDefault = configRes.data.model_pi || '';
-			grokModelDefault = configRes.data.model_grok || '';
-			codexModelDefault = configRes.data.model_codex || '';
-			antigravityModelDefault = configRes.data.model_antigravity || '';
+			globalDefaultProvider = configRes.data.default_provider || 'claude';
 			providerEnabled = {
 				claude: configRes.data.provider_enabled_claude !== false,
 				opencode: configRes.data.provider_enabled_opencode !== false,
@@ -365,17 +392,10 @@
 			antigravityModelOptions = modelRes.data.antigravity || [];
 			embeddedModelOptions = modelRes.data.embedded || [];
 		}
+		if (sheepRes?.data) sheepList = sheepRes.data;
 		if (res?.data) {
 			project = res.data;
-			sheepName = project.sheep || '';
-
-			if (sheepName) {
-				const sheepRes = await apiGet(`/api/sheep/${encodeURIComponent(sheepName)}`);
-				if (sheepRes?.data) {
-					sheepStatus = sheepRes.data.status;
-					sheepProvider = sheepRes.data.provider || 'claude';
-				}
-			}
+			migrateBrowserModelChoice();
 
 			await loadLatestOutput();
 			await refreshRunningTask();
@@ -383,30 +403,16 @@
 		loading = false;
 	}
 
-	// Refetch authoritative sheep status/provider after a missed-events window
-	// (SSE reconnect or tab refocus). Cheap and idempotent.
-	async function resyncSheep() {
-		if (!sheepName) return;
-		const sheepRes = await apiGet(`/api/sheep/${encodeURIComponent(sheepName)}`);
-		if (sheepRes?.data) {
-			sheepStatus = sheepRes.data.status;
-			sheepProvider = sheepRes.data.provider || 'claude';
-		}
-		await refreshRunningTask();
-	}
-
-	// Authoritative check for whether a task is currently running for this project.
-	// Drives the Stop/Inject button fallback when sheepStatus is out of sync.
+	// Authoritative check for the task currently running for this project and
+	// the sheep that picked it up. Drives the header pill, Stop/Inject buttons,
+	// and the Live Output tab dot. Also used as the resync after a missed-events
+	// window (SSE reconnect or tab refocus): cheap and idempotent.
 	async function refreshRunningTask() {
 		if (!projectName) return;
 		const res = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}&status=running&limit=1`);
 		hasRunningTask = (res?.data?.length || 0) > 0;
 		runningTaskId = hasRunningTask ? res.data[0].id : null;
-	}
-
-	async function changeProvider(provider) {
-		await apiPatch(`/api/sheep/${encodeURIComponent(sheepName)}/provider`, { provider });
-		sheepProvider = provider;
+		runningSheepName = hasRunningTask ? (res.data[0].sheep || '') : '';
 	}
 
 	async function loadLatestOutput() {
@@ -772,50 +778,53 @@
 				</p>
 			</div>
 			<div class="header-status">
-				{#if sheepName}
-					<div class="sheep-pill" class:working={sheepStatus === 'working'}>
-						<span class="sheep-ava" aria-hidden="true">{[...sheepName][0]}</span>
-						<span class="sheep-label">{sheepName}</span>
-						<StatusBadge status={sheepStatus} taskId={runningTaskId} />
+				{#if hasRunningTask && runningSheepName}
+					<div class="sheep-pill" class:working={true}>
+						<span class="sheep-ava" aria-hidden="true">{[...runningSheepName][0]}</span>
+						<span class="sheep-label">{runningSheepName}</span>
+						<StatusBadge status="working" taskId={runningTaskId} />
 					</div>
-					<div class="controls">
-						<label class="ctl ctl-provider" title="Provider">
-							<span class="ctl-label">Provider</span>
-							<select class="provider-select" value={sheepProvider} aria-label="Provider"
-								onchange={(e) => changeProvider(e.target.value)}>
-								{#each PROVIDER_OPTIONS as opt}
-									{#if providerEnabled[opt.value] || sheepProvider === opt.value}
-										<option value={opt.value}>{opt.label}{!providerEnabled[opt.value] ? ' (off)' : ''}</option>
+				{:else}
+					<span class="no-sheep">{$t('project.autoAssignNote')}</span>
+				{/if}
+				<div class="controls">
+					<label class="ctl ctl-provider" title={$t('project.providerTitle')}>
+						<span class="ctl-label">{$t('project.provider')}</span>
+						<select class="provider-select" value={project.default_provider || ''} aria-label={$t('project.provider')}
+							onchange={changeDefaultProvider}>
+							<option value="">{$t('project.followGlobal')}</option>
+							{#each PROVIDER_OPTIONS as opt}
+								{#if providerEnabled[opt.value] || (project.default_provider || globalDefaultProvider) === opt.value}
+									<option value={opt.value}>{opt.label}{!providerEnabled[opt.value] ? ' (off)' : ''}</option>
+								{/if}
+							{/each}
+						</select>
+					</label>
+					{#if providerHasModel}
+						<label class="ctl" title={$t('project.modelTitle')}>
+							<span class="ctl-label">{$t('project.model')}</span>
+							<select class="provider-select model-select" value={project.default_model || ''} onchange={changeDefaultModel} aria-label={$t('project.model')}>
+								<option value="">{$t('project.modelDefault')}</option>
+								{#each activeModelOptions as opt}
+									{#if opt.id}
+										<option value={opt.id} title={opt.label}>{truncateModel(opt.label)}</option>
 									{/if}
 								{/each}
 							</select>
 						</label>
-						{#if providerHasModel}
-							<label class="ctl" title="Override model for this project">
-								<span class="ctl-label">Model</span>
-								<select class="provider-select model-select" value={modelSelected} onchange={changeModel} aria-label="Model">
-									<option value="">Default</option>
-									{#each activeModelOptions as opt}
-										<option value={opt.id} title={opt.label}>{truncateModel(opt.label)}</option>
-									{/each}
-								</select>
-							</label>
-						{/if}
-						{#if providerHasThinking}
-							<label class="thinking-toggle" title="Enable reasoning for this project">
-								<input
-									type="checkbox"
-									class="switch"
-									checked={thinkingChecked}
-									onchange={toggleThinking}
-								/>
-								<span>Thinking</span>
-							</label>
-						{/if}
-					</div>
-				{:else}
-					<span class="no-sheep">No sheep assigned</span>
-				{/if}
+					{/if}
+					{#if providerHasThinking}
+						<label class="thinking-toggle" title="Enable reasoning for this project">
+							<input
+								type="checkbox"
+								class="switch"
+								checked={thinkingChecked}
+								onchange={toggleThinking}
+							/>
+							<span>Thinking</span>
+						</label>
+					{/if}
+				</div>
 			</div>
 		</header>
 
@@ -827,7 +836,7 @@
 			<!-- Live Output tab -->
 			{#if activeTab === 'output'}
 				<div class="output-fill">
-					{#if sheepProvider === 'magi'}
+					{#if effectiveProvider === 'magi'}
 						<MagiStreamPanel lines={liveOutput} maxHeight="none" />
 					{:else if hasSubagentOutput}
 						<!-- Same routing as tasks/[id]: [SUB:] → demux panel.
@@ -1161,32 +1170,27 @@
 			{#if activeTab === 'settings'}
 				<div class="schedules-fill">
 					<h3>Project Settings</h3>
-					<ProjectSettings
-						projectName={projectName}
-						{sheepName}
-						{sheepStatus}
-						onSheepRenamed={(renamed) => {
-							sheepName = renamed;
-							resyncSheep();
-						}}
-					/>
+					<ProjectSettings projectName={projectName} />
 				</div>
 			{/if}
 		</div>
 		{#if activeTab === 'output'}
 			<div class="command-bar card">
-				{#if sheepName}
-		<CommandInput
-					projectName={project.name}
-					sheepName={sheepName}
-					sheepStatus={sheepStatus}
-					hasRunningTask={hasRunningTask}
-					thinking={providerHasThinking ? thinkingChecked : null}
-					model={providerHasModel ? (modelSelected || null) : null}
-				/>
-				{:else}
-					<p class="text-muted command-disabled-text">Assign a sheep to this project to send tasks</p>
+				{#if !hasSheepForProvider}
+					<!-- #11: the pool has no sheep for the project's provider, so a
+					     sent task would fail. Point at the sheep manager instead. -->
+					<div class="no-sheep-banner" role="alert">
+						<Icon name="alert-triangle" size={14} />
+						<span>{$t('project.noSheepForProvider', { provider: effectiveProvider })}</span>
+						<a href="/sheep">{$t('project.manageSheep')}</a>
+					</div>
 				{/if}
+				<CommandInput
+					projectName={project.name}
+					runningSheepName={runningSheepName}
+					isWorking={hasRunningTask}
+					thinking={providerHasThinking ? thinkingChecked : null}
+				/>
 			</div>
 		{/if}
 	</div>
@@ -1669,12 +1673,23 @@
 		box-shadow: var(--px-ring), var(--px-bevel), var(--shadow-2);
 	}
 
+	/* #11: pool has no sheep for the project's provider — warn above the input */
+	.no-sheep-banner {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		margin-bottom: 8px;
+		padding: 8px 12px;
+		background: var(--warning-soft);
+		box-shadow: inset 0 0 0 2px var(--warning);
+		color: var(--warning);
+		font-size: var(--fs-xs);
+	}
 
-	.command-disabled-text {
-		text-align: center;
-		margin: 0;
-		padding: 10px;
-		font-size: var(--fs-sm);
+	.no-sheep-banner a {
+		color: var(--highlight);
+		font-weight: var(--fw-medium);
 	}
 
 	.empty-state {
