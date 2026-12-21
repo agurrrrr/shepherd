@@ -29,6 +29,7 @@ func threadConflictApp(t *testing.T) *fiber.App {
 	app.Post("/api/threads/:id/merge", s.handleMergeThread)
 	app.Post("/api/threads/:id/resolve", s.handleResolveThread)
 	app.Post("/api/threads/:id/discard", s.handleDiscardThread)
+	app.Get("/api/tasks/:id", s.handleGetTask)
 	return app
 }
 
@@ -108,6 +109,49 @@ func TestThreadConflictMergeAPI(t *testing.T) {
 	}
 	if got := db.Client().Thread.GetX(ctx, th.ID).MergeState; got != entThread.MergeStateMerged {
 		t.Errorf("stored merge_state = %s, want merged", got)
+	}
+}
+
+// A manual merge records merged_at and the merge snapshots on every finished
+// task of the conversation that left its changes in that worktree, so the
+// task detail reports the merge.
+func TestThreadConflictMergeRecordsTaskMergedAt(t *testing.T) {
+	app := threadConflictApp(t)
+	ctx := context.Background()
+	proj, th := serverConflictFixture(t, "mergerecord")
+	root := filepath.Join(filepath.Dir(proj.Path), filepath.Base(proj.Path)+".worktrees")
+	key := fmt.Sprintf("thread-%d", th.ID)
+	wt, err := (worktree.Manager{Root: root}).Find(ctx, proj.Path, key)
+	if err != nil {
+		t.Fatalf("find worktree: %v", err)
+	}
+	completed := db.Client().Task.Create().SetPrompt("completed in worktree").
+		SetStatus(entTask.StatusCompleted).SetProject(proj).SetThread(th).
+		SetCheckpointDir(wt.WorkDir).SaveX(ctx)
+	failed := db.Client().Task.Create().SetPrompt("failed in worktree").
+		SetStatus(entTask.StatusFailed).SetProject(proj).SetThread(th).
+		SetCheckpointDir(wt.WorkDir).SaveX(ctx)
+	if err := os.WriteFile(filepath.Join(proj.Path, "base.txt"), []byte("line one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	url := "/api/threads/" + strconv.Itoa(th.ID)
+	code, out := postJSON(t, app, url+"/merge", nil)
+	if code != http.StatusOK || strField(dataMap(out), "merge_state") != "merged" {
+		t.Fatalf("merge after manual fix: %d %v", code, out)
+	}
+	for _, id := range []int{completed.ID, failed.ID} {
+		code, out := getJSON(t, app, "/api/tasks/"+strconv.Itoa(id))
+		if code != http.StatusOK {
+			t.Fatalf("task #%d detail: %d %v", id, code, out)
+		}
+		data := dataMap(out)
+		if strField(data, "merged_at") == "" || strField(data, "merge_pre") == "" || strField(data, "merge_post") == "" {
+			t.Errorf("task #%d merge fields = merged_at:%q pre:%q post:%q, want all set",
+				id, strField(data, "merged_at"), strField(data, "merge_pre"), strField(data, "merge_post"))
+		}
+		if _, ok := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(id, "merge-post")); !ok {
+			t.Errorf("task #%d missing merge-post ref", id)
+		}
 	}
 }
 

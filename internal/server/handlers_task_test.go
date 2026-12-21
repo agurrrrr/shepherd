@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -339,5 +340,46 @@ func TestHandleDeleteTask_RejectsOtherStatus(t *testing.T) {
 		if _, err := client.Task.Get(ctx, id); err != nil {
 			t.Errorf("task %d should still exist: %v", id, err)
 		}
+	}
+}
+
+func TestHandleGetTaskReportsMergedAt(t *testing.T) {
+	withServerTestDB(t)
+	ctx := context.Background()
+	mergedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
+	merged := db.Client().Task.Create().
+		SetPrompt("merged task").
+		SetStatus(entTask.StatusCompleted).
+		SetMergedAt(mergedAt).
+		SetMergePre("pre-sha").
+		SetMergePost("post-sha").
+		SaveX(ctx)
+	plain := db.Client().Task.Create().
+		SetPrompt("plain task").
+		SetStatus(entTask.StatusCompleted).
+		SaveX(ctx)
+
+	s := &Server{hub: NewSSEHub()}
+	app := fiber.New()
+	app.Get("/api/tasks/:id", s.handleGetTask)
+
+	code, out := getJSON(t, app, "/api/tasks/"+strconv.Itoa(merged.ID))
+	if code != http.StatusOK {
+		t.Fatalf("merged detail status = %d", code)
+	}
+	data := dataMap(out)
+	if got, _ := data["merged_at"].(string); got != mergedAt.Format("2006-01-02 15:04:05") {
+		t.Errorf("merged_at = %q, want %q", got, mergedAt.Format("2006-01-02 15:04:05"))
+	}
+	if data["merge_pre"] != "pre-sha" || data["merge_post"] != "post-sha" {
+		t.Errorf("merge snapshots = %v/%v, want pre-sha/post-sha", data["merge_pre"], data["merge_post"])
+	}
+
+	code, out = getJSON(t, app, "/api/tasks/"+strconv.Itoa(plain.ID))
+	if code != http.StatusOK {
+		t.Fatalf("plain detail status = %d", code)
+	}
+	if got, ok := dataMap(out)["merged_at"]; !ok || got != "" {
+		t.Errorf("unmerged merged_at = %v (present %v), want empty", got, ok)
 	}
 }

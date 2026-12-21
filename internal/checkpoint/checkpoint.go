@@ -84,6 +84,19 @@ func TaskRef(taskID int, kind string) string {
 	return fmt.Sprintf("refs/shepherd/tasks/%d/%s", taskID, kind)
 }
 
+// RecordTaskRef points a task's hidden ref at an existing commit SHA.
+func RecordTaskRef(ctx context.Context, dir string, taskID int, kind, commit string) error {
+	if taskID <= 0 || kind == "" || commit == "" || strings.HasPrefix(commit, "-") {
+		return errors.New("record task ref: invalid arguments")
+	}
+	ref := TaskRef(taskID, kind)
+	if _, err := GitOutput(ctx, dir, nil, nil,
+		"-c", "core.fsync=objects,reference", "update-ref", ref, commit); err != nil {
+		return fmt.Errorf("record task ref %s: %w", ref, err)
+	}
+	return nil
+}
+
 // Probe reports whether dir is inside a git working tree. It returns the
 // repository top level and dir's prefix within it (empty at the top level).
 func Probe(ctx context.Context, dir string) (toplevel, prefix string, err error) {
