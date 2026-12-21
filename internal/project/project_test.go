@@ -16,7 +16,6 @@ import (
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
-	"github.com/agurrrrr/shepherd/internal/namegen"
 )
 
 // TestMain redirects config writes to a throwaway file so viper resets in these
@@ -35,9 +34,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// withProjectTestEnv isolates the DB, the config dir (sheep memory dirs and the
-// browser profile root used by worker.Rename), and viper (#638 §9). Nothing
-// here touches ~/.shepherd.
+// withProjectTestEnv isolates the DB, the config dir, and viper. Nothing here
+// touches ~/.shepherd.
 func withProjectTestEnv(t *testing.T) *ent.Client {
 	t.Helper()
 
@@ -62,224 +60,78 @@ func withProjectTestEnv(t *testing.T) *ent.Client {
 	return client
 }
 
-// withFakeSuggest swaps the LLM naming seam so no CLI process or endpoint runs.
-func withFakeSuggest(t *testing.T, fn func(ctx context.Context, req namegen.Request) ([]string, error)) {
-	t.Helper()
-	orig := suggestNames
-	suggestNames = fn
-	t.Cleanup(func() { suggestNames = orig })
-}
-
-// TestAddWithResultNamingDisabledRegression pins the pre-#638 behavior when the
-// switch is off: the first idle sheep is reused with its old name, a new sheep
-// gets the first pool name, and neither NameSource nor NameFallbackReason is
-// set. suggestNames must never be called.
-func TestAddWithResultNamingDisabledRegression(t *testing.T) {
+// Project creation is independent of the sheep pool: it must never create,
+// reuse, rename or assign a sheep, even with the old LLM naming switch on.
+func TestAddWithResultDoesNotCreateOrRenameSheep(t *testing.T) {
 	client := withProjectTestEnv(t)
 	ctx := context.Background()
+	viper.Set("sheep_name_llm_enabled", true)
 
-	viper.Set("sheep_name_llm_enabled", false)
-	withFakeSuggest(t, func(ctx context.Context, req namegen.Request) ([]string, error) {
-		t.Error("suggestNames must not run when the switch is off")
-		return nil, nil
-	})
-
-	idle, err := client.Sheep.Create().SetName("메에롱").SetStatus(sheep.StatusIdle).Save(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	existing := client.Sheep.Create().
+		SetName("메에롱").
+		SetProvider(sheep.ProviderGrok).
+		SetStatus(sheep.StatusIdle).
+		SaveX(ctx)
 
 	res := AddWithResult("tangbisil", "/tmp/tangbisil", "간식 관리")
 	if res.Project == nil {
-		t.Fatalf("project not created: %v", res.AssignError)
+		t.Fatalf("project not created: %v", res.Err)
 	}
-	if res.AssignedSheep == nil || res.AssignedSheep.ID != idle.ID {
-		t.Fatalf("want reused idle sheep, got %+v", res.AssignedSheep)
-	}
-	if res.SheepCreated {
-		t.Errorf("SheepCreated should be false on reuse")
-	}
-	if res.NameSource != "" || res.NameFallbackReason != "" {
-		t.Errorf("name source fields must stay empty when off, got %q / %q", res.NameSource, res.NameFallbackReason)
-	}
-
-	// Second project: no idle sheep left → pool name, still no LLM fields.
 	res2 := AddWithResult("dotforge", "/tmp/dotforge", "픽셀 아트")
 	if res2.Project == nil {
-		t.Fatalf("project 2 not created: %v", res2.AssignError)
+		t.Fatalf("second project not created: %v", res2.Err)
 	}
-	if !res2.SheepCreated {
-		t.Fatalf("want a newly created sheep")
+
+	sheepList, err := client.Sheep.Query().All(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if res2.AssignedSheep.Name != "양동이" {
-		t.Errorf("pool name = %q, want 양동이", res2.AssignedSheep.Name)
+	if len(sheepList) != 1 || sheepList[0].ID != existing.ID || sheepList[0].Name != "메에롱" {
+		t.Fatalf("sheep pool changed by project creation: %+v", sheepList)
 	}
-	if res2.NameSource != "" || res2.NameFallbackReason != "" {
-		t.Errorf("name source fields must stay empty when off, got %q / %q", res2.NameSource, res2.NameFallbackReason)
+	projects, err := client.Project.Query().All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 2 {
+		t.Fatalf("projects = %d, want 2", len(projects))
+	}
+	for _, p := range projects {
+		if p.DefaultProvider != "" {
+			t.Errorf("project %s default_provider = %q, want empty", p.Name, p.DefaultProvider)
+		}
 	}
 }
 
-// TestAddWithResultLLMCreatedSheep: switch on, no idle sheep → the new sheep is
-// born with the first LLM candidate; NameSource=llm, no fallback reason.
-func TestAddWithResultLLMCreatedSheep(t *testing.T) {
-	client := withProjectTestEnv(t)
-	ctx := context.Background()
-
-	viper.Set("sheep_name_llm_enabled", true)
-	var gotReq namegen.Request
-	withFakeSuggest(t, func(ctx context.Context, req namegen.Request) ([]string, error) {
-		gotReq = req
-		return []string{"탕비양", "탕메에", "건어뭉치"}, nil
-	})
-
-	// Occupy the first candidate with a sheep already assigned to another
-	// project, so the reuse query skips it and the name counts as taken.
-	other, err := client.Project.Create().SetName("other").SetPath("/tmp/other").Save(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	taken, err := client.Sheep.Create().SetName("탕비양").SetStatus(sheep.StatusIdle).Save(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = other.Update().SetSheep(taken).Save(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	res := AddWithResult("tangbisil", "/tmp/tangbisil", "간식 관리")
-	if res.Project == nil {
-		t.Fatalf("project not created: %v", res.AssignError)
-	}
-	if gotReq.ProjectName != "tangbisil" || gotReq.Description != "간식 관리" {
-		t.Errorf("suggest request = %+v", gotReq)
-	}
-	if res.AssignedSheep == nil || !res.SheepCreated {
-		t.Fatalf("want a newly created sheep, got %+v (created=%v)", res.AssignedSheep, res.SheepCreated)
-	}
-	if res.AssignedSheep.Name != "탕메에" {
-		t.Errorf("name = %q, want 탕메에 (first free candidate)", res.AssignedSheep.Name)
-	}
-	if res.NameSource != NameSourceLLM {
-		t.Errorf("NameSource = %q, want %q", res.NameSource, NameSourceLLM)
-	}
-	if res.NameFallbackReason != "" {
-		t.Errorf("NameFallbackReason = %q, want empty", res.NameFallbackReason)
-	}
-
-	// The project edge really points at the new sheep.
-	proj, err := client.Project.Get(ctx, res.Project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sh, err := proj.QuerySheep().First(ctx)
-	if err != nil || sh == nil {
-		t.Fatalf("project→sheep edge missing: %v", err)
-	}
-	if sh.Name != "탕메에" {
-		t.Errorf("edge sheep = %q, want 탕메에", sh.Name)
-	}
-}
-
-// TestAddWithResultLLMFailureFallsBackToPool: the provider call fails, but the
-// registration still succeeds with a pool name and a recorded reason.
-func TestAddWithResultLLMFailureFallsBackToPool(t *testing.T) {
+func TestAddWithResultDuplicate(t *testing.T) {
 	withProjectTestEnv(t)
 
-	viper.Set("sheep_name_llm_enabled", true)
-	withFakeSuggest(t, func(ctx context.Context, req namegen.Request) ([]string, error) {
-		return nil, fmt.Errorf("claude call failed: exec not found")
-	})
-
-	res := AddWithResult("nagar-mcp", "/tmp/nagar-mcp", "알림 감시")
-	if res.Project == nil {
-		t.Fatalf("registration must succeed despite naming failure, got AssignError=%v", res.AssignError)
+	first := AddWithResult("demo", "/tmp/demo", "")
+	if first.Project == nil {
+		t.Fatalf("first add: %v", first.Err)
 	}
-	if res.AssignedSheep == nil || !res.SheepCreated {
-		t.Fatalf("want pool-named new sheep, got %+v", res.AssignedSheep)
+	second := AddWithResult("demo", "/tmp/demo", "")
+	if second.Project != nil {
+		t.Fatalf("duplicate project was created")
 	}
-	if res.AssignedSheep.Name != "양동이" {
-		t.Errorf("pool name = %q, want 양동이", res.AssignedSheep.Name)
-	}
-	if res.NameSource != NameSourcePool {
-		t.Errorf("NameSource = %q, want %q", res.NameSource, NameSourcePool)
-	}
-	if res.NameFallbackReason == "" {
-		t.Error("NameFallbackReason must carry the provider error")
+	if second.Err == nil {
+		t.Fatal("duplicate project should return an error")
 	}
 }
 
-// TestAddWithResultLLMReusedSheepRenamed: switch on and an idle sheep exists →
-// the sheep is reused AND renamed through worker.Rename; NameSource=reused.
-func TestAddWithResultLLMReusedSheepRenamed(t *testing.T) {
+func TestRemoveProjectKeepsSheep(t *testing.T) {
 	client := withProjectTestEnv(t)
 	ctx := context.Background()
 
-	viper.Set("sheep_name_llm_enabled", true)
-	withFakeSuggest(t, func(ctx context.Context, req namegen.Request) ([]string, error) {
-		return []string{"도트뭉치", "픽셀양"}, nil
-	})
-
-	idle, err := client.Sheep.Create().SetName("깜순이").SetStatus(sheep.StatusIdle).Save(ctx)
-	if err != nil {
-		t.Fatal(err)
+	sh := client.Sheep.Create().SetName("양동이").SaveX(ctx)
+	client.Project.Create().SetName("demo").SetPath("/tmp/demo").SaveX(ctx)
+	if err := Remove("demo"); err != nil {
+		t.Fatalf("remove: %v", err)
 	}
-
-	res := AddWithResult("dotforge", "/tmp/dotforge", "픽셀 에디터")
-	if res.Project == nil {
-		t.Fatalf("project not created: %v", res.AssignError)
+	if n, err := client.Project.Query().Count(ctx); err != nil || n != 0 {
+		t.Fatalf("project still exists after remove: count=%d err=%v", n, err)
 	}
-	if res.AssignedSheep == nil || res.SheepCreated {
-		t.Fatalf("want reused sheep, got %+v (created=%v)", res.AssignedSheep, res.SheepCreated)
-	}
-	got, err := client.Sheep.Get(ctx, idle.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Name != "도트뭉치" {
-		t.Errorf("renamed name = %q, want 도트뭉치", got.Name)
-	}
-	if res.NameSource != NameSourceReused {
-		t.Errorf("NameSource = %q, want %q", res.NameSource, NameSourceReused)
-	}
-	if res.NameFallbackReason != "" {
-		t.Errorf("NameFallbackReason = %q, want empty", res.NameFallbackReason)
-	}
-}
-
-// TestAddWithResultReuseRenameFailureKeepsRegistration: the reused sheep is
-// working (rename refused), but the assignment and registration still stand.
-func TestAddWithResultReuseRenameFailureKeepsRegistration(t *testing.T) {
-	client := withProjectTestEnv(t)
-	ctx := context.Background()
-
-	viper.Set("sheep_name_llm_enabled", true)
-	withFakeSuggest(t, func(ctx context.Context, req namegen.Request) ([]string, error) {
-		return []string{"새이름"}, nil
-	})
-
-	idle, err := client.Sheep.Create().SetName("흰둥이").SetStatus(sheep.StatusWorking).Save(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	res := AddWithResult("nagar-mcp", "/tmp/nagar-mcp", "")
-	if res.Project == nil {
-		t.Fatalf("registration must succeed, AssignError=%v", res.AssignError)
-	}
-	got, err := client.Sheep.Get(ctx, idle.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Name != "흰둥이" {
-		t.Errorf("working sheep must keep its name, got %q", got.Name)
-	}
-	if res.AssignedSheep == nil || res.AssignedSheep.ID != idle.ID {
-		t.Fatalf("working sheep must still be assigned, got %+v", res.AssignedSheep)
-	}
-	if res.NameSource != NameSourceReused {
-		t.Errorf("NameSource = %q, want %q", res.NameSource, NameSourceReused)
-	}
-	if res.NameFallbackReason == "" {
-		t.Error("NameFallbackReason must explain the refused rename")
+	if got, err := client.Sheep.Get(ctx, sh.ID); err != nil || got.Name != "양동이" {
+		t.Fatalf("sheep removed with project: %v %v", got, err)
 	}
 }

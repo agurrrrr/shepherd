@@ -16,6 +16,7 @@ import (
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/i18n"
+	"github.com/agurrrrr/shepherd/internal/names"
 	"github.com/agurrrrr/shepherd/internal/queue"
 	"github.com/agurrrrr/shepherd/internal/taskchanges"
 	"github.com/agurrrrr/shepherd/internal/worker"
@@ -208,8 +209,9 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 			return fail(c, fiber.StatusNotFound, "project not found")
 		}
 		projectID = p.ID
-	} else if sheep != nil && sheep.Edges.Project != nil {
-		projectID = sheep.Edges.Project.ID
+	}
+	if projectID == 0 && sheep != nil && !names.IsManager(sheep.Name) {
+		return fail(c, fiber.StatusBadRequest, "project_name is required")
 	}
 
 	var t *ent.Task
@@ -244,11 +246,15 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 		s.processor.ProcessPendingNow()
 	}
 
-	return success(c, map[string]interface{}{
+	resp := map[string]interface{}{
 		"task_id":      t.ID,
 		"sheep_name":   body.SheepName,
 		"project_name": body.ProjectName,
-	})
+	}
+	if notice := noSheepNotice(); notice != "" {
+		resp["notice"] = notice
+	}
+	return success(c, resp)
 }
 
 // GET /api/tasks/:id

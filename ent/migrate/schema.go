@@ -155,21 +155,12 @@ var (
 		{Name: "consecutive_failures", Type: field.TypeInt, Default: 0},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
-		{Name: "project_sheep", Type: field.TypeInt, Unique: true, Nullable: true},
 	}
 	// SheepTable holds the schema information for the "sheep" table.
 	SheepTable = &schema.Table{
 		Name:       "sheep",
 		Columns:    SheepColumns,
 		PrimaryKey: []*schema.Column{SheepColumns[0]},
-		ForeignKeys: []*schema.ForeignKey{
-			{
-				Symbol:     "sheep_projects_sheep",
-				Columns:    []*schema.Column{SheepColumns[9]},
-				RefColumns: []*schema.Column{ProjectsColumns[0]},
-				OnDelete:   schema.SetNull,
-			},
-		},
 	}
 	// SheepNamesColumns holds the columns for the "sheep_names" table.
 	SheepNamesColumns = []*schema.Column{
@@ -472,7 +463,6 @@ func init() {
 	IssuesTable.ForeignKeys[0].RefTable = IssuesTable
 	IssuesTable.ForeignKeys[1].RefTable = ProjectsTable
 	SchedulesTable.ForeignKeys[0].RefTable = ProjectsTable
-	SheepTable.ForeignKeys[0].RefTable = ProjectsTable
 	SkillsTable.ForeignKeys[0].RefTable = ProjectsTable
 	TasksTable.ForeignKeys[0].RefTable = IssuesTable
 	TasksTable.ForeignKeys[1].RefTable = ProjectsTable

@@ -43,7 +43,7 @@ func newAutonomyFixture(t *testing.T) *autonomyFixture {
 	wt := client.Task.Create().SetPrompt("flock run").SetStatus(entTask.StatusRunning).
 		SetSheepID(workerSh.ID).SaveX(ctx)
 
-	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SetSheep(workerSh).SaveX(ctx)
+	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
 	return &autonomyFixture{client: client, shepherdTask: st.ID, workerTask: wt.ID, projectID: proj.ID}
 }
 
@@ -310,10 +310,10 @@ func TestRequestUserActionHandlerCreatesRow(t *testing.T) {
 	}
 
 	for _, bad := range []map[string]interface{}{
-		{"kind": "nuke_project", "reason": "x"},                                  // unknown kind
-		{"kind": manager.RequestStopTask, "reason": "x"},                         // missing target_id
-		{"kind": manager.RequestExecuteIssue, "target_id": 1, "reason": "x"},     // missing project
-		{"kind": manager.RequestOther},                                           // missing reason
+		{"kind": "nuke_project", "reason": "x"},                              // unknown kind
+		{"kind": manager.RequestStopTask, "reason": "x"},                     // missing target_id
+		{"kind": manager.RequestExecuteIssue, "target_id": 1, "reason": "x"}, // missing project
+		{"kind": manager.RequestOther},                                       // missing reason
 	} {
 		if _, err := handleRequestUserAction(bad); err == nil {
 			t.Errorf("bad args %v must be refused", bad)

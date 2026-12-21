@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/agurrrrr/shepherd/ent/skill"
+	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/names"
 )
 
@@ -61,7 +62,7 @@ func TestManagerContextEntersEveryBuilder(t *testing.T) {
 			"[Shepherd Workspace]\n/home/user/code",
 			"[Managed Projects]\nbori | /ws/bori",
 			"[Autonomy]\nissue create + execute allowed; stop/delete not allowed\n" +
-			"[User Shepherd Instructions]\n이슈를 닫기 전에 테스트 통과를 확인하라.",
+				"[User Shepherd Instructions]\n이슈를 닫기 전에 테스트 통과를 확인하라.",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s: manager prompt missing %q\n---\n%s", name, want, out)
@@ -82,10 +83,12 @@ func TestOrdinarySheepPromptsUnchanged(t *testing.T) {
 	viper.Set("include_sheep_memory", false)
 	viper.Set("wiki_enabled", false)
 
-	// Give the ordinary sheep a project so the project-skill path is exercised.
+	// Give the ordinary sheep a running task in a project so the project-skill
+	// path is exercised.
 	ctx := context.Background()
 	p := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
-	client.Sheep.Create().SetName("양순이").SetProject(p).SaveX(ctx)
+	sh := client.Sheep.Create().SetName("양순이").SaveX(ctx)
+	client.Task.Create().SetPrompt("x").SetStatus(task.StatusRunning).SetSheep(sh).SetProject(p).SaveX(ctx)
 
 	out := map[string]string{
 		"claude streaming": buildSystemContext("양순이", "p", 0),
@@ -145,9 +148,11 @@ func TestManagerGetsGlobalSkillsSummaryOnly(t *testing.T) {
 	client.Skill.Create().SetName("bori-only").SetDescription("bori workflow").
 		SetContent("# bori").SetScope(skill.ScopeProject).SetEnabled(true).SetProject(p).SaveX(ctx)
 
-	// The manager sheep row exists but has no project edge.
+	// The manager sheep has no project; the ordinary sheep is running a task
+	// in bori, which is how its project context is resolved now.
 	client.Sheep.Create().SetName(names.ManagerName).SaveX(ctx)
-	client.Sheep.Create().SetName("양순이").SetProject(p).SaveX(ctx)
+	sh := client.Sheep.Create().SetName("양순이").SaveX(ctx)
+	client.Task.Create().SetPrompt("x").SetStatus(task.StatusRunning).SetSheep(sh).SetProject(p).SaveX(ctx)
 
 	mgr := skillsSummaryFor(names.ManagerName, 0)
 	if !strings.Contains(mgr, "global-notify") {

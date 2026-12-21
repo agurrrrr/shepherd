@@ -478,17 +478,6 @@ func TestExecuteRejectsDuplicateActiveTask(t *testing.T) {
 
 	ctx := context.Background()
 	proj := mustProject(t, client, "dup-guard", false)
-	sh, err := client.Sheep.Create().
-		SetName("worker-dup").
-		SetStatus(entSheep.StatusIdle).
-		SetProvider(entSheep.ProviderEmbedded).
-		Save(ctx)
-	if err != nil {
-		t.Fatalf("create sheep: %v", err)
-	}
-	if _, err := client.Project.UpdateOneID(proj.ID).SetSheepID(sh.ID).Save(ctx); err != nil {
-		t.Fatalf("assign sheep: %v", err)
-	}
 	iss := mustIssue(t, client, proj, "one task only", func(c *ent.IssueCreate) {
 		c.SetGoal("done")
 	})

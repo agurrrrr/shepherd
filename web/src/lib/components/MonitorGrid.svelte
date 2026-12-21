@@ -142,8 +142,8 @@
 				<div class="tile" class:corner={i === grid.cols - 1}>
 					<div class="tile-head">
 						<span class="tile-dot" aria-hidden="true"></span>
-						<span class="tile-project">{s.project || s.name}</span>
-						{#if s.project}
+						<span class="tile-project">{s.current_task?.project || s.name}</span>
+						{#if s.current_task?.project}
 							<span class="tile-sheep">{s.name}</span>
 						{/if}
 						{#if s.provider}

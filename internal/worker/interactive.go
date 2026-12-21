@@ -656,9 +656,9 @@ func selectWorkDir(sheepName string, hasProject bool, projectPath string, opts I
 }
 
 // runProject returns the project a run works in: the queue task's project
-// when the run belongs to a task that has one, otherwise the sheep's own
-// assigned project (prompt previews and runs outside the queue). Nil when
-// there is neither, as for shepherd (목자) tasks.
+// when the run belongs to a task that has one, otherwise the project of the
+// task the sheep is running right now (prompt previews). Nil when there is
+// neither, as for shepherd (목자) tasks.
 func runProject(sheepName string, taskID int) *ent.Project {
 	ctx := context.Background()
 	client := db.Client()
@@ -667,11 +667,17 @@ func runProject(sheepName string, taskID int) *ent.Project {
 			return p
 		}
 	}
-	p, err := client.Sheep.Query().Where(sheep.Name(sheepName)).QueryProject().Only(ctx)
-	if err != nil {
+	t, err := client.Task.Query().
+		Where(
+			task.HasSheepWith(sheep.Name(sheepName)),
+			task.StatusEQ(task.StatusRunning),
+		).
+		WithProject().
+		First(ctx)
+	if err != nil || t.Edges.Project == nil {
 		return nil
 	}
-	return p
+	return t.Edges.Project
 }
 
 // sessionToResume returns the sheep's stored provider session when this run

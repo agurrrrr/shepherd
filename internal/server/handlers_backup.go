@@ -157,6 +157,14 @@ type taskRecord struct {
 	CompletedAt   string   `json:"completed_at"`
 	SheepName     string   `json:"sheep_name"`
 	ProjectName   string   `json:"project_name"`
+	SheepProvider string   `json:"sheep_provider"`
+
+	// Older exports could put the project beside the sheep instead of on the
+	// task. Accept those shapes without failing the import.
+	LegacyProject    string          `json:"project"`
+	LegacySheep      json.RawMessage `json:"sheep"`
+	LegacySheepName  string          `json:"sheep_project"`
+	LegacySheepField string          `json:"sheep_project_name"`
 
 	// Checkpoint metadata. The snapshot refs themselves (refs/shepherd/...)
 	// are not part of the dump: importing on the same machine can still show
@@ -170,22 +178,121 @@ type taskRecord struct {
 	RevertPre       string `json:"revert_pre"`
 }
 
-func parseImportFile(c *fiber.Ctx) ([]taskRecord, map[string]any, error) {
+// legacySheepRecord is an old-format sheep line (or inline sheep object) whose
+// project column lived on the sheep instead of the project↔sheep edge.
+type legacySheepRecord struct {
+	Name         string `json:"name"`
+	SheepName    string `json:"sheep_name"`
+	Provider     string `json:"provider"`
+	Project      any    `json:"project"`
+	ProjectName  any    `json:"project_name"`
+	ProjectSheep any    `json:"project_sheep"`
+}
+
+func legacyString(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case float64:
+		if x == float64(int64(x)) {
+			return fmt.Sprintf("%d", int64(x))
+		}
+	}
+	return ""
+}
+
+func (r legacySheepRecord) sheepName() string {
+	if r.Name != "" {
+		return r.Name
+	}
+	return r.SheepName
+}
+
+func (r legacySheepRecord) projectName() string {
+	for _, v := range []any{r.Project, r.ProjectName, r.ProjectSheep} {
+		if name := legacyString(v); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+func (r *taskRecord) normalizeLegacy() {
+	if r.ProjectName == "" {
+		for _, v := range []string{r.LegacyProject, r.LegacySheepName, r.LegacySheepField} {
+			if v != "" {
+				r.ProjectName = v
+				break
+			}
+		}
+	}
+	if len(r.LegacySheep) == 0 || string(r.LegacySheep) == "null" {
+		return
+	}
+	var name string
+	if err := json.Unmarshal(r.LegacySheep, &name); err == nil {
+		if r.SheepName == "" {
+			r.SheepName = name
+		}
+		return
+	}
+	var sh legacySheepRecord
+	if err := json.Unmarshal(r.LegacySheep, &sh); err != nil {
+		return
+	}
+	if r.SheepName == "" {
+		r.SheepName = sh.sheepName()
+	}
+	if r.SheepProvider == "" {
+		r.SheepProvider = sh.Provider
+	}
+	if r.ProjectName == "" {
+		r.ProjectName = sh.projectName()
+	}
+}
+
+// resolveLegacyTaskRecords fills task project/provider fields from old sheep
+// records that carried the project on the sheep. Later formats keep the
+// project directly on each task and are unaffected.
+func resolveLegacyTaskRecords(records []taskRecord, legacy []legacySheepRecord) {
+	bySheep := make(map[string]legacySheepRecord, len(legacy))
+	for _, sh := range legacy {
+		name := sh.sheepName()
+		if name == "" {
+			continue
+		}
+		bySheep[name] = sh
+	}
+	for i := range records {
+		r := &records[i]
+		if sh, ok := bySheep[r.SheepName]; ok {
+			if r.ProjectName == "" {
+				r.ProjectName = sh.projectName()
+			}
+			if r.SheepProvider == "" {
+				r.SheepProvider = sh.Provider
+			}
+		}
+	}
+}
+
+func parseImportFile(c *fiber.Ctx) ([]taskRecord, map[string]any, []legacySheepRecord, error) {
 	fh, err := c.FormFile("file")
 	if err != nil {
-		return nil, nil, fmt.Errorf("file is required")
+		return nil, nil, nil, fmt.Errorf("file is required")
 	}
 	if fh.Size > config.MaxTaskImportBytes {
-		return nil, nil, fmt.Errorf("file too large (max %dMB)", config.MaxTaskImportBytes/(1024*1024))
+		return nil, nil, nil, fmt.Errorf("file too large (max %dMB)", config.MaxTaskImportBytes/(1024*1024))
 	}
 	f, err := fh.Open()
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open upload: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to open upload: %w", err)
 	}
 	defer f.Close()
 
 	var meta map[string]any
 	var records []taskRecord
+	var legacySheep []legacySheepRecord
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 1024*1024), 16*1024*1024)
@@ -200,25 +307,33 @@ func parseImportFile(c *fiber.Ctx) ([]taskRecord, map[string]any, error) {
 			Type string `json:"_type"`
 		}
 		if err := json.Unmarshal(line, &probe); err != nil {
-			return nil, nil, fmt.Errorf("invalid JSON at line %d: %v", lineno, err)
+			return nil, nil, nil, fmt.Errorf("invalid JSON at line %d: %v", lineno, err)
 		}
 		switch probe.Type {
 		case "meta":
 			if err := json.Unmarshal(line, &meta); err != nil {
-				return nil, nil, fmt.Errorf("bad meta at line %d: %v", lineno, err)
+				return nil, nil, nil, fmt.Errorf("bad meta at line %d: %v", lineno, err)
 			}
 		case "task":
 			var rec taskRecord
 			if err := json.Unmarshal(line, &rec); err != nil {
-				return nil, nil, fmt.Errorf("bad task at line %d: %v", lineno, err)
+				return nil, nil, nil, fmt.Errorf("bad task at line %d: %v", lineno, err)
 			}
+			rec.normalizeLegacy()
 			records = append(records, rec)
+		case "sheep":
+			var sh legacySheepRecord
+			if err := json.Unmarshal(line, &sh); err != nil {
+				return nil, nil, nil, fmt.Errorf("bad sheep at line %d: %v", lineno, err)
+			}
+			legacySheep = append(legacySheep, sh)
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, nil, fmt.Errorf("read error: %w", err)
+		return nil, nil, nil, fmt.Errorf("read error: %w", err)
 	}
-	return records, meta, nil
+	resolveLegacyTaskRecords(records, legacySheep)
+	return records, meta, legacySheep, nil
 }
 
 // POST /api/settings/tasks-import-preview
@@ -226,7 +341,7 @@ func parseImportFile(c *fiber.Ctx) ([]taskRecord, map[string]any, error) {
 // Parses the uploaded JSONL and reports how many records would land in
 // existing projects vs. be skipped. Does not write to the DB.
 func (s *Server) handleImportTasksPreview(c *fiber.Ctx) error {
-	records, meta, err := parseImportFile(c)
+	records, meta, _, err := parseImportFile(c)
 	if err != nil {
 		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
@@ -280,7 +395,7 @@ func (s *Server) handleImportTasksPreview(c *fiber.Ctx) error {
 // (project_id, prompt, created_at) so that re-running with the same dump is
 // idempotent.
 func (s *Server) handleImportTasks(c *fiber.Ctx) error {
-	records, _, err := parseImportFile(c)
+	records, _, legacySheep, err := parseImportFile(c)
 	if err != nil {
 		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
@@ -293,8 +408,10 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	projIDByName := make(map[string]int, len(projects))
+	projByName := make(map[string]*ent.Project, len(projects))
 	for _, p := range projects {
 		projIDByName[p.Name] = p.ID
+		projByName[p.Name] = p
 	}
 
 	sheeps, err := client.Sheep.Query().All(ctx)
@@ -302,8 +419,25 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	sheepIDByName := make(map[string]int, len(sheeps))
+	sheepProviderByName := make(map[string]string, len(sheeps))
 	for _, sh := range sheeps {
 		sheepIDByName[sh.Name] = sh.ID
+		sheepProviderByName[sh.Name] = string(sh.Provider)
+	}
+
+	updatedProjects := map[int]bool{}
+	setDefaultProvider := func(p *ent.Project, provider string) {
+		if p == nil || provider == "" || p.DefaultProvider != "" || updatedProjects[p.ID] {
+			return
+		}
+		if _, err := client.Project.UpdateOneID(p.ID).SetDefaultProvider(provider).Save(ctx); err != nil {
+			return
+		}
+		p.DefaultProvider = provider
+		updatedProjects[p.ID] = true
+	}
+	for _, sh := range legacySheep {
+		setDefaultProvider(projByName[sh.projectName()], sh.Provider)
 	}
 
 	imported := 0
@@ -316,6 +450,11 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 		if !ok {
 			skipped++
 			continue
+		}
+		if r.SheepProvider != "" {
+			setDefaultProvider(projByName[r.ProjectName], r.SheepProvider)
+		} else if prov := sheepProviderByName[r.SheepName]; prov != "" {
+			setDefaultProvider(projByName[r.ProjectName], prov)
 		}
 
 		createdAt, err := parseFlexibleTime(r.CreatedAt)

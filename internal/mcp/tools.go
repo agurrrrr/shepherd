@@ -10,6 +10,7 @@ import (
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/discord"
+	"github.com/agurrrrr/shepherd/internal/i18n"
 	"github.com/agurrrrr/shepherd/internal/manager"
 	"github.com/agurrrrr/shepherd/internal/project"
 	"github.com/agurrrrr/shepherd/internal/queue"
@@ -445,18 +446,27 @@ func handleGetStatus(args map[string]interface{}) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	running, _ := worker.RunningTaskBySheep()
 
 	sb.WriteString("=== 양 현황 ===\n")
 	if len(sheepList) == 0 {
 		sb.WriteString("  (없음)\n")
 	} else {
 		for _, s := range sheepList {
-			projectName := "-"
-			if s.Edges.Project != nil {
-				projectName = s.Edges.Project.Name
+			pm := string(s.Provider)
+			if s.Model != "" {
+				pm += "/" + s.Model
 			}
 			status := worker.StatusToKorean(s.Status)
-			sb.WriteString(fmt.Sprintf("  %s: %s (%s)\n", s.Name, status, projectName))
+			line := fmt.Sprintf("  %s: %s (%s)", s.Name, status, pm)
+			if t := running[s.Name]; t != nil {
+				projectName := "-"
+				if t.Edges.Project != nil {
+					projectName = t.Edges.Project.Name
+				}
+				line += fmt.Sprintf(i18n.T().MCPStatusSheepTaskFmt, t.ID, projectName)
+			}
+			sb.WriteString(line + "\n")
 		}
 	}
 
@@ -465,17 +475,26 @@ func handleGetStatus(args map[string]interface{}) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	projectSheep, _ := queue.ProjectSheepNames()
 
 	sb.WriteString("\n=== 프로젝트 현황 ===\n")
 	if len(projects) == 0 {
 		sb.WriteString("  (없음)\n")
 	} else {
 		for _, p := range projects {
-			sheepName := "-"
-			if p.Edges.Sheep != nil {
-				sheepName = p.Edges.Sheep.Name
+			defaults := p.DefaultProvider
+			if p.DefaultModel != "" {
+				defaults += "/" + p.DefaultModel
 			}
-			sb.WriteString(fmt.Sprintf("  %s: %s (담당: %s)\n", p.Name, p.Path, sheepName))
+			if defaults == "" {
+				defaults = "-"
+			}
+			sheepName := projectSheep[p.ID]
+			if sheepName == "" {
+				sheepName = "-"
+			}
+			sb.WriteString(fmt.Sprintf(i18n.T().MCPStatusProjectFmt,
+				p.Name, p.Path, defaults, sheepName))
 		}
 	}
 

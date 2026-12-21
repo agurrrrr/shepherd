@@ -16,7 +16,6 @@ import (
 	"github.com/agurrrrr/shepherd/ent/predicate"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/schedule"
-	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/skill"
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
@@ -30,7 +29,6 @@ type ProjectQuery struct {
 	order            []project.OrderOption
 	inters           []Interceptor
 	predicates       []predicate.Project
-	withSheep        *SheepQuery
 	withTasks        *TaskQuery
 	withSchedules    *ScheduleQuery
 	withSkills       *SkillQuery
@@ -71,28 +69,6 @@ func (_q *ProjectQuery) Unique(unique bool) *ProjectQuery {
 func (_q *ProjectQuery) Order(o ...project.OrderOption) *ProjectQuery {
 	_q.order = append(_q.order, o...)
 	return _q
-}
-
-// QuerySheep chains the current query on the "sheep" edge.
-func (_q *ProjectQuery) QuerySheep() *SheepQuery {
-	query := (&SheepClient{config: _q.config}).Query()
-	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
-		if err := _q.prepareQuery(ctx); err != nil {
-			return nil, err
-		}
-		selector := _q.sqlQuery(ctx)
-		if err := selector.Err(); err != nil {
-			return nil, err
-		}
-		step := sqlgraph.NewStep(
-			sqlgraph.From(project.Table, project.FieldID, selector),
-			sqlgraph.To(sheep.Table, sheep.FieldID),
-			sqlgraph.Edge(sqlgraph.O2O, false, project.SheepTable, project.SheepColumn),
-		)
-		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
-		return fromU, nil
-	}
-	return query
 }
 
 // QueryTasks chains the current query on the "tasks" edge.
@@ -419,7 +395,6 @@ func (_q *ProjectQuery) Clone() *ProjectQuery {
 		order:            append([]project.OrderOption{}, _q.order...),
 		inters:           append([]Interceptor{}, _q.inters...),
 		predicates:       append([]predicate.Project{}, _q.predicates...),
-		withSheep:        _q.withSheep.Clone(),
 		withTasks:        _q.withTasks.Clone(),
 		withSchedules:    _q.withSchedules.Clone(),
 		withSkills:       _q.withSkills.Clone(),
@@ -430,17 +405,6 @@ func (_q *ProjectQuery) Clone() *ProjectQuery {
 		sql:  _q.sql.Clone(),
 		path: _q.path,
 	}
-}
-
-// WithSheep tells the query-builder to eager-load the nodes that are connected to
-// the "sheep" edge. The optional arguments are used to configure the query builder of the edge.
-func (_q *ProjectQuery) WithSheep(opts ...func(*SheepQuery)) *ProjectQuery {
-	query := (&SheepClient{config: _q.config}).Query()
-	for _, opt := range opts {
-		opt(query)
-	}
-	_q.withSheep = query
-	return _q
 }
 
 // WithTasks tells the query-builder to eager-load the nodes that are connected to
@@ -587,8 +551,7 @@ func (_q *ProjectQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Proj
 	var (
 		nodes       = []*Project{}
 		_spec       = _q.querySpec()
-		loadedTypes = [7]bool{
-			_q.withSheep != nil,
+		loadedTypes = [6]bool{
 			_q.withTasks != nil,
 			_q.withSchedules != nil,
 			_q.withSkills != nil,
@@ -614,12 +577,6 @@ func (_q *ProjectQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Proj
 	}
 	if len(nodes) == 0 {
 		return nodes, nil
-	}
-	if query := _q.withSheep; query != nil {
-		if err := _q.loadSheep(ctx, query, nodes, nil,
-			func(n *Project, e *Sheep) { n.Edges.Sheep = e }); err != nil {
-			return nil, err
-		}
 	}
 	if query := _q.withTasks; query != nil {
 		if err := _q.loadTasks(ctx, query, nodes,
@@ -666,34 +623,6 @@ func (_q *ProjectQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Proj
 	return nodes, nil
 }
 
-func (_q *ProjectQuery) loadSheep(ctx context.Context, query *SheepQuery, nodes []*Project, init func(*Project), assign func(*Project, *Sheep)) error {
-	fks := make([]driver.Value, 0, len(nodes))
-	nodeids := make(map[int]*Project)
-	for i := range nodes {
-		fks = append(fks, nodes[i].ID)
-		nodeids[nodes[i].ID] = nodes[i]
-	}
-	query.withFKs = true
-	query.Where(predicate.Sheep(func(s *sql.Selector) {
-		s.Where(sql.InValues(s.C(project.SheepColumn), fks...))
-	}))
-	neighbors, err := query.All(ctx)
-	if err != nil {
-		return err
-	}
-	for _, n := range neighbors {
-		fk := n.project_sheep
-		if fk == nil {
-			return fmt.Errorf(`foreign-key "project_sheep" is nil for node %v`, n.ID)
-		}
-		node, ok := nodeids[*fk]
-		if !ok {
-			return fmt.Errorf(`unexpected referenced foreign-key "project_sheep" returned %v for node %v`, *fk, n.ID)
-		}
-		assign(node, n)
-	}
-	return nil
-}
 func (_q *ProjectQuery) loadTasks(ctx context.Context, query *TaskQuery, nodes []*Project, init func(*Project), assign func(*Project, *Task)) error {
 	fks := make([]driver.Value, 0, len(nodes))
 	nodeids := make(map[int]*Project)

@@ -58,8 +58,8 @@ func SetIssueTaskFinishedHook(hook func(IssueTaskEvent)) {
 //   - "stopped by user" — POST /api/tasks/:id/stop (Web/CLI)
 //   - "cancelled by user" — queue clear (CancelPendingTask(s)/CancelRunningTasks)
 //   - "task was cancelled" — worker.StopTask cancel surfaced through the processor
-//   - "cancelled: stale task from previous session" — startup cleanup, which
-//     normally follows a user-initiated `shepherd stop`
+//   - "cancelled: stale task from previous session" — historical startup
+//     cleanup from older daemons; kept so old rows classify the same
 //
 // A question stop ("question: ...") is NOT a user stop: the shepherd may answer
 // it and re-execute the issue.
@@ -1221,45 +1221,6 @@ func RecoverStuckTasks() (int, error) {
 	syncIssuesFailedForTasks(recoveredIDs)
 
 	return runningCount, nil
-}
-
-// CancelStalePendingTasks cancels pending tasks that belong to a previous session.
-// This should only be called by the daemon on startup — not by CLI commands —
-// because CLI callers would otherwise cancel their own legitimately queued tasks.
-func CancelStalePendingTasks() (int, error) {
-	ctx := context.Background()
-	client := db.Client()
-	now := time.Now()
-
-	// Only cancel pending tasks that were created before this process started.
-	// Tasks created in the current session (e.g. by a CLI command running in the
-	// same process) must not be touched. We use a small grace window: tasks
-	// created within the last 2 seconds are considered "current session".
-	cutoff := now.Add(-2 * time.Second)
-
-	ids, err := taskIDsWhere(ctx, client,
-		task.StatusEQ(task.StatusPending),
-		task.CreatedAtLT(cutoff),
-	)
-	if err != nil {
-		return 0, err
-	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
-
-	count, err := client.Task.Update().
-		Where(task.IDIn(ids...)).
-		SetStatus(task.StatusStopped).
-		SetError("cancelled: stale task from previous session").
-		SetCompletedAt(now).
-		Save(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to cancel stale pending tasks: %w", err)
-	}
-	syncIssuesFailedForTasks(ids)
-
-	return count, nil
 }
 
 // CancelPendingTask cancels one pending task. The row becomes stopped with

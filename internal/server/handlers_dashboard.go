@@ -262,6 +262,7 @@ func (s *Server) handleDashboard(c *fiber.Ctx) error {
 		Provider string `json:"provider"`
 		Project  string `json:"project,omitempty"`
 	}
+	running, _ := worker.RunningTaskBySheep()
 	var sheepItems []sheepItem
 	for _, sh := range sheepList {
 		item := sheepItem{
@@ -269,8 +270,8 @@ func (s *Server) handleDashboard(c *fiber.Ctx) error {
 			Status:   string(sh.Status),
 			Provider: string(sh.Provider),
 		}
-		if sh.Edges.Project != nil {
-			item.Project = sh.Edges.Project.Name
+		if t := running[sh.Name]; t != nil {
+			item.Project = projectNameOf(t)
 		}
 		sheepItems = append(sheepItems, item)
 	}

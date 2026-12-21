@@ -187,7 +187,7 @@ func TestTryRateLimitHandoff_CreatesFollowUpAndCompletesParent(t *testing.T) {
 
 	proj := client.Project.Create().SetName("demo").SetPath("/tmp/demo").SaveX(ctx)
 	s := client.Sheep.Create().SetName("hamzzi").SaveX(ctx)
-	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SetProjectID(proj.ID).SaveX(ctx)
+	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SaveX(ctx)
 
 	// The handoff target needs a sheep of its own.
 	client.Sheep.Create().SetName("grokky").SetProvider("grok").SaveX(ctx)
@@ -277,9 +277,8 @@ func TestTryRateLimitHandoff_CreatesFollowUpAndCompletesParent(t *testing.T) {
 func TestTryRateLimitHandoff_SkipsWhenSameProvider(t *testing.T) {
 	client := withTestDB(t)
 	ctx := context.Background()
-	proj := client.Project.Create().SetName("demo").SetPath("/tmp/demo").SaveX(ctx)
 	s := client.Sheep.Create().SetName("hamzzi").SaveX(ctx)
-	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SetProjectID(proj.ID).SaveX(ctx)
+	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SaveX(ctx)
 	parent := client.Task.Create().SetPrompt("x").SetStatus(task.StatusRunning).SetSheepID(s.ID).SaveX(ctx)
 
 	setupHandoffConfig(t, "claude", "") // target == sheep provider
@@ -304,7 +303,7 @@ func TestTryRateLimitHandoff_InheritsIssue(t *testing.T) {
 	ctx := context.Background()
 	proj := client.Project.Create().SetName("demo").SetPath("/tmp/demo").SaveX(ctx)
 	s := client.Sheep.Create().SetName("hamzzi").SaveX(ctx)
-	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SetProjectID(proj.ID).SaveX(ctx)
+	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SaveX(ctx)
 
 	client.Sheep.Create().SetName("embie").SetProvider("embedded").SaveX(ctx)
 
@@ -351,7 +350,7 @@ func TestTryRateLimitHandoff_SkipsWhenTargetHasNoSheep(t *testing.T) {
 	ctx := context.Background()
 	proj := client.Project.Create().SetName("demo").SetPath("/tmp/demo").SaveX(ctx)
 	s := client.Sheep.Create().SetName("hamzzi").SaveX(ctx)
-	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SetProjectID(proj.ID).SaveX(ctx)
+	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SaveX(ctx)
 	parent := client.Task.Create().SetPrompt("x").SetStatus(task.StatusRunning).
 		SetSheepID(s.ID).SetProjectID(proj.ID).SaveX(ctx)
 

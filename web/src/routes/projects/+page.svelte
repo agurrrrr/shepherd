@@ -15,9 +15,7 @@
 	let newPath = $state('');
 	let newDesc = $state('');
 	let adding = $state(false);
-	// #638: with LLM naming on, POST /api/projects can block up to ~30s while
-	// the provider picks a name — the button label says so. addMsg carries the
-	// assigned sheep and any fallback reason back to the user.
+	// POST /api/projects returns a first-run notice when the pool has no sheep.
 	let addMsg = $state('');
 	let addError = $state('');
 	let query = $state('');
@@ -57,7 +55,11 @@
 	}
 
 	function sheepFor(projectName) {
-		return ($sheep || []).find(s => s.project === projectName);
+		return ($sheep || []).find(s => s.current_task?.project === projectName);
+	}
+
+	function sheepByName(name) {
+		return ($sheep || []).find(s => s.name === name);
 	}
 
 	// Suggested path for a name, or '' when no workspace is set. The handler reads
@@ -87,13 +89,8 @@
 		});
 		if (res?.success) {
 			const data = res.data || {};
-			// #638: tell the user which sheep was assigned and, when the LLM
-			// name was not used, why.
-			if (data.assigned_sheep) {
-				addMsg = translate('projects.assignedSheep', { sheep: data.assigned_sheep });
-				if (data.name_fallback_reason) {
-					addMsg += translate('projects.nameFallback', { reason: data.name_fallback_reason });
-				}
+			if (data.notice) {
+				addMsg = data.notice;
 			}
 			newName = '';
 			newPath = '';
@@ -154,7 +151,7 @@
 		<form class="card add-form" onsubmit={(e) => { e.preventDefault(); addProject(); }}>
 			<div class="add-head">
 				<h2 class="add-title">A new pasture</h2>
-				<p class="text-muted">Point Shepherd at a directory on this machine. A sheep can be assigned afterwards.</p>
+				<p class="text-muted">Point Shepherd at a directory on this machine. Tasks pick an idle sheep from the pool.</p>
 			</div>
 			<div class="form-row">
 				<div class="form-group">
@@ -217,8 +214,10 @@
 	{:else}
 		<div class="project-grid">
 			{#each filtered as p, i (p.name)}
-				{@const sh = sheepFor(p.name)}
-				{@const status = sh?.status || 'idle'}
+				{@const running = sheepFor(p.name)}
+				{@const shownName = p.sheep || running?.name || ''}
+				{@const sh = sheepByName(shownName)}
+				{@const status = sh?.status || running?.status || 'idle'}
 				<a
 					href="/projects/{encodeURIComponent(p.name)}"
 					class="project-card card reveal"
@@ -247,12 +246,12 @@
 					</div>
 
 					<div class="sheep-row">
-						{#if p.sheep}
-							<span class="sheep-ava" aria-hidden="true">{[...p.sheep][0]}</span>
-							<span class="sheep-name">{p.sheep}</span>
+						{#if shownName}
+							<span class="sheep-ava" aria-hidden="true">{[...shownName][0]}</span>
+							<span class="sheep-name">{shownName}</span>
 							{#if sh?.provider}<span class="provider mono">{sh.provider}</span>{/if}
 						{:else}
-							<span class="sheep-name unassigned">No sheep</span>
+							<span class="sheep-name unassigned">{$t('project.autoAssignNote')}</span>
 						{/if}
 						{#if status === 'working'}
 							<span class="state live"><span class="live-dot"></span>Working</span>

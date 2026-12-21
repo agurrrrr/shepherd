@@ -11,6 +11,8 @@ import (
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
+	"github.com/agurrrrr/shepherd/internal/queue"
+	"github.com/agurrrrr/shepherd/internal/worker"
 )
 
 // OperatingInstructions is the base guidance prepended to every shepherd
@@ -140,6 +142,15 @@ func BuildShepherdContext() string {
 		sb.WriteString("[Shepherd Workspace]\n" + workspace + "\n\n")
 	}
 
+	// [Sheep Pool]
+	poolTable, err := BuildSheepPool()
+	if err != nil {
+		poolTable = "(failed to read sheep pool: " + err.Error() + ")"
+	}
+	sb.WriteString("[Sheep Pool]\n")
+	sb.WriteString(poolTable)
+	sb.WriteString("\n\n")
+
 	// [Managed Projects]
 	table, err := BuildScopeTable()
 	if err != nil {
@@ -166,14 +177,14 @@ func BuildShepherdContext() string {
 // scopeStat is one project's live queue/issue state used to render a table
 // line.
 type scopeStat struct {
-	name          string
-	path          string
-	sheepName     string
-	sheepProvider string
-	sheepStatus   string
-	pending       int
-	runningIDs    []int
-	openIssues    map[entissue.Status]int
+	name            string
+	path            string
+	defaultProvider string
+	defaultModel    string
+	sheepName       string
+	pending         int
+	runningIDs      []int
+	openIssues      map[entissue.Status]int
 }
 
 // idle reports whether a project has nothing in flight — no open issues, no
@@ -195,11 +206,16 @@ func (s *scopeStat) fullLine() string {
 	sheep := "-"
 	if s.sheepName != "" {
 		sheep = s.sheepName
-		if s.sheepProvider != "" {
-			sheep += "(" + s.sheepProvider + ")"
+	}
+
+	defaults := "-"
+	if s.defaultProvider != "" || s.defaultModel != "" {
+		defaults = s.defaultProvider
+		if defaults == "" {
+			defaults = "-"
 		}
-		if s.sheepStatus != "" {
-			sheep += " " + string(s.sheepStatus)
+		if s.defaultModel != "" {
+			defaults += "/" + s.defaultModel
 		}
 	}
 
@@ -222,8 +238,38 @@ func (s *scopeStat) fullLine() string {
 		}
 	}
 
-	return fmt.Sprintf("%s | %s | %s | pending=%d | running=%s | issues %s",
-		s.name, s.path, sheep, s.pending, running, issues)
+	return fmt.Sprintf("%s | %s | default=%s | sheep=%s | pending=%d | running=%s | issues %s",
+		s.name, s.path, defaults, sheep, s.pending, running, issues)
+}
+
+// BuildSheepPool renders one line per worker sheep with its provider, model,
+// status and the task it is running right now. The manager (목자) is managed
+// separately and is not part of the pool.
+func BuildSheepPool() (string, error) {
+	list, err := worker.List()
+	if err != nil {
+		return "", err
+	}
+	if len(list) == 0 {
+		return "(no sheep in the pool)", nil
+	}
+	running, _ := worker.RunningTaskBySheep()
+	lines := make([]string, 0, len(list))
+	for _, s := range list {
+		pm := string(s.Provider)
+		if s.Model != "" {
+			pm += "/" + s.Model
+		}
+		line := fmt.Sprintf("%s | %s | %s", s.Name, pm, string(s.Status))
+		if t := running[s.Name]; t != nil {
+			line += fmt.Sprintf(" | #%d", t.ID)
+			if t.Edges.Project != nil {
+				line += " " + t.Edges.Project.Name
+			}
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 // BuildScopeTable renders the [Managed Projects] lines: one per in-scope
@@ -269,15 +315,26 @@ func collectScopeStats(projects []*ent.Project) ([]*scopeStat, error) {
 	stats := make([]*scopeStat, 0, len(projects))
 	idToName := make(map[int]string, len(projects))
 	for _, p := range projects {
-		s := &scopeStat{name: p.Name, path: p.Path, openIssues: map[entissue.Status]int{}}
-		if p.Edges.Sheep != nil {
-			s.sheepName = p.Edges.Sheep.Name
-			s.sheepProvider = string(p.Edges.Sheep.Provider)
-			s.sheepStatus = string(p.Edges.Sheep.Status)
+		s := &scopeStat{
+			name:            p.Name,
+			path:            p.Path,
+			defaultProvider: p.DefaultProvider,
+			defaultModel:    p.DefaultModel,
+			openIssues:      map[entissue.Status]int{},
 		}
 		byName[p.Name] = s
 		stats = append(stats, s)
 		idToName[p.ID] = p.Name
+	}
+
+	projectSheep, err := queue.ProjectSheepNames()
+	if err != nil {
+		return nil, fmt.Errorf("project sheep lookup: %w", err)
+	}
+	for projectID, sheepName := range projectSheep {
+		if s := statOf(byName, idToName, projectID); s != nil {
+			s.sheepName = sheepName
+		}
 	}
 
 	// 1) pending task counts per project — one grouped query.

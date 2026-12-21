@@ -11,7 +11,6 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
 	"github.com/agurrrrr/shepherd/ent/browsersession"
-	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
 )
@@ -125,25 +124,6 @@ func (_c *SheepCreate) SetNillableUpdatedAt(v *time.Time) *SheepCreate {
 		_c.SetUpdatedAt(*v)
 	}
 	return _c
-}
-
-// SetProjectID sets the "project" edge to the Project entity by ID.
-func (_c *SheepCreate) SetProjectID(id int) *SheepCreate {
-	_c.mutation.SetProjectID(id)
-	return _c
-}
-
-// SetNillableProjectID sets the "project" edge to the Project entity by ID if the given value is not nil.
-func (_c *SheepCreate) SetNillableProjectID(id *int) *SheepCreate {
-	if id != nil {
-		_c = _c.SetProjectID(*id)
-	}
-	return _c
-}
-
-// SetProject sets the "project" edge to the Project entity.
-func (_c *SheepCreate) SetProject(v *Project) *SheepCreate {
-	return _c.SetProjectID(v.ID)
 }
 
 // AddTaskIDs adds the "tasks" edge to the Task entity by IDs.
@@ -329,23 +309,6 @@ func (_c *SheepCreate) createSpec() (*Sheep, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.UpdatedAt(); ok {
 		_spec.SetField(sheep.FieldUpdatedAt, field.TypeTime, value)
 		_node.UpdatedAt = value
-	}
-	if nodes := _c.mutation.ProjectIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.O2O,
-			Inverse: true,
-			Table:   sheep.ProjectTable,
-			Columns: []string{sheep.ProjectColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(project.FieldID, field.TypeInt),
-			},
-		}
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_node.project_sheep = &nodes[0]
-		_spec.Edges = append(_spec.Edges, edge)
 	}
 	if nodes := _c.mutation.TasksIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{

@@ -460,9 +460,7 @@ func Get(projectName string, id int) (*ent.Issue, error) {
 
 	iss, err := client.Issue.Query().
 		Where(entIssue.ID(id), entIssue.HasProjectWith(entProject.Name(projectName))).
-		WithProject(func(pq *ent.ProjectQuery) {
-			pq.WithSheep()
-		}).
+		WithProject().
 		WithTasks(func(tq *ent.TaskQuery) {
 			tq.Order(ent.Desc(entTask.FieldCreatedAt))
 		}).

@@ -900,22 +900,6 @@ func (c *ProjectClient) GetX(ctx context.Context, id int) *Project {
 	return obj
 }
 
-// QuerySheep queries the sheep edge of a Project.
-func (c *ProjectClient) QuerySheep(_m *Project) *SheepQuery {
-	query := (&SheepClient{config: c.config}).Query()
-	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
-		id := _m.ID
-		step := sqlgraph.NewStep(
-			sqlgraph.From(project.Table, project.FieldID, id),
-			sqlgraph.To(sheep.Table, sheep.FieldID),
-			sqlgraph.Edge(sqlgraph.O2O, false, project.SheepTable, project.SheepColumn),
-		)
-		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
-		return fromV, nil
-	}
-	return query
-}
-
 // QueryTasks queries the tasks edge of a Project.
 func (c *ProjectClient) QueryTasks(_m *Project) *TaskQuery {
 	query := (&TaskClient{config: c.config}).Query()
@@ -1292,22 +1276,6 @@ func (c *SheepClient) GetX(ctx context.Context, id int) *Sheep {
 		panic(err)
 	}
 	return obj
-}
-
-// QueryProject queries the project edge of a Sheep.
-func (c *SheepClient) QueryProject(_m *Sheep) *ProjectQuery {
-	query := (&ProjectClient{config: c.config}).Query()
-	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
-		id := _m.ID
-		step := sqlgraph.NewStep(
-			sqlgraph.From(sheep.Table, sheep.FieldID, id),
-			sqlgraph.To(project.Table, project.FieldID),
-			sqlgraph.Edge(sqlgraph.O2O, true, sheep.ProjectTable, sheep.ProjectColumn),
-		)
-		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
-		return fromV, nil
-	}
-	return query
 }
 
 // QueryTasks queries the tasks edge of a Sheep.

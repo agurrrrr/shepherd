@@ -6,6 +6,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent"
 	entsheep "github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/internal/project"
+	"github.com/agurrrrr/shepherd/internal/queue"
 )
 
 // repoURLFor returns the cached repo URL for a project. If empty (e.g. a
@@ -40,6 +41,8 @@ func (s *Server) handleListProjects(c *fiber.Ctx) error {
 		Hidden          bool   `json:"hidden"`
 	}
 
+	projectSheep, _ := queue.ProjectSheepNames()
+
 	var result []projectItem
 	for _, p := range projects {
 		item := projectItem{
@@ -53,8 +56,8 @@ func (s *Server) handleListProjects(c *fiber.Ctx) error {
 			DefaultModel:    p.DefaultModel,
 			Hidden:          p.Hidden,
 		}
-		if p.Edges.Sheep != nil {
-			item.Sheep = p.Edges.Sheep.Name
+		if sh := projectSheep[p.ID]; sh != "" {
+			item.Sheep = sh
 		}
 		result = append(result, item)
 	}
@@ -80,8 +83,8 @@ func (s *Server) handleCreateProject(c *fiber.Ctx) error {
 	result := project.AddWithResult(body.Name, body.Path, body.Description)
 	if result.Project == nil {
 		errMsg := "failed to create project"
-		if result.AssignError != nil {
-			errMsg = result.AssignError.Error()
+		if result.Err != nil {
+			errMsg = result.Err.Error()
 		}
 		return fail(c, fiber.StatusBadRequest, errMsg)
 	}
@@ -90,17 +93,8 @@ func (s *Server) handleCreateProject(c *fiber.Ctx) error {
 		"name": result.Project.Name,
 		"path": result.Project.Path,
 	}
-	if result.AssignedSheep != nil {
-		resp["assigned_sheep"] = result.AssignedSheep.Name
-		resp["sheep_created"] = result.SheepCreated
-	}
-	// #638: how the sheep got its name (llm/reused/pool, empty when the LLM
-	// naming switch is off) and why an LLM name was not used.
-	if result.NameSource != "" {
-		resp["name_source"] = result.NameSource
-	}
-	if result.NameFallbackReason != "" {
-		resp["name_fallback_reason"] = result.NameFallbackReason
+	if notice := noSheepNotice(); notice != "" {
+		resp["notice"] = notice
 	}
 
 	return success(c, resp)
@@ -125,8 +119,10 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 	if repoURL := repoURLFor(p); repoURL != "" {
 		result["repo_url"] = repoURL
 	}
-	if p.Edges.Sheep != nil {
-		result["sheep"] = p.Edges.Sheep.Name
+	if projectSheep, err := queue.ProjectSheepNames(); err == nil {
+		if sh := projectSheep[p.ID]; sh != "" {
+			result["sheep"] = sh
+		}
 	}
 
 	return success(c, result)
@@ -184,26 +180,5 @@ func (s *Server) handleDeleteProject(c *fiber.Ctx) error {
 	if err := project.Remove(name); err != nil {
 		return fail(c, fiber.StatusNotFound, err.Error())
 	}
-	return success(c, nil)
-}
-
-// POST /api/projects/:name/assign
-func (s *Server) handleAssignSheep(c *fiber.Ctx) error {
-	projectName := paramDecoded(c, "name")
-	var body struct {
-		SheepName string `json:"sheep_name"`
-	}
-	if err := c.BodyParser(&body); err != nil {
-		return fail(c, fiber.StatusBadRequest, "invalid request body")
-	}
-
-	if body.SheepName == "" {
-		return fail(c, fiber.StatusBadRequest, "sheep_name is required")
-	}
-
-	if err := project.AssignSheep(projectName, body.SheepName); err != nil {
-		return fail(c, fiber.StatusBadRequest, err.Error())
-	}
-
 	return success(c, nil)
 }

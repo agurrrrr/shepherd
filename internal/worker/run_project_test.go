@@ -10,22 +10,27 @@ import (
 	"github.com/agurrrrr/shepherd/ent/task"
 )
 
-// A queue run works in its task's project, not in the project the sheep is
-// attached to. Runs outside the queue keep the sheep's own project.
+// A queue run works in its task's project. Runs without a task id use the
+// project of the task the sheep is running right now (prompt previews).
 func TestRunProjectFollowsTheTask(t *testing.T) {
 	client := newWorkerTestClient(t)
 	ctx := context.Background()
 
-	home := client.Project.Create().SetName("home").SetPath("/ws/home").SaveX(ctx)
 	other := client.Project.Create().SetName("other").SetPath("/ws/other").SaveX(ctx)
-	client.Sheep.Create().SetName("양순이").SetProject(home).SaveX(ctx)
-	tk := client.Task.Create().SetPrompt("x").SetStatus(task.StatusRunning).SetProject(other).SaveX(ctx)
+	sh := client.Sheep.Create().SetName("양순이").SaveX(ctx)
+	tk := client.Task.Create().SetPrompt("x").SetStatus(task.StatusRunning).
+		SetSheep(sh).SetProject(other).SaveX(ctx)
 
 	if p := runProject("양순이", tk.ID); p == nil || p.ID != other.ID {
 		t.Errorf("queue run project = %+v, want the task's project %q", p, other.Name)
 	}
-	if p := runProject("양순이", 0); p == nil || p.ID != home.ID {
-		t.Errorf("run outside the queue = %+v, want the sheep's project %q", p, home.Name)
+	if p := runProject("양순이", 0); p == nil || p.ID != other.ID {
+		t.Errorf("run without task id = %+v, want the running task's project %q", p, other.Name)
+	}
+
+	client.Task.UpdateOneID(tk.ID).SetStatus(task.StatusCompleted).ExecX(ctx)
+	if p := runProject("양순이", 0); p != nil {
+		t.Errorf("idle sheep with no task should have no project, got %q", p.Name)
 	}
 }
 

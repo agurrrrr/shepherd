@@ -758,11 +758,9 @@ export default {
 	'schedule.preset.every6h': 'Every 6 hours',
 
 	// Projects list screen (routes/projects/+page.svelte)
-	'projects.assignedSheep': 'Assigned sheep: {sheep}',
-	'projects.nameFallback': ' (LLM naming fallback: {reason})',
 	'projects.registerFailed': 'Failed to register the project.',
 	'projects.pathSuggested': 'Suggested from the workspace:',
-	'projects.adding': 'Naming the sheep… (up to 30s)',
+	'projects.adding': 'Creating…',
 
 	// Live-sheep monitor overlay (MonitorGrid.svelte)
 	'monitor.closeTitle': 'Stop monitoring (Esc)',

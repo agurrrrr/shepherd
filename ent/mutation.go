@@ -3311,8 +3311,6 @@ type ProjectMutation struct {
 	created_at           *time.Time
 	updated_at           *time.Time
 	clearedFields        map[string]struct{}
-	sheep                *int
-	clearedsheep         bool
 	tasks                map[int]struct{}
 	removedtasks         map[int]struct{}
 	clearedtasks         bool
@@ -3857,45 +3855,6 @@ func (m *ProjectMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err er
 // ResetUpdatedAt resets all changes to the "updated_at" field.
 func (m *ProjectMutation) ResetUpdatedAt() {
 	m.updated_at = nil
-}
-
-// SetSheepID sets the "sheep" edge to the Sheep entity by id.
-func (m *ProjectMutation) SetSheepID(id int) {
-	m.sheep = &id
-}
-
-// ClearSheep clears the "sheep" edge to the Sheep entity.
-func (m *ProjectMutation) ClearSheep() {
-	m.clearedsheep = true
-}
-
-// SheepCleared reports if the "sheep" edge to the Sheep entity was cleared.
-func (m *ProjectMutation) SheepCleared() bool {
-	return m.clearedsheep
-}
-
-// SheepID returns the "sheep" edge ID in the mutation.
-func (m *ProjectMutation) SheepID() (id int, exists bool) {
-	if m.sheep != nil {
-		return *m.sheep, true
-	}
-	return
-}
-
-// SheepIDs returns the "sheep" edge IDs in the mutation.
-// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
-// SheepID instead. It exists only for internal usage by the builders.
-func (m *ProjectMutation) SheepIDs() (ids []int) {
-	if id := m.sheep; id != nil {
-		ids = append(ids, *id)
-	}
-	return
-}
-
-// ResetSheep resets all changes to the "sheep" edge.
-func (m *ProjectMutation) ResetSheep() {
-	m.sheep = nil
-	m.clearedsheep = false
 }
 
 // AddTaskIDs adds the "tasks" edge to the Task entity by ids.
@@ -4541,10 +4500,7 @@ func (m *ProjectMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *ProjectMutation) AddedEdges() []string {
-	edges := make([]string, 0, 7)
-	if m.sheep != nil {
-		edges = append(edges, project.EdgeSheep)
-	}
+	edges := make([]string, 0, 6)
 	if m.tasks != nil {
 		edges = append(edges, project.EdgeTasks)
 	}
@@ -4570,10 +4526,6 @@ func (m *ProjectMutation) AddedEdges() []string {
 // name in this mutation.
 func (m *ProjectMutation) AddedIDs(name string) []ent.Value {
 	switch name {
-	case project.EdgeSheep:
-		if id := m.sheep; id != nil {
-			return []ent.Value{*id}
-		}
 	case project.EdgeTasks:
 		ids := make([]ent.Value, 0, len(m.tasks))
 		for id := range m.tasks {
@@ -4616,7 +4568,7 @@ func (m *ProjectMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *ProjectMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 7)
+	edges := make([]string, 0, 6)
 	if m.removedtasks != nil {
 		edges = append(edges, project.EdgeTasks)
 	}
@@ -4684,10 +4636,7 @@ func (m *ProjectMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *ProjectMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 7)
-	if m.clearedsheep {
-		edges = append(edges, project.EdgeSheep)
-	}
+	edges := make([]string, 0, 6)
 	if m.clearedtasks {
 		edges = append(edges, project.EdgeTasks)
 	}
@@ -4713,8 +4662,6 @@ func (m *ProjectMutation) ClearedEdges() []string {
 // was cleared in this mutation.
 func (m *ProjectMutation) EdgeCleared(name string) bool {
 	switch name {
-	case project.EdgeSheep:
-		return m.clearedsheep
 	case project.EdgeTasks:
 		return m.clearedtasks
 	case project.EdgeSchedules:
@@ -4735,9 +4682,6 @@ func (m *ProjectMutation) EdgeCleared(name string) bool {
 // if that edge is not defined in the schema.
 func (m *ProjectMutation) ClearEdge(name string) error {
 	switch name {
-	case project.EdgeSheep:
-		m.ClearSheep()
-		return nil
 	}
 	return fmt.Errorf("unknown Project unique edge %s", name)
 }
@@ -4746,9 +4690,6 @@ func (m *ProjectMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *ProjectMutation) ResetEdge(name string) error {
 	switch name {
-	case project.EdgeSheep:
-		m.ResetSheep()
-		return nil
 	case project.EdgeTasks:
 		m.ResetTasks()
 		return nil
@@ -5782,8 +5723,6 @@ type SheepMutation struct {
 	created_at              *time.Time
 	updated_at              *time.Time
 	clearedFields           map[string]struct{}
-	project                 *int
-	clearedproject          bool
 	tasks                   map[int]struct{}
 	removedtasks            map[int]struct{}
 	clearedtasks            bool
@@ -6226,45 +6165,6 @@ func (m *SheepMutation) ResetUpdatedAt() {
 	m.updated_at = nil
 }
 
-// SetProjectID sets the "project" edge to the Project entity by id.
-func (m *SheepMutation) SetProjectID(id int) {
-	m.project = &id
-}
-
-// ClearProject clears the "project" edge to the Project entity.
-func (m *SheepMutation) ClearProject() {
-	m.clearedproject = true
-}
-
-// ProjectCleared reports if the "project" edge to the Project entity was cleared.
-func (m *SheepMutation) ProjectCleared() bool {
-	return m.clearedproject
-}
-
-// ProjectID returns the "project" edge ID in the mutation.
-func (m *SheepMutation) ProjectID() (id int, exists bool) {
-	if m.project != nil {
-		return *m.project, true
-	}
-	return
-}
-
-// ProjectIDs returns the "project" edge IDs in the mutation.
-// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
-// ProjectID instead. It exists only for internal usage by the builders.
-func (m *SheepMutation) ProjectIDs() (ids []int) {
-	if id := m.project; id != nil {
-		ids = append(ids, *id)
-	}
-	return
-}
-
-// ResetProject resets all changes to the "project" edge.
-func (m *SheepMutation) ResetProject() {
-	m.project = nil
-	m.clearedproject = false
-}
-
 // AddTaskIDs adds the "tasks" edge to the Task entity by ids.
 func (m *SheepMutation) AddTaskIDs(ids ...int) {
 	if m.tasks == nil {
@@ -6640,10 +6540,7 @@ func (m *SheepMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *SheepMutation) AddedEdges() []string {
-	edges := make([]string, 0, 3)
-	if m.project != nil {
-		edges = append(edges, sheep.EdgeProject)
-	}
+	edges := make([]string, 0, 2)
 	if m.tasks != nil {
 		edges = append(edges, sheep.EdgeTasks)
 	}
@@ -6657,10 +6554,6 @@ func (m *SheepMutation) AddedEdges() []string {
 // name in this mutation.
 func (m *SheepMutation) AddedIDs(name string) []ent.Value {
 	switch name {
-	case sheep.EdgeProject:
-		if id := m.project; id != nil {
-			return []ent.Value{*id}
-		}
 	case sheep.EdgeTasks:
 		ids := make([]ent.Value, 0, len(m.tasks))
 		for id := range m.tasks {
@@ -6677,7 +6570,7 @@ func (m *SheepMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *SheepMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 2)
 	if m.removedtasks != nil {
 		edges = append(edges, sheep.EdgeTasks)
 	}
@@ -6700,10 +6593,7 @@ func (m *SheepMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *SheepMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 3)
-	if m.clearedproject {
-		edges = append(edges, sheep.EdgeProject)
-	}
+	edges := make([]string, 0, 2)
 	if m.clearedtasks {
 		edges = append(edges, sheep.EdgeTasks)
 	}
@@ -6717,8 +6607,6 @@ func (m *SheepMutation) ClearedEdges() []string {
 // was cleared in this mutation.
 func (m *SheepMutation) EdgeCleared(name string) bool {
 	switch name {
-	case sheep.EdgeProject:
-		return m.clearedproject
 	case sheep.EdgeTasks:
 		return m.clearedtasks
 	case sheep.EdgeBrowserSession:
@@ -6731,9 +6619,6 @@ func (m *SheepMutation) EdgeCleared(name string) bool {
 // if that edge is not defined in the schema.
 func (m *SheepMutation) ClearEdge(name string) error {
 	switch name {
-	case sheep.EdgeProject:
-		m.ClearProject()
-		return nil
 	case sheep.EdgeBrowserSession:
 		m.ClearBrowserSession()
 		return nil
@@ -6745,9 +6630,6 @@ func (m *SheepMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *SheepMutation) ResetEdge(name string) error {
 	switch name {
-	case sheep.EdgeProject:
-		m.ResetProject()
-		return nil
 	case sheep.EdgeTasks:
 		m.ResetTasks()
 		return nil
