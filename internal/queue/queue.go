@@ -588,22 +588,31 @@ func ShepherdTodayStats() (int, float64, error) {
 	return rows[0].Count, rows[0].Cost, nil
 }
 
-// ListPendingProjectTasks returns the pending tasks the ordinary dispatcher
-// handles, in dispatch order: higher priority first, then oldest-created
-// (FIFO) within the same priority, so a handoff follow-up (priority 1) runs
-// before queued ordinary tasks. Manager (목자) work is left out: tasks with a
-// shepherd_kind and tasks pinned to the manager go through dispatchShepherd.
-// Tasks without a project are left out too; they have no directory to run in.
-func ListPendingProjectTasks() ([]*ent.Task, error) {
+// ListPendingTasks returns the pending tasks the dispatcher handles, in
+// dispatch order: higher priority first, then oldest-created (FIFO) within the
+// same priority, so a handoff follow-up (priority 1) runs before queued
+// ordinary tasks. Manager (목자) work is a task pinned to the manager sheep:
+// it is included when it has a shepherd_kind (runs in workspace_path) or a
+// project link (runs in the project path). Ordinary tasks need a project, and
+// legacy manager tasks with neither kind nor project are left out.
+func ListPendingTasks() ([]*ent.Task, error) {
 	ctx := context.Background()
 	client := db.Client()
 
 	tasks, err := client.Task.Query().
 		Where(
 			task.StatusEQ(task.StatusPending),
-			task.HasProject(),
-			task.Or(task.ShepherdKindIsNil(), task.ShepherdKindEQ("")),
-			task.Not(task.HasSheepWith(sheep.Name(names.ManagerName))),
+			task.Or(
+				task.And(
+					task.HasSheepWith(sheep.Name(names.ManagerName)),
+					task.Or(task.ShepherdKindNEQ(""), task.HasProject()),
+				),
+				task.And(
+					task.HasProject(),
+					task.Not(task.HasSheepWith(sheep.Name(names.ManagerName))),
+					task.Or(task.ShepherdKindIsNil(), task.ShepherdKindEQ("")),
+				),
+			),
 		).
 		WithSheep().
 		WithProject().
@@ -653,52 +662,6 @@ func LastProjectSheep(projectID int) string {
 		return ""
 	}
 	return t.Edges.Sheep.Name
-}
-
-// GetPendingShepherdTaskBySheep returns the next pending manager (목자) task
-// for the given sheep (#594, relaxed by #629).
-//
-// Two shapes qualify:
-//   - shepherd tasks with a non-empty shepherd_kind (command/review/patrol);
-//   - manager tasks that carry a project link but no kind. These are created
-//     by issue_execute (issue.enqueueOne → CreateTask), by POST /api/tasks with
-//     an explicit project, and by the retry paths. Before #629 neither
-//     dispatcher saw them: the ordinary loop skips the manager because
-//     worker.List() excludes it, and this query's kind filter excluded them
-//     too — so they sat pending forever. The project link is what makes them
-//     runnable (the dispatcher uses that project's path as the work dir), so
-//     exactly those rows are now included.
-//
-// Legacy project-LESS manager tasks with an empty kind are still NOT
-// dispatched: they could never run (no project, and the workspace fallback is
-// a 목자-only semantic), and letting the dispatcher hand them the workspace
-// would silently change their fate.
-// Higher priority first, then FIFO within the same priority.
-func GetPendingShepherdTaskBySheep(sheepID int) (*ent.Task, error) {
-	ctx := context.Background()
-	client := db.Client()
-
-	t, err := client.Task.Query().
-		Where(
-			task.StatusEQ(task.StatusPending),
-			task.HasSheepWith(sheep.ID(sheepID)),
-			task.Or(
-				task.ShepherdKindNEQ(""),
-				task.HasProject(),
-			),
-		).
-		WithSheep().
-		WithProject().
-		Order(ent.Desc(task.FieldPriority), ent.Asc(task.FieldCreatedAt)).
-		First(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, nil // No pending shepherd tasks
-		}
-		return nil, fmt.Errorf("failed to query shepherd task: %w", err)
-	}
-
-	return t, nil
 }
 
 // CountPendingTasksByProject returns the number of pending tasks of a project.

@@ -2,6 +2,8 @@ package queue
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +124,14 @@ func TestDispatchShepherdKeepsTaskPendingWithoutWorkspace(t *testing.T) {
 	got = client.Task.GetX(ctx, created.ID)
 	if got.Status != task.StatusPending {
 		t.Errorf("task status = %s after invalid workspace, want pending", got.Status)
+	}
+
+	// Once a valid workspace is configured, the pending task runs.
+	viper.Set("workspace_path", t.TempDir())
+	p.checkAndExecutePendingTasks()
+	settled := waitTaskSettled(t, client, names.ManagerName, created.ID)
+	if settled.Status != task.StatusFailed || !strings.Contains(settled.Error, "embedded executor not initialized") {
+		t.Errorf("task after configuring workspace = %s (%q), want failed at the missing embedded executor", settled.Status, settled.Error)
 	}
 }
 
@@ -315,10 +325,9 @@ func TestDispatchShepherdKindTaskStillUsesWorkspace(t *testing.T) {
 	}
 }
 
-// #629: GetPendingShepherdTaskBySheep now returns project-linked kind-less
-// manager tasks, still ordered priority-desc / created-asc, and still excludes
-// project-LESS kind-less rows.
-func TestGetPendingShepherdTaskBySheepIncludesProjectLinkedKindless(t *testing.T) {
+// #629: ListPendingTasks includes project-linked kind-less manager tasks,
+// ordered priority-desc / created-asc, and excludes project-less kind-less rows.
+func TestListPendingTasksIncludesProjectLinkedKindless(t *testing.T) {
 	client, _ := shepherdDispatchTestEnv(t)
 
 	ctx := context.Background()
@@ -344,30 +353,22 @@ func TestGetPendingShepherdTaskBySheepIncludesProjectLinkedKindless(t *testing.T
 		SaveX(ctx)
 	command := createShepherdTask(t, client, mgr.ID, "command", 1)
 
-	first, err := GetPendingShepherdTaskBySheep(mgr.ID)
+	pending, err := ListPendingTasks()
 	if err != nil {
-		t.Fatalf("GetPendingShepherdTaskBySheep: %v", err)
+		t.Fatalf("ListPendingTasks: %v", err)
 	}
-	if first == nil || first.ID != command.ID {
-		t.Errorf("first = %v, want the priority-1 command #%d", first, command.ID)
+	if len(pending) != 2 || pending[0].ID != command.ID || pending[1].ID != issueTask.ID {
+		t.Fatalf("pending = %v, want command #%d then project-linked issue task #%d (legacy #%d excluded)", pending, command.ID, issueTask.ID, legacy.ID)
 	}
 
 	_ = client.Task.UpdateOneID(command.ID).SetStatus(task.StatusCompleted).SaveX(ctx)
-	second, err := GetPendingShepherdTaskBySheep(mgr.ID)
-	if err != nil {
-		t.Fatalf("GetPendingShepherdTaskBySheep: %v", err)
-	}
-	if second == nil || second.ID != issueTask.ID {
-		t.Errorf("second = %v, want the project-linked issue task #%d", second, issueTask.ID)
-	}
-
 	_ = client.Task.UpdateOneID(issueTask.ID).SetStatus(task.StatusCompleted).SaveX(ctx)
-	third, err := GetPendingShepherdTaskBySheep(mgr.ID)
+	pending, err = ListPendingTasks()
 	if err != nil {
-		t.Fatalf("GetPendingShepherdTaskBySheep: %v", err)
+		t.Fatalf("ListPendingTasks: %v", err)
 	}
-	if third != nil {
-		t.Errorf("third = %v, want nil (legacy project-less kind-less task #%d stays excluded)", third, legacy.ID)
+	if len(pending) != 0 {
+		t.Errorf("pending = %v, want none (legacy project-less kind-less task #%d stays excluded)", pending, legacy.ID)
 	}
 }
 
@@ -440,7 +441,7 @@ func TestDispatchShepherdRespectsGlobalCeiling(t *testing.T) {
 
 // A user command (priority 1) is picked before a queued review task
 // (priority 0).
-func TestGetPendingShepherdTaskBySheepPriorityOrder(t *testing.T) {
+func TestListPendingTasksShepherdPriorityOrder(t *testing.T) {
 	client, _ := shepherdDispatchTestEnv(t)
 
 	ctx := context.Background()
@@ -449,21 +450,21 @@ func TestGetPendingShepherdTaskBySheepPriorityOrder(t *testing.T) {
 	review := createShepherdTask(t, client, mgr.ID, "review", 0)
 	command := createShepherdTask(t, client, mgr.ID, "command", 1)
 
-	first, err := GetPendingShepherdTaskBySheep(mgr.ID)
+	pending, err := ListPendingTasks()
 	if err != nil {
-		t.Fatalf("GetPendingShepherdTaskBySheep: %v", err)
+		t.Fatalf("ListPendingTasks: %v", err)
 	}
-	if first == nil || first.ID != command.ID {
-		t.Errorf("first pending = %v, want the priority-1 command task #%d", first, command.ID)
+	if len(pending) != 2 || pending[0].ID != command.ID {
+		t.Fatalf("pending = %v, want the priority-1 command task #%d first", pending, command.ID)
 	}
 
 	_ = client.Task.UpdateOneID(command.ID).SetStatus(task.StatusCompleted).SaveX(ctx)
-	second, err := GetPendingShepherdTaskBySheep(mgr.ID)
+	pending, err = ListPendingTasks()
 	if err != nil {
-		t.Fatalf("GetPendingShepherdTaskBySheep: %v", err)
+		t.Fatalf("ListPendingTasks: %v", err)
 	}
-	if second == nil || second.ID != review.ID {
-		t.Errorf("second pending = %v, want the review task #%d", second, review.ID)
+	if len(pending) != 1 || pending[0].ID != review.ID {
+		t.Errorf("pending = %v, want the review task #%d", pending, review.ID)
 	}
 }
 
@@ -672,5 +673,134 @@ func TestDispatchShepherdAfterCircuitReset(t *testing.T) {
 	settled := waitTaskSettled(t, client, names.ManagerName, created.ID)
 	if settled.Status == task.StatusPending {
 		t.Fatal("after reset the processor must dispatch the pending shepherd task")
+	}
+}
+
+// The manager sheep is not a candidate for an unpinned ordinary task, even
+// when it is the only sheep of the required provider.
+func TestDispatchDoesNotAssignOrdinaryTaskToManager(t *testing.T) {
+	client := assignTestEnv(t)
+	fake := installFakeExecutors(t, false)
+	ctx := context.Background()
+
+	newSheep(t, client, names.ManagerName, sheep.ProviderEmbedded, "")
+	proj := newProject(t, client, "unpinned", "embedded")
+	created := newPending(t, client, "ordinary work", proj)
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+
+	got := client.Task.GetX(ctx, created.ID)
+	if got.Status != task.StatusFailed {
+		t.Fatalf("status = %s (%q), want failed: the manager must not take unpinned tasks", got.Status, got.Error)
+	}
+	if !strings.Contains(got.Error, "no sheep for provider 'embedded'") {
+		t.Errorf("error = %q, want no-sheep-for-provider", got.Error)
+	}
+	if runs := fake.seen(); len(runs) != 0 {
+		t.Errorf("runs = %+v, want none", runs)
+	}
+}
+
+// Manager and ordinary tasks share max_concurrent_tasks and concurrency_limits.
+func TestDispatchShepherdSharesGatesWithOrdinaryTasks(t *testing.T) {
+	cases := []struct {
+		name      string
+		configure func()
+	}{
+		{name: "global ceiling", configure: func() { viper.Set("max_concurrent_tasks", 1) }},
+		{name: "group limit", configure: func() { viper.Set("concurrency_limits", map[string]int{"embedded": 1}) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := assignTestEnv(t)
+			fake := installFakeExecutors(t, true)
+			ctx := context.Background()
+			viper.Set("workspace_path", t.TempDir())
+			t.Cleanup(func() { viper.Set("workspace_path", "") })
+			tc.configure()
+
+			mgr := newSheep(t, client, names.ManagerName, sheep.ProviderEmbedded, "")
+			newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
+			proj := newProject(t, client, "ordinary", "embedded")
+			managerTask := client.Task.Create().
+				SetPrompt("manager work").
+				SetStatus(task.StatusPending).
+				SetSheepID(mgr.ID).
+				SetShepherdKind("command").
+				SetPriority(1).
+				SaveX(ctx)
+			ordinaryTask := newPending(t, client, "ordinary work", proj)
+
+			p := NewProcessor(time.Second)
+			p.checkAndExecutePendingTasks()
+			runs := fake.waitRuns(t, 1)
+			if runs[0].Sheep != names.ManagerName {
+				t.Fatalf("first run = %+v, want the higher-priority manager task", runs[0])
+			}
+			if got := client.Task.GetX(ctx, ordinaryTask.ID).Status; got != task.StatusPending {
+				t.Fatalf("ordinary task status = %s, want pending while the manager task holds the gate", got)
+			}
+
+			p.checkAndExecutePendingTasks()
+			if got := client.Task.GetX(ctx, ordinaryTask.ID).Status; got != task.StatusPending {
+				t.Fatalf("ordinary task status = %s after another tick, want pending at the shared gate", got)
+			}
+
+			fake.release()
+			waitTaskSettled(t, client, names.ManagerName, managerTask.ID)
+			p.checkAndExecutePendingTasks()
+			if got := waitTaskSettled(t, client, "양순이", ordinaryTask.ID); got.Status != task.StatusCompleted {
+				t.Fatalf("ordinary task status = %s (%q), want completed after the manager task finished", got.Status, got.Error)
+			}
+			if runs := fake.seen(); len(runs) != 2 {
+				t.Errorf("runs = %+v, want 2", runs)
+			}
+		})
+	}
+}
+
+// A project-linked manager task runs in the project folder with a checkpoint.
+func TestDispatchManagerProjectTaskCheckpoints(t *testing.T) {
+	setCheckpointEnabled(t, true)
+	client := assignTestEnv(t)
+	ctx := context.Background()
+
+	mgr := newSheep(t, client, names.ManagerName, sheep.ProviderEmbedded, "")
+	repo := newCheckpointRepo(t)
+	proj := client.Project.Create().SetName("ckpt").SetPath(repo).SaveX(ctx)
+
+	worker.SetEmbeddedExecutor(func(
+		ctx context.Context,
+		sheepName, projectPath, prompt string,
+		opts worker.InteractiveOptions,
+		cancel context.CancelFunc,
+		injectCh <-chan string,
+	) (*worker.ExecuteResult, error) {
+		if err := os.WriteFile(filepath.Join(projectPath, "new.txt"), []byte("new\n"), 0644); err != nil {
+			return nil, err
+		}
+		return &worker.ExecuteResult{Result: "done"}, nil
+	})
+	t.Cleanup(func() { worker.SetEmbeddedExecutor(nil) })
+
+	created := client.Task.Create().
+		SetPrompt("manager project work").
+		SetStatus(task.StatusPending).
+		SetSheepID(mgr.ID).
+		SetProjectID(proj.ID).
+		SaveX(ctx)
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	got := waitTaskSettled(t, client, names.ManagerName, created.ID)
+	if got.Status != task.StatusCompleted {
+		t.Fatalf("status = %s (%q), want completed", got.Status, got.Error)
+	}
+	if got.CheckpointDir != repo {
+		t.Errorf("checkpoint_dir = %q, want project path %q", got.CheckpointDir, repo)
+	}
+	if got.CheckpointStart == "" || got.CheckpointEnd == "" {
+		t.Errorf("checkpoint start/end = %q/%q, want both set", got.CheckpointStart, got.CheckpointEnd)
 	}
 }

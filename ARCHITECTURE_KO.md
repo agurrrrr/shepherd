@@ -168,9 +168,13 @@ internal/
 ├── skill/               # 스킬 시스템
 │   └── skill.go         # CRUD, 번들 스킬, import/export
 │
-└── worker/              # 양 실행
-    ├── worker.go        # CRUD, 상태 관리
-    └── interactive.go   # CLI 서브프로세스 실행, 출력 파싱
+├── worker/              # 양 실행
+│   ├── worker.go        # CRUD, 상태 관리
+│   └── interactive.go   # CLI 서브프로세스 실행, 출력 파싱
+│
+└── worktree/            # 관리 루트 아래 대화별 git worktree
+    ├── worktree.go      # Manager, Ensure, List, Remove, Supported
+    └── merge.go         # Merge, Sync, Result
 
 web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 ├── src/
@@ -200,10 +204,22 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 - **임시 인덱스**: 스냅샷마다 실제 인덱스를 mtime을 보존해 복사한 뒤 git 공통 디렉터리 아래 `shepherd-ckpt-index-<랜덤>`을 만들고 `GIT_INDEX_FILE`로 `git add -A`를 실행합니다. 사용자의 실제 인덱스는 바뀌지 않으며, 임시 인덱스와 lock 파일은 성공·실패 모두에서 지웁니다. 커밋이 없는 저장소에서는 부모 없는 스냅샷 커밋을 만듭니다.
 - **크기 제한**: 추적되지 않은 파일 20,000개, 파일 하나 50MB, 합계 200MB. 제한을 넘으면 `ErrTooLarge`를 돌려주고 ref를 만들지 않습니다. 큰 파일만 빼고 찍으면 시작과 종료 스냅샷의 대상이 달라져 가짜 추가·삭제가 생기기 때문입니다.
 - **Diff와 복원**: diff에는 항상 `--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/`를 붙여 사용자 git 설정이 파싱을 깨지 않게 합니다. 복원은 `git merge-tree --write-tree`로 3-way 병합하고 `git apply`(`--index` 없이)로 적용해 사용자의 인덱스를 건드리지 않습니다. 충돌이면 파일 목록을 돌려주고 작업 트리는 바꾸지 않습니다.
-- **프로세스 안전성**: `Take`와 `Transplant`는 저장소 최상위 경로별 프로세스 내 뮤텍스로 직렬화합니다. merge-tree 충돌 메시지를 파싱하므로 모든 git 호출에 `LC_ALL=C`를 사용합니다. 작성자와 커미터는 `shepherd <shepherd@localhost>`로 고정합니다.
+- **프로세스 안전성**: `Take`와 `Transplant`는 공통 git 디렉터리(`CommonGitDir`) 기준으로 `internal/worktree`와 같은 프로세스 내 뮤텍스로 직렬화합니다. merge-tree 충돌 메시지를 파싱하므로 모든 git 호출에 `LC_ALL=C`를 사용합니다. 작성자와 커미터는 `shepherd <shepherd@localhost>`로 고정합니다.
 - **보존 정책**: `task_checkpoint_retention_days`(기본값 30, `0`이면 비활성)에 따라 데몬 시작 직후 한 번, 그 뒤 매일 정리합니다. 작업 ID별 ref를 모아 DB에 없는 작업과 기준 시각(`completed_at`, 되돌린 작업은 `reverted_at`)이 지난 작업의 ref를 지우고 `[checkpoint] pruned N refs in <dir>`를 로그로 남깁니다. 스냅샷 객체는 git 기본 gc(도달 불가 객체 2주 후 삭제)에 맡깁니다. 작업 삭제 시에는 행을 지우기 전에 ref를 지우고, 실패하면 로그만 남기고 다음 정리에서 다시 시도합니다.
 - **알려진 한계**: 스냅샷이 작업 트리 전체이므로 작업 중 다른 프로세스가 만든 변경도 함께 포함됩니다. 데몬이 작업 중 비정상 종료하면 종료 스냅샷이 없고, 복구된 작업에는 조용한 부분 diff 대신 `checkpoint_error`가 기록됩니다. 내보내기·가져오기는 체크포인트 메타데이터만 옮기고 ref는 옮기지 않으므로 다른 곳에서 복원하면 diff 이력이 없습니다.
 - **작업 삭제**: `queue.DeleteTask`가 행을 지우기 전에 체크포인트 ref를 지웁니다. 실패는 로그만 남기고 삭제를 막지 않습니다.
+
+## 워크트리
+
+`internal/worktree`는 대화(스레드)마다 호출자가 정한 `Manager.Root` 아래 git worktree 하나를 관리합니다. `internal/checkpoint`와 표준 라이브러리만 import하고 `ent`, `queue`, `server`는 import하지 않습니다.
+
+- **위치**: worktree는 `<Root>/<Project>/<Key>`에 있고 브랜치는 `shepherd/<Key>`입니다. `docs/parallel-worktrees.md`에 따라 호출자는 쓸 수 있는 부모 폴더가 있으면 프로젝트 폴더 옆(`<parent>/<project>.worktrees`)을 `Root`로 두고, 아니면 설정 디렉터리 경로를 씁니다. 프로젝트 작업 트리 안에는 두지 않습니다. worktree는 항상 저장소 전체이고, 프로젝트가 하위 폴더면 `WorkDir`는 worktree 최상위에 그 하위 폴더 prefix를 붙인 경로입니다.
+- **시작점**: `Ensure`는 새 worktree를 `StartPoint` 스냅샷 커밋에서 만들고(미커밋 변경이 포함되고 커밋이 없는 저장소도 동작) 그 커밋을 기준점 ref `refs/shepherd/worktrees/<Key>/base`에 기록합니다. 같은 키의 worktree가 있으면 그대로 다시 쓰고 `StartPoint`는 무시합니다. 브랜치는 있는데 폴더가 지워졌으면 오래된 메타데이터를 prune한 뒤 그 브랜치에서 다시 만듭니다.
+- **제거**: `Remove`는 깨끗하지 않거나 추적되지 않은 파일이 있는 worktree를 `Force` 없이 지우면 `ErrDirtyWorktree`를 돌려줍니다. 이미 없는 worktree를 지우는 호출은 성공입니다. `DeleteBranch`는 어느 worktree도 checkout하지 않은 `shepherd/<Key>` 브랜치와 기준점 ref를 지웁니다.
+- **병합과 동기화**: `Merge`는 `docs/parallel-worktrees.md`의 방법 A를 따릅니다. 프로젝트 폴더와 worktree를 스냅샷하고(`Pre`/`Post`는 프로젝트 폴더 스냅샷), 기록된 기준점을 merge base로 `git merge-tree --write-tree`를 실행한 뒤 결과를 `git apply`(`--index` 없이)로 적용합니다. 프로젝트 HEAD, 브랜치, 사용자의 인덱스는 건드리지 않고, 미커밋·스테이징된 사용자 변경은 남으며, 에이전트 커밋은 작업 트리 변경으로 펼쳐집니다. 성공하면 기준점을 worktree 스냅샷으로 옮겨 다음 `Merge`가 `UpToDate`가 되게 합니다. `Sync`는 반대 방향으로 같은 방식으로(프로젝트 스냅샷을 theirs로, 병합되지 않은 worktree 변경은 유지) 동작하고 기준점을 프로젝트 스냅샷으로 옮깁니다. 충돌이면 파일 목록과 함께 `State Conflict`를 돌려주고 양쪽 폴더를 바꾸지 않으며 기준점도 옮기지 않습니다. `DryRun`은 폴더와 ref를 바꾸지 않고 `Merged`, `UpToDate`, `Conflict`만 보고합니다.
+- **안전**: 경로 구분자, `..`, 공백, git ref에 쓸 수 없는 글자가 들어간 키는 거부하고 프로젝트 이름은 경로 조각 하나여야 합니다. `Root` 아래 경로, `shepherd/` 아래 브랜치, `refs/shepherd/` 아래 ref만 만들고 옮기고 조회하고 지우므로, 사용자가 만든 worktree·브랜치·ref는 `List`에 나오지 않고 지워지지 않습니다. `List`는 관리 중인 worktree만 돌려줍니다.
+- **동시성**: `Ensure`, `List`, `Remove`, `Merge`, `Sync`는 저장소 공통 git 디렉터리(`git rev-parse --git-common-dir`) 기준으로 프로세스 안에서 직렬화하며, `checkpoint.Take`·`checkpoint.Transplant`와 같은 잠금을 공유합니다. git 호출은 체크포인트와 같은 `LC_ALL=C` 환경에서 실행합니다.
+- **알려진 한계**: 적용 전에 `git apply --check`를 실행하므로 충돌이나 패치 검사 실패는 양쪽 폴더를 바꾸지 않습니다. `git apply` 중 I/O 실패나 적용 후 스냅샷·기준점 ref 갱신 실패는 되돌리지 않으므로 대상 폴더가 일부만 적용되거나 기준점이 낡은 채 남을 수 있습니다. 잠금은 프로세스 안에서만 유효하므로 외부 프로세스가 같은 작업 트리를 동시에 고치는 것은 막지 못합니다. 서브모듈, 심볼릭 링크, 바이너리 파일, 큰 트리, 커밋 없는 저장소 병합은 측정하지 않았습니다(`docs/parallel-worktrees.md` 참고).
 
 ## 엔티티 관계
 

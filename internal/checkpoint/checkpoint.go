@@ -87,21 +87,47 @@ func TaskRef(taskID int, kind string) string {
 // Probe reports whether dir is inside a git working tree. It returns the
 // repository top level and dir's prefix within it (empty at the top level).
 func Probe(ctx context.Context, dir string) (toplevel, prefix string, err error) {
-	out, _, code, err := runGit(ctx, dir, nil, nil, "rev-parse", "--is-inside-work-tree")
+	out, _, code, err := RunGit(ctx, dir, nil, nil, "rev-parse", "--is-inside-work-tree")
 	if err != nil || code != 0 || strings.TrimSpace(string(out)) != "true" {
 		return "", "", ErrNotGitRepo
 	}
-	topOut, err := gitOutput(ctx, dir, nil, nil, "rev-parse", "--show-toplevel")
+	topOut, err := GitOutput(ctx, dir, nil, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", "", fmt.Errorf("resolve git top level: %w", err)
 	}
-	prefixOut, err := gitOutput(ctx, dir, nil, nil, "rev-parse", "--show-prefix")
+	prefixOut, err := GitOutput(ctx, dir, nil, nil, "rev-parse", "--show-prefix")
 	if err != nil {
 		return "", "", fmt.Errorf("resolve git prefix: %w", err)
 	}
 	toplevel = strings.TrimSpace(string(topOut))
 	prefix = strings.TrimSuffix(strings.TrimSpace(string(prefixOut)), "/")
 	return toplevel, prefix, nil
+}
+
+// CommonGitDir returns the absolute common git directory for the repository
+// containing dir. It is the shared lock key for checkpoints and worktrees of
+// the same repository.
+func CommonGitDir(ctx context.Context, dir string) (string, error) {
+	out, err := GitOutput(ctx, dir, nil, nil,
+		"rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("resolve git common dir: %w", err)
+	}
+	p := filepath.FromSlash(strings.TrimSpace(string(out)))
+	if p == "" {
+		return "", errors.New("resolve git common dir: empty path")
+	}
+	if !filepath.IsAbs(p) {
+		abs, err := filepath.Abs(filepath.Join(dir, p))
+		if err != nil {
+			return "", fmt.Errorf("resolve git common dir: %w", err)
+		}
+		p = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return filepath.Clean(p), nil
 }
 
 // Take snapshots the working tree beneath dir. When ref is non-empty the
@@ -112,12 +138,18 @@ func Take(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlock := lockRepo(top)
+	common, err := CommonGitDir(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	unlock := LockRepo(common)
 	defer unlock()
-	return takeLocked(ctx, dir, ref, message)
+	return TakeLocked(ctx, dir, ref, message)
 }
 
-func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
+// TakeLocked is Take without acquiring the repository lock. The caller must
+// hold LockRepo for the repository's CommonGitDir.
+func TakeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
 	if _, _, err := Probe(ctx, dir); err != nil {
 		return nil, err
 	}
@@ -125,11 +157,10 @@ func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 		message = "shepherd checkpoint"
 	}
 
-	commonDirOut, err := gitOutput(ctx, dir, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	commonDir, err := CommonGitDir(ctx, dir)
 	if err != nil {
-		return nil, fmt.Errorf("resolve git common dir: %w", err)
+		return nil, err
 	}
-	commonDir := strings.TrimSpace(string(commonDirOut))
 
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
@@ -141,7 +172,7 @@ func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 
 	// Copy the real index so `add -A` can reuse git's stat cache. A repository
 	// without any commit has no index; leave the temporary one absent then.
-	idxOut, err := gitOutput(ctx, dir, nil, nil, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	idxOut, err := GitOutput(ctx, dir, nil, nil, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
 		return nil, fmt.Errorf("resolve git index path: %w", err)
 	}
@@ -171,7 +202,7 @@ func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 		}
 	}
 
-	treeOut, err := gitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil,
+	treeOut, err := GitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil,
 		"-c", "core.fsync=objects,reference", "write-tree")
 	if err != nil {
 		return nil, fmt.Errorf("write snapshot tree: %w", err)
@@ -179,7 +210,7 @@ func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 	tree := strings.TrimSpace(string(treeOut))
 
 	head := ""
-	headOut, _, headCode, headErr := runGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", "HEAD")
+	headOut, _, headCode, headErr := RunGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", "HEAD")
 	if headErr == nil && headCode == 0 {
 		head = strings.TrimSpace(string(headOut))
 	}
@@ -189,14 +220,14 @@ func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 		commitArgs = append(commitArgs, "-p", head)
 	}
 	commitArgs = append(commitArgs, "-m", message)
-	commitOut, err := gitOutput(ctx, dir, nil, nil, commitArgs...)
+	commitOut, err := GitOutput(ctx, dir, nil, nil, commitArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("create snapshot commit: %w", err)
 	}
 	commit := strings.TrimSpace(string(commitOut))
 
 	if ref != "" {
-		if _, err := gitOutput(ctx, dir, nil, nil,
+		if _, err := GitOutput(ctx, dir, nil, nil,
 			"-c", "core.fsync=objects,reference", "update-ref", ref, commit); err != nil {
 			return nil, fmt.Errorf("record snapshot ref %s: %w", ref, err)
 		}
@@ -208,14 +239,14 @@ func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 // Changes lists the files changed between two snapshots, restricted to dir.
 func Changes(ctx context.Context, dir, from, to string) ([]FileChange, error) {
 	args := diffArgs("--name-status", "-z", "-M", from, to, "--", ".")
-	out, err := gitOutput(ctx, dir, nil, nil, args...)
+	out, err := GitOutput(ctx, dir, nil, nil, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list changed files: %w", err)
 	}
 	changes := parseNameStatus(out)
 
 	args = diffArgs("--numstat", "-z", "-M", from, to, "--", ".")
-	numOut, err := gitOutput(ctx, dir, nil, nil, args...)
+	numOut, err := GitOutput(ctx, dir, nil, nil, args...)
 	if err != nil {
 		return nil, fmt.Errorf("count changed lines: %w", err)
 	}
@@ -244,7 +275,7 @@ func FileDiff(ctx context.Context, dir, from, to, path string) (string, error) {
 	for _, p := range paths {
 		args = append(args, ":(top,literal)"+p)
 	}
-	out, err := gitOutput(ctx, dir, nil, nil, args...)
+	out, err := GitOutput(ctx, dir, nil, nil, args...)
 	if err != nil {
 		return "", fmt.Errorf("diff %s: %w", path, err)
 	}
@@ -255,7 +286,7 @@ func FileDiff(ctx context.Context, dir, from, to, path string) (string, error) {
 // positive and the patch is larger, it is truncated and truncated is true.
 func Patch(ctx context.Context, dir, from, to string, maxBytes int) (patch string, truncated bool, err error) {
 	args := diffArgs("--binary", "--full-index", from, to, "--", ".")
-	out, err := gitOutput(ctx, dir, nil, nil, args...)
+	out, err := GitOutput(ctx, dir, nil, nil, args...)
 	if err != nil {
 		return "", false, fmt.Errorf("build patch: %w", err)
 	}
@@ -274,26 +305,21 @@ func Transplant(ctx context.Context, dir, base, target, preRef, postRef string, 
 	if err != nil {
 		return nil, err
 	}
-	unlock := lockRepo(top)
+	common, err := CommonGitDir(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	unlock := LockRepo(common)
 	defer unlock()
 
-	pre, err := takeLocked(ctx, dir, preRef, "shepherd checkpoint pre-transplant")
+	pre, err := TakeLocked(ctx, dir, preRef, "shepherd checkpoint pre-transplant")
 	if err != nil {
 		return nil, err
 	}
 
-	out, stderr, code, runErr := runGit(ctx, dir, nil, nil,
-		"merge-tree", "--write-tree", "-z", "--name-only", "--merge-base="+base, pre.Commit, target)
-	if runErr != nil {
-		return nil, runErr
-	}
-	resultTree, conflicts := parseMergeTree(out)
-	switch code {
-	case 0:
-	case 1:
-		return nil, &ConflictError{Paths: conflicts}
-	default:
-		return nil, gitCommandError("merge-tree", stderr)
+	resultTree, _, err := MergeTree(ctx, dir, base, pre.Commit, target)
+	if err != nil {
+		return nil, err
 	}
 
 	result := &TransplantResult{Pre: pre}
@@ -312,18 +338,18 @@ func Transplant(ctx context.Context, dir, base, target, preRef, postRef string, 
 	}
 
 	args := diffArgs("--binary", "--full-index", pre.Commit, resultTree, "--", ".")
-	patch, err := gitOutput(ctx, dir, nil, nil, args...)
+	patch, err := GitOutput(ctx, dir, nil, nil, args...)
 	if err != nil {
 		return nil, fmt.Errorf("build transplant patch: %w", err)
 	}
-	if _, err := gitOutput(ctx, dir, nil, patch, "apply", "--check", "-"); err != nil {
+	if _, err := GitOutput(ctx, dir, nil, patch, "apply", "--check", "-"); err != nil {
 		return nil, fmt.Errorf("check transplant patch: %w", err)
 	}
-	if _, err := gitOutput(ctx, dir, nil, patch, "apply", "-"); err != nil {
+	if _, err := GitOutput(ctx, dir, nil, patch, "apply", "-"); err != nil {
 		return nil, fmt.Errorf("apply transplant patch: %w", err)
 	}
 
-	post, err := takeLocked(ctx, dir, postRef, "shepherd checkpoint post-transplant")
+	post, err := TakeLocked(ctx, dir, postRef, "shepherd checkpoint post-transplant")
 	if err != nil {
 		return nil, err
 	}
@@ -337,6 +363,26 @@ func Transplant(ctx context.Context, dir, base, target, preRef, postRef string, 
 	return result, nil
 }
 
+// MergeTree performs a 3-way merge of ours and theirs from base without
+// touching the working tree or index. It returns the result tree SHA. When the
+// merge conflicts it returns *ConflictError with the conflicting paths.
+func MergeTree(ctx context.Context, dir, base, ours, theirs string) (string, []string, error) {
+	out, stderr, code, runErr := RunGit(ctx, dir, nil, nil,
+		"merge-tree", "--write-tree", "-z", "--name-only", "--merge-base="+base, ours, theirs)
+	if runErr != nil {
+		return "", nil, runErr
+	}
+	resultTree, conflicts := parseMergeTree(out)
+	switch code {
+	case 0:
+		return resultTree, nil, nil
+	case 1:
+		return resultTree, conflicts, &ConflictError{Paths: conflicts}
+	default:
+		return "", nil, gitCommandError("merge-tree", stderr)
+	}
+}
+
 // DeleteTaskRefs deletes all checkpoint refs belonging to the given task IDs.
 func DeleteTaskRefs(ctx context.Context, dir string, taskIDs ...int) error {
 	if len(taskIDs) == 0 {
@@ -348,7 +394,7 @@ func DeleteTaskRefs(ctx context.Context, dir string, taskIDs ...int) error {
 	}
 	for _, id := range taskIDs {
 		for _, ref := range refs[id] {
-			if _, err := gitOutput(ctx, dir, nil, nil, "update-ref", "-d", ref); err != nil {
+			if _, err := GitOutput(ctx, dir, nil, nil, "update-ref", "-d", ref); err != nil {
 				return fmt.Errorf("delete checkpoint ref %s: %w", ref, err)
 			}
 		}
@@ -359,7 +405,7 @@ func DeleteTaskRefs(ctx context.Context, dir string, taskIDs ...int) error {
 // ListTaskRefs returns checkpoint refs grouped by task ID. Only refs below
 // refs/shepherd/tasks/ are returned.
 func ListTaskRefs(ctx context.Context, dir string) (map[int][]string, error) {
-	out, err := gitOutput(ctx, dir, nil, nil, "for-each-ref", "--format=%(refname)", "refs/shepherd/tasks/")
+	out, err := GitOutput(ctx, dir, nil, nil, "for-each-ref", "--format=%(refname)", "refs/shepherd/tasks/")
 	if err != nil {
 		return nil, fmt.Errorf("list checkpoint refs: %w", err)
 	}
@@ -391,7 +437,7 @@ func CommitExists(ctx context.Context, dir, sha string) bool {
 	if sha == "" || strings.HasPrefix(sha, "-") {
 		return false
 	}
-	_, _, code, err := runGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", sha+"^{commit}")
+	_, _, code, err := RunGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", sha+"^{commit}")
 	return err == nil && code == 0
 }
 
@@ -401,7 +447,7 @@ func ResolveRef(ctx context.Context, dir, ref string) (string, bool) {
 	if ref == "" || strings.HasPrefix(ref, "-") {
 		return "", false
 	}
-	out, _, code, err := runGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", ref+"^{commit}")
+	out, _, code, err := RunGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", ref+"^{commit}")
 	if err != nil || code != 0 {
 		return "", false
 	}
@@ -416,7 +462,7 @@ func DeleteRefs(ctx context.Context, dir string, refs ...string) error {
 		if !strings.HasPrefix(ref, "refs/shepherd/tasks/") {
 			continue
 		}
-		if _, err := gitOutput(ctx, dir, nil, nil, "update-ref", "-d", ref); err != nil {
+		if _, err := GitOutput(ctx, dir, nil, nil, "update-ref", "-d", ref); err != nil {
 			return fmt.Errorf("delete checkpoint ref %s: %w", ref, err)
 		}
 	}
@@ -429,7 +475,7 @@ func Parent(ctx context.Context, dir, commit string) string {
 	if commit == "" || strings.HasPrefix(commit, "-") {
 		return ""
 	}
-	out, _, code, err := runGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", commit+"^")
+	out, _, code, err := RunGit(ctx, dir, nil, nil, "rev-parse", "--verify", "-q", commit+"^")
 	if err != nil || code != 0 {
 		return ""
 	}
@@ -453,7 +499,7 @@ func CommitsBetween(ctx context.Context, dir, from, to string, limit int) ([]Com
 		args = append(args, fmt.Sprintf("--max-count=%d", limit))
 	}
 	args = append(args, from+".."+to)
-	out, err := gitOutput(ctx, dir, nil, nil, args...)
+	out, err := GitOutput(ctx, dir, nil, nil, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list commits during task: %w", err)
 	}
@@ -497,7 +543,11 @@ func gitEnv() []string {
 	)
 }
 
-func runGit(ctx context.Context, dir string, extraEnv []string, stdin []byte, args ...string) (stdout, stderr []byte, code int, err error) {
+// RunGit runs git in dir with the package's fixed environment (LC_ALL=C,
+// fixed author identities, no terminal prompt) and returns stdout, stderr and
+// the exit code. err is non-nil only when git could not be started or timed
+// out.
+func RunGit(ctx context.Context, dir string, extraEnv []string, stdin []byte, args ...string) (stdout, stderr []byte, code int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 
@@ -526,8 +576,10 @@ func runGit(ctx context.Context, dir string, extraEnv []string, stdin []byte, ar
 	return stdout, stderr, code, nil
 }
 
-func gitOutput(ctx context.Context, dir string, extraEnv []string, stdin []byte, args ...string) ([]byte, error) {
-	out, stderr, code, err := runGit(ctx, dir, extraEnv, stdin, args...)
+// GitOutput runs git in dir like RunGit and returns stdout, turning a non-zero
+// exit code into an error that includes stderr.
+func GitOutput(ctx context.Context, dir string, extraEnv []string, stdin []byte, args ...string) ([]byte, error) {
+	out, stderr, code, err := RunGit(ctx, dir, extraEnv, stdin, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -591,7 +643,7 @@ func copyFilePreserveMtime(src, dst string, st os.FileInfo) error {
 }
 
 func checkUntrackedSize(ctx context.Context, dir, tmpIndex string) error {
-	out, err := gitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil,
+	out, err := GitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil,
 		"ls-files", "--others", "--exclude-standard", "-z", "--", ".")
 	if err != nil {
 		return fmt.Errorf("list untracked files: %w", err)
@@ -657,7 +709,7 @@ func addAll(ctx context.Context, dir, tmpIndex string, excludes []string) error 
 	for _, ex := range excludes {
 		args = append(args, ":(exclude,literal)"+ex)
 	}
-	_, err := gitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil, args...)
+	_, err := GitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil, args...)
 	if err != nil {
 		return fmt.Errorf("stage working tree into snapshot index: %w", err)
 	}
@@ -665,7 +717,7 @@ func addAll(ctx context.Context, dir, tmpIndex string, excludes []string) error 
 }
 
 func nestedRepoExcludes(ctx context.Context, dir string) ([]string, error) {
-	out, err := gitOutput(ctx, dir, nil, nil,
+	out, err := GitOutput(ctx, dir, nil, nil,
 		"ls-files", "--others", "--exclude-standard", "--directory", "-z", "--", ".")
 	if err != nil {
 		return nil, err
@@ -814,12 +866,15 @@ var (
 	repoLocks   = make(map[string]*sync.Mutex)
 )
 
-func lockRepo(toplevel string) func() {
+// LockRepo serializes work for the same repository identity inside this
+// process and returns the unlock function. Callers in the same process must
+// pass the same key: the common git directory from CommonGitDir.
+func LockRepo(commonGitDir string) func() {
 	repoLocksMu.Lock()
-	mu, ok := repoLocks[toplevel]
+	mu, ok := repoLocks[commonGitDir]
 	if !ok {
 		mu = &sync.Mutex{}
-		repoLocks[toplevel] = mu
+		repoLocks[commonGitDir] = mu
 	}
 	repoLocksMu.Unlock()
 
