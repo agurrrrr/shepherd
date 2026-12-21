@@ -749,6 +749,8 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	// wtRun is the run's worktree (#18), set once the run prepares it below.
 	// markWorktreePending keeps a failed or stopped run's worktree changes for
 	// a later merge: the thread shows pending until it merges or is resolved.
+	// Callers must run it before the task row takes its terminal status, so an
+	// observer that sees failed/stopped also sees the thread's pending state.
 	var wtRun *worktreeRun
 	markWorktreePending := func() {
 		if wtRun != nil {
@@ -774,8 +776,8 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 				p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 			}
 			// Best-effort: FailTask if still running; ignore if already terminal.
-			_ = FailTask(taskID, errMsg)
 			markWorktreePending()
+			_ = FailTask(taskID, errMsg)
 			// Surface a short stack in the live log so WebUI shows the failure.
 			if p.OnOutput != nil {
 				// Cap stack noise in the UI.
@@ -1054,8 +1056,8 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 			if p.OnTaskStop != nil {
 				p.OnTaskStop(TaskStopEvent{EventIdentity: id, Reason: execErr.Error()})
 			}
-			_ = StopTaskWithOutput(taskID, execErr.Error(), outputLines)
 			markWorktreePending()
+			_ = StopTaskWithOutput(taskID, execErr.Error(), outputLines)
 			return
 		}
 
@@ -1089,8 +1091,8 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 		}
 		// Save output even on failure
-		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
 		markWorktreePending()
+		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
 		return
 	}
 
@@ -1110,8 +1112,8 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		if p.OnTaskFail != nil {
 			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 		}
-		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
 		markWorktreePending()
+		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
 		return
 	}
 
