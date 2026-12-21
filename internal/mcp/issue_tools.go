@@ -81,8 +81,14 @@ func getIssueToolsList() []Tool {
 						Enum:        []string{"design", "feature", "bug"},
 						Description: "Issue type (default feature on create)",
 					},
-					"body":      {Type: "string", Description: "Issue body / description"},
-					"goal":      {Type: "string", Description: "Success criteria"},
+					"body": {Type: "string", Description: "Issue body / description"},
+					"goal": {Type: "string", Description: "Success criteria"},
+					"provider": {
+						Type:        "string",
+						Enum:        []string{"claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi", "auto"},
+						Description: "Provider override for this issue's tasks; empty string clears it (follow project default)",
+					},
+					"model":     {Type: "string", Description: "Model override for this issue's tasks; empty string clears it (follow project default)"},
 					"parent_id": {Type: "number", Description: "Parent issue ID (0 to clear on update)"},
 					"status": {
 						Type:        "string",
@@ -200,6 +206,9 @@ func handleIssueGet(args map[string]interface{}) (string, error) {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("=== 이슈 #%d ===\n", iss.ID))
 	sb.WriteString(fmt.Sprintf("제목: %s\n타입: %s\n상태: %s\n", iss.Title, string(iss.Type), string(iss.Status)))
+	if iss.Provider != "" || iss.Model != "" {
+		sb.WriteString(fmt.Sprintf("지정: provider=%s model=%s (비어 있으면 프로젝트 기본값)\n", iss.Provider, iss.Model))
+	}
 	if iss.ParentID != nil {
 		parentTitle := ""
 		if iss.Edges.Parent != nil {
@@ -245,11 +254,13 @@ func handleIssueUpsert(args map[string]interface{}) (string, error) {
 			return "", fmt.Errorf("title is required when creating an issue (no id)")
 		}
 		in := issue.CreateInput{
-			Project: projectName,
-			Title:   title,
-			Type:    toString(args["type"]),
-			Body:    toString(args["body"]),
-			Goal:    toString(args["goal"]),
+			Project:  projectName,
+			Title:    title,
+			Type:     toString(args["type"]),
+			Body:     toString(args["body"]),
+			Goal:     toString(args["goal"]),
+			Provider: toString(args["provider"]),
+			Model:    toString(args["model"]),
 		}
 		if v, ok := args["parent_id"]; ok && v != nil {
 			pid := toInt(v)
@@ -289,6 +300,14 @@ func handleIssueUpsert(args map[string]interface{}) (string, error) {
 	if v, ok := args["status"]; ok {
 		s := toString(v)
 		in.Status = &s
+	}
+	if v, ok := args["provider"]; ok {
+		s := toString(v)
+		in.Provider = &s
+	}
+	if v, ok := args["model"]; ok {
+		s := toString(v)
+		in.Model = &s
 	}
 	if v, ok := args["parent_id"]; ok && v != nil {
 		pid := toInt(v)
