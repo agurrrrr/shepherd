@@ -7,10 +7,15 @@
 
 	// `thinking`: tri-state — true/false override the server default, null means
 	// "do not include the field" so the server applies opencode_thinking_default.
-	// `runningSheepName`: the sheep running this project's current task (#11) —
-	// prompt injection targets it; a new task carries no sheep and the processor
-	// assigns one from the project's defaults.
-	let { projectName = '', runningSheepName = '', isWorking = false, thinking = null } = $props();
+	// `runningSheepName`: the sheep running the active conversation's task (#11)
+	// — prompt injection targets it; a new task carries no sheep and the
+	// processor assigns one from the project's defaults.
+	// `threadId` (#21): the active conversation. New tasks join it and Stop
+	// only cancels that conversation's running task.
+	// `onSubmitted`: called after a task is accepted, so the parent refetches
+	// the thread list (a queued task changes another thread's pending count
+	// and the server emits no event for creation).
+	let { projectName = '', threadId = null, runningSheepName = '', isWorking = false, thinking = null, onSubmitted = () => {} } = $props();
 
 	let prompt = $state('');
 	let loading = $state(false);
@@ -188,11 +193,15 @@
 				prompt: finalPrompt,
 				project_name: projectName
 			};
+			if (threadId) {
+				taskBody.thread_id = threadId;
+			}
 			if (thinking !== null) {
 				taskBody.thinking = !!thinking;
 			}
 			result = await apiPost('/api/tasks', taskBody);
 			lastResult = result;
+			if (result?.success) onSubmitted();
 		} catch (err) {
 			lastResult = { success: false, message: err.message || 'Request failed' };
 		} finally {
@@ -231,7 +240,9 @@
 		lastResult = null;
 
 		try {
-			const tasksRes = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}&status=running&limit=1`);
+			// #21: stop only the active conversation's running task.
+			const threadQuery = threadId ? `&thread=${encodeURIComponent(threadId)}` : '';
+			const tasksRes = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}${threadQuery}&status=running&limit=1`);
 			const runningTask = tasksRes?.data?.[0];
 			if (!runningTask) {
 				lastResult = { success: false, message: 'No running task found' };
