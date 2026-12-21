@@ -89,6 +89,25 @@ func takeSnapshot(t *testing.T, dir string) string {
 	return snap.Commit
 }
 
+func worktreePathsFromPorcelain(out string) []string {
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok {
+			paths = append(paths, filepath.FromSlash(p))
+		}
+	}
+	return paths
+}
+
+func hasGitWorktreePath(paths []string, want string) bool {
+	for _, p := range paths {
+		if samePath(p, want) {
+			return true
+		}
+	}
+	return false
+}
+
 func assertPath(t *testing.T, got, want string) {
 	t.Helper()
 	g := filepath.Clean(got)
@@ -589,7 +608,7 @@ func TestLifecycleVisibleToGit(t *testing.T) {
 		t.Fatalf("List = %+v; want 1", list)
 	}
 	worktrees := gitRun(t, repo, "worktree", "list", "--porcelain")
-	if !strings.Contains(worktrees, wt.Root) {
+	if !hasGitWorktreePath(worktreePathsFromPorcelain(worktrees), wt.Root) {
 		t.Fatalf("git worktree list does not contain %s:\n%s", wt.Root, worktrees)
 	}
 	branches := gitRun(t, repo, "branch", "--list", "shepherd/*")
@@ -601,7 +620,7 @@ func TestLifecycleVisibleToGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	worktrees = gitRun(t, repo, "worktree", "list", "--porcelain")
-	if strings.Contains(worktrees, "worktree "+wt.Root) {
+	if hasGitWorktreePath(worktreePathsFromPorcelain(worktrees), wt.Root) {
 		t.Fatalf("git worktree list still contains %s:\n%s", wt.Root, worktrees)
 	}
 	if branches := gitRun(t, repo, "branch", "--list", "shepherd/*"); branches != "" {
