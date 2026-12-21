@@ -388,6 +388,21 @@ func (p *shellProc) close() {
 	p.closed.Do(p.release)
 }
 
+// NewShellCommand builds an *exec.Cmd that runs command through the shell
+// selected for this host in workdir. The returned cleanup kills the whole
+// process group and frees any temporary files; call it after the command
+// exits. Cancelling ctx also kills the process group.
+func NewShellCommand(ctx context.Context, command, workdir string) (*exec.Cmd, func(), error) {
+	proc, err := newShellProc(ctx, command, workdir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return proc.cmd, func() {
+		proc.kill()
+		proc.close()
+	}, nil
+}
+
 // newShellCmd resolves the shell and builds the *exec.Cmd for command, along
 // with the invocation's release func (see shellProc.close). Platform files
 // wrap this in newShellProc to attach their cleanup strategy.

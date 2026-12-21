@@ -291,7 +291,7 @@ func (m Manager) Dirty(ctx context.Context, projectDir, key string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	return worktreeDirty(ctx, wt.WorkDir)
+	return worktreeDirty(ctx, wt.WorkDir, setupExcludes(ctx, wt.WorkDir))
 }
 
 // List returns the shepherd-managed worktrees of projectDir's repository.
@@ -385,7 +385,7 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 			}
 		} else {
 			if !opts.Force {
-				dirty, err := worktreeDirty(ctx, managed.Path)
+				dirty, err := worktreeDirty(ctx, managed.Path, nil)
 				if err != nil {
 					return err
 				}
@@ -515,16 +515,48 @@ func pruneWorktrees(ctx context.Context, top string) error {
 	return nil
 }
 
-func worktreeDirty(ctx context.Context, dir string) (bool, error) {
+func worktreeDirty(ctx context.Context, dir string, excludes []string) (bool, error) {
 	out, stderr, code, err := checkpoint.RunGit(ctx, dir, nil, nil,
-		"status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none")
+		"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return false, err
 	}
 	if code != 0 {
 		return false, fmt.Errorf("git status in %s failed: %s", dir, strings.TrimSpace(string(stderr)))
 	}
-	return len(out) > 0, nil
+	if len(out) == 0 {
+		return false, nil
+	}
+	if len(excludes) == 0 {
+		return true, nil
+	}
+	for _, token := range strings.Split(string(out), "\x00") {
+		if token == "" {
+			continue
+		}
+		entryPath := token
+		if len(token) >= 3 && token[2] == ' ' {
+			entryPath = token[3:]
+		}
+		if !excludedWorktreePath(entryPath, excludes) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func excludedWorktreePath(p string, excludes []string) bool {
+	p = strings.TrimSuffix(filepath.ToSlash(p), "/")
+	for _, ex := range excludes {
+		ex = strings.TrimSuffix(filepath.ToSlash(ex), "/")
+		if ex == "" {
+			continue
+		}
+		if p == ex || strings.HasPrefix(p, ex+"/") || strings.HasPrefix(ex, p+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 type worktreeEntry struct {

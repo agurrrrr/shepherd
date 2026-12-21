@@ -815,5 +815,28 @@ export default {
 	'gitTab.pullDetached': 'Detached HEAD — pull needs a branch with an upstream',
 	'gitTab.pullNoUpstream': 'This branch has no upstream to pull from',
 	'gitTab.pushTitle': 'Push to {upstream}',
-	'gitTab.pushSetUpstream': 'Push (set upstream)'
+	'gitTab.pushSetUpstream': 'Push (set upstream)',
+
+	// Project settings: worktree preparation steps (ProjectSettings.svelte, #23)
+	'projectSettings.loading': 'Loading…',
+	'projectSettings.worktreeTitle': 'Worktree setup',
+	'projectSettings.worktreeHint': 'Steps run in order when a conversation worktree is created, before its first task.',
+	'projectSettings.parallelismNotice': 'Only used when parallelism is 2 or more.',
+	'projectSettings.examples': 'Examples — Node: copy .env, run npm ci. Go projects usually need no steps.',
+	'projectSettings.empty': 'No setup steps. Worktrees are created as before.',
+	'projectSettings.kind': 'Step kind',
+	'projectSettings.kindCopy': 'Copy',
+	'projectSettings.kindLink': 'Link',
+	'projectSettings.kindRun': 'Run',
+	'projectSettings.path': 'Path',
+	'projectSettings.pathPlaceholder': 'Relative path in the project folder (e.g. .env)',
+	'projectSettings.command': 'Command',
+	'projectSettings.commandPlaceholder': 'Shell command (e.g. npm ci)',
+	'projectSettings.moveUp': 'Move up',
+	'projectSettings.moveDown': 'Move down',
+	'projectSettings.remove': 'Remove step',
+	'projectSettings.addStep': 'Add step',
+	'projectSettings.saved': 'Settings saved',
+	'projectSettings.saveFailed': 'Error: {message}'
+
 };

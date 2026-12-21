@@ -595,6 +595,16 @@ func ParallelismLTE(v int) predicate.Project {
 	return predicate.Project(sql.FieldLTE(FieldParallelism, v))
 }
 
+// WorktreeSetupIsNil applies the IsNil predicate on the "worktree_setup" field.
+func WorktreeSetupIsNil() predicate.Project {
+	return predicate.Project(sql.FieldIsNull(FieldWorktreeSetup))
+}
+
+// WorktreeSetupNotNil applies the NotNil predicate on the "worktree_setup" field.
+func WorktreeSetupNotNil() predicate.Project {
+	return predicate.Project(sql.FieldNotNull(FieldWorktreeSetup))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Project {
 	return predicate.Project(sql.FieldEQ(FieldCreatedAt, v))

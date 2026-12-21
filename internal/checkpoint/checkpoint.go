@@ -130,10 +130,26 @@ func CommonGitDir(ctx context.Context, dir string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
+// TakeOptions controls TakeWithOptions.
+type TakeOptions struct {
+	// Ref records the snapshot commit at this git ref when non-empty.
+	Ref string
+	// Message is the snapshot commit message.
+	Message string
+	// Excludes are paths relative to dir left out of the snapshot, including
+	// untracked-size checks. Paths are literal and may name files or folders.
+	Excludes []string
+}
+
 // Take snapshots the working tree beneath dir. When ref is non-empty the
 // snapshot commit is also recorded at that ref. The user's real index and HEAD
 // are left untouched.
 func Take(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
+	return TakeWithOptions(ctx, dir, TakeOptions{Ref: ref, Message: message})
+}
+
+// TakeWithOptions snapshots the working tree beneath dir with opts.
+func TakeWithOptions(ctx context.Context, dir string, opts TakeOptions) (*Snapshot, error) {
 	top, _, err := Probe(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -144,15 +160,23 @@ func Take(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
 	}
 	unlock := LockRepo(common)
 	defer unlock()
-	return TakeLocked(ctx, dir, ref, message)
+	return TakeLockedWithOptions(ctx, dir, opts)
 }
 
 // TakeLocked is Take without acquiring the repository lock. The caller must
 // hold LockRepo for the repository's CommonGitDir.
 func TakeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
+	return TakeLockedWithOptions(ctx, dir, TakeOptions{Ref: ref, Message: message})
+}
+
+// TakeLockedWithOptions is TakeWithOptions without acquiring the repository
+// lock. The caller must hold LockRepo for the repository's CommonGitDir.
+func TakeLockedWithOptions(ctx context.Context, dir string, opts TakeOptions) (*Snapshot, error) {
 	if _, _, err := Probe(ctx, dir); err != nil {
 		return nil, err
 	}
+	ref, message := opts.Ref, opts.Message
+	excludes := opts.Excludes
 	if message == "" {
 		message = "shepherd checkpoint"
 	}
@@ -183,7 +207,7 @@ func TakeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 		}
 	}
 
-	if err := checkUntrackedSize(ctx, dir, tmpIndex); err != nil {
+	if err := checkUntrackedSize(ctx, dir, tmpIndex, excludes); err != nil {
 		return nil, err
 	}
 
@@ -191,15 +215,18 @@ func TakeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 		// A nested repository without commits makes `add -A` fail. Exclude such
 		// directories from the pathspec and retry once, mirroring what the
 		// parent task researched.
-		excludes, exErr := nestedRepoExcludes(ctx, dir)
-		if exErr == nil && len(excludes) > 0 {
-			if retryErr := addAll(ctx, dir, tmpIndex, excludes); retryErr == nil {
+		nested, exErr := nestedRepoExcludes(ctx, dir)
+		if exErr == nil && len(nested) > 0 {
+			if retryErr := addAll(ctx, dir, tmpIndex, nested); retryErr == nil {
 				err = nil
 			}
 		}
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := removeFromIndex(ctx, dir, tmpIndex, excludes); err != nil {
+		return nil, err
 	}
 
 	treeOut, err := GitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil,
@@ -642,7 +669,7 @@ func copyFilePreserveMtime(src, dst string, st os.FileInfo) error {
 	return os.Chtimes(dst, st.ModTime(), st.ModTime())
 }
 
-func checkUntrackedSize(ctx context.Context, dir, tmpIndex string) error {
+func checkUntrackedSize(ctx context.Context, dir, tmpIndex string, excludes []string) error {
 	out, err := GitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil,
 		"ls-files", "--others", "--exclude-standard", "-z", "--", ".")
 	if err != nil {
@@ -659,7 +686,7 @@ func checkUntrackedSize(ctx context.Context, dir, tmpIndex string) error {
 		oversized []bigFile
 	)
 	for _, p := range splitNul(out) {
-		if p == "" {
+		if p == "" || excludedSnapshotPath(p, excludes) {
 			continue
 		}
 		count++
@@ -698,6 +725,20 @@ func checkUntrackedSize(ctx context.Context, dir, tmpIndex string) error {
 	return fmt.Errorf("%w: %s", ErrTooLarge, reason)
 }
 
+func excludedSnapshotPath(p string, excludes []string) bool {
+	p = strings.TrimSuffix(filepath.ToSlash(p), "/")
+	for _, ex := range excludes {
+		ex = strings.TrimSuffix(filepath.ToSlash(ex), "/")
+		if ex == "" {
+			continue
+		}
+		if p == ex || strings.HasPrefix(p, ex+"/") || strings.HasPrefix(ex, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func addAll(ctx context.Context, dir, tmpIndex string, excludes []string) error {
 	args := []string{
 		"-c", "core.fsync=objects,reference",
@@ -712,6 +753,23 @@ func addAll(ctx context.Context, dir, tmpIndex string, excludes []string) error 
 	_, err := GitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil, args...)
 	if err != nil {
 		return fmt.Errorf("stage working tree into snapshot index: %w", err)
+	}
+	return nil
+}
+
+// removeFromIndex drops excluded paths from the temporary snapshot index.
+// Excluding through `git add` pathspecs would make git complain about ignored
+// files, so staging runs normally and the excluded entries are removed here.
+func removeFromIndex(ctx context.Context, dir, tmpIndex string, excludes []string) error {
+	if len(excludes) == 0 {
+		return nil
+	}
+	args := []string{"rm", "--cached", "-r", "-q", "--ignore-unmatch", "--"}
+	for _, ex := range excludes {
+		args = append(args, ":(literal)"+ex)
+	}
+	if _, err := GitOutput(ctx, dir, []string{"GIT_INDEX_FILE=" + tmpIndex}, nil, args...); err != nil {
+		return fmt.Errorf("remove excluded paths from snapshot index: %w", err)
 	}
 	return nil
 }

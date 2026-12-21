@@ -80,11 +80,18 @@ func (m Manager) Merge(ctx context.Context, spec MergeSpec) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	pre, err := checkpoint.TakeLocked(ctx, spec.ProjectDir, "", "shepherd worktree merge pre")
+	excludes := setupExcludes(ctx, workDir)
+	pre, err := checkpoint.TakeLockedWithOptions(ctx, spec.ProjectDir, checkpoint.TakeOptions{
+		Message:  "shepherd worktree merge pre",
+		Excludes: excludes,
+	})
 	if err != nil {
 		return Result{}, err
 	}
-	end, err := checkpoint.TakeLocked(ctx, workDir, "", "shepherd worktree merge end")
+	end, err := checkpoint.TakeLockedWithOptions(ctx, workDir, checkpoint.TakeOptions{
+		Message:  "shepherd worktree merge end",
+		Excludes: excludes,
+	})
 	if err != nil {
 		return Result{}, err
 	}
@@ -113,7 +120,10 @@ func (m Manager) Merge(ctx context.Context, spec MergeSpec) (Result, error) {
 	if err := applyTree(ctx, spec.ProjectDir, pre.Commit, resultTree); err != nil {
 		return Result{}, err
 	}
-	post, err := checkpoint.TakeLocked(ctx, spec.ProjectDir, "", "shepherd worktree merge post")
+	post, err := checkpoint.TakeLockedWithOptions(ctx, spec.ProjectDir, checkpoint.TakeOptions{
+		Message:  "shepherd worktree merge post",
+		Excludes: excludes,
+	})
 	if err != nil {
 		return Result{}, err
 	}
@@ -149,11 +159,18 @@ func (m Manager) Sync(ctx context.Context, spec SyncSpec) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	pre, err := checkpoint.TakeLocked(ctx, workDir, "", "shepherd worktree sync pre")
+	excludes := setupExcludes(ctx, workDir)
+	pre, err := checkpoint.TakeLockedWithOptions(ctx, workDir, checkpoint.TakeOptions{
+		Message:  "shepherd worktree sync pre",
+		Excludes: excludes,
+	})
 	if err != nil {
 		return Result{}, err
 	}
-	project, err := checkpoint.TakeLocked(ctx, spec.ProjectDir, "", "shepherd worktree sync project")
+	project, err := checkpoint.TakeLockedWithOptions(ctx, spec.ProjectDir, checkpoint.TakeOptions{
+		Message:  "shepherd worktree sync project",
+		Excludes: excludes,
+	})
 	if err != nil {
 		return Result{}, err
 	}
@@ -182,7 +199,10 @@ func (m Manager) Sync(ctx context.Context, spec SyncSpec) (Result, error) {
 	if err := applyTree(ctx, workDir, pre.Commit, resultTree); err != nil {
 		return Result{}, err
 	}
-	post, err := checkpoint.TakeLocked(ctx, workDir, "", "shepherd worktree sync post")
+	post, err := checkpoint.TakeLockedWithOptions(ctx, workDir, checkpoint.TakeOptions{
+		Message:  "shepherd worktree sync post",
+		Excludes: excludes,
+	})
 	if err != nil {
 		return Result{}, err
 	}
