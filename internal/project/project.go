@@ -346,6 +346,40 @@ func SetHidden(name string, hidden bool) error {
 	return nil
 }
 
+// UpdateDefaults sets the project's default provider and model for task
+// assignment. A nil pointer leaves the field unchanged; an empty string clears
+// it so the field falls back to the global setting. Provider validation lives
+// in the caller (the REST handler answers 400); this only writes the columns.
+func UpdateDefaults(name string, provider, model *string) error {
+	ctx := context.Background()
+
+	update := db.Client().Project.Update().Where(entProject.Name(name))
+	if provider != nil {
+		if *provider == "" {
+			update = update.ClearDefaultProvider()
+		} else {
+			update = update.SetDefaultProvider(*provider)
+		}
+	}
+	if model != nil {
+		if *model == "" {
+			update = update.ClearDefaultModel()
+		} else {
+			update = update.SetDefaultModel(*model)
+		}
+	}
+
+	n, err := update.Save(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to update project: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("project '%s' not found", name)
+	}
+
+	return nil
+}
+
 // AssignSheep assigns a sheep to a project.
 // If the sheep is already assigned to another project, returns an error.
 // The project's default_provider becomes the sheep's provider: the processor

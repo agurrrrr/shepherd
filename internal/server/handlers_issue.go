@@ -41,6 +41,13 @@ func issueToListItem(iss *ent.Issue, taskCount int) fiber.Map {
 	if iss.ShepherdLastReview != "" {
 		item["shepherd_last_review"] = firstLineForBoard(iss.ShepherdLastReview)
 	}
+	// Per-issue provider/model overrides (#11): empty means follow the project.
+	if iss.Provider != "" {
+		item["provider"] = iss.Provider
+	}
+	if iss.Model != "" {
+		item["model"] = iss.Model
+	}
 	return item
 }
 
@@ -87,6 +94,9 @@ func issueToDetail(iss *ent.Issue) fiber.Map {
 	if s := issue.FormatTimePtr(iss.ShepherdWatchedAt); s != "" {
 		result["shepherd_watched_at"] = s
 	}
+	// Per-issue provider/model overrides (#11): empty means follow the project.
+	result["provider"] = iss.Provider
+	result["model"] = iss.Model
 
 	var tasks []fiber.Map
 	for _, t := range iss.Edges.Tasks {
@@ -284,9 +294,9 @@ func (s *Server) handleListAllIssues(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"success":     true,
-		"data":        items,
-		"counts":      result.StatusCount,
+		"success": true,
+		"data":    items,
+		"counts":  result.StatusCount,
 		// Board cards render review rounds as k/max (#599); max is the global
 		// wake cap from config, so it rides on the payload once per page.
 		"max_review_rounds": config.GetInt("shepherd_max_review_rounds"),
@@ -306,6 +316,8 @@ func (s *Server) handleCreateIssue(c *fiber.Ctx) error {
 		Type     string `json:"type"`
 		Body     string `json:"body"`
 		Goal     string `json:"goal"`
+		Provider string `json:"provider,omitempty"`
+		Model    string `json:"model,omitempty"`
 		ParentID *int   `json:"parent_id,omitempty"`
 	}
 	if err := c.BodyParser(&body); err != nil {
@@ -318,6 +330,8 @@ func (s *Server) handleCreateIssue(c *fiber.Ctx) error {
 		Type:     body.Type,
 		Body:     body.Body,
 		Goal:     body.Goal,
+		Provider: body.Provider,
+		Model:    body.Model,
 		ParentID: body.ParentID,
 	})
 	if err != nil {
@@ -366,6 +380,8 @@ func (s *Server) handleUpdateIssue(c *fiber.Ctx) error {
 		Body     *string `json:"body,omitempty"`
 		Goal     *string `json:"goal,omitempty"`
 		Status   *string `json:"status,omitempty"`
+		Provider *string `json:"provider,omitempty"`
+		Model    *string `json:"model,omitempty"`
 		ParentID *int    `json:"parent_id,omitempty"`
 		// Shepherd (목자) fields (#597). Absent = leave unchanged.
 		ShepherdWatch      *bool   `json:"shepherd_watch,omitempty"`
@@ -383,6 +399,8 @@ func (s *Server) handleUpdateIssue(c *fiber.Ctx) error {
 		Body:               body.Body,
 		Goal:               body.Goal,
 		Status:             body.Status,
+		Provider:           body.Provider,
+		Model:              body.Model,
 		ParentID:           body.ParentID,
 		ShepherdWatch:      body.ShepherdWatch,
 		ShepherdLastReview: body.ShepherdLastReview,

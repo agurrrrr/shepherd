@@ -10,6 +10,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent"
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
+	entTask "github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/browser"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -30,6 +31,7 @@ var (
 type CreateOptions struct {
 	Name     string
 	Provider string // "claude", "opencode", "auto"
+	Model    string // optional; empty means the provider's global default model
 }
 
 // Create creates a new sheep with the given name.
@@ -83,11 +85,14 @@ func CreateWithOptions(opts CreateOptions) (*ent.Sheep, error) {
 	}
 
 	// Create sheep
-	s, err := client.Sheep.Create().
+	create := client.Sheep.Create().
 		SetName(name).
 		SetStatus(sheep.StatusIdle).
-		SetProvider(sheep.Provider(provider)).
-		Save(ctx)
+		SetProvider(sheep.Provider(provider))
+	if opts.Model != "" {
+		create = create.SetModel(opts.Model)
+	}
+	s, err := create.Save(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create sheep: %w", err)
 	}
@@ -355,6 +360,57 @@ func UpdateProvider(name string, provider string) error {
 	}
 
 	return nil
+}
+
+// UpdateModel updates the model of a sheep. An empty model clears the field so
+// the sheep follows its provider's global default model. Unlike a provider
+// change, the session stays: the session system belongs to the provider, not
+// to the model.
+func UpdateModel(name string, model string) error {
+	ctx := context.Background()
+	client := db.Client()
+
+	update := client.Sheep.Update().Where(sheep.Name(name))
+	if model == "" {
+		update = update.ClearModel()
+	} else {
+		update = update.SetModel(model)
+	}
+
+	count, err := update.Save(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to update sheep model: %w", err)
+	}
+	if count == 0 {
+		return fmt.Errorf("'%s' not found", name)
+	}
+
+	return nil
+}
+
+// RunningTaskBySheep maps each sheep name to the task it is running right now.
+// A sheep runs at most one task at a time, so the map holds at most one entry
+// per sheep; sheep without a running task are absent.
+func RunningTaskBySheep() (map[string]*ent.Task, error) {
+	ctx := context.Background()
+	client := db.ReadClient()
+
+	tasks, err := client.Task.Query().
+		Where(entTask.StatusEQ(entTask.StatusRunning)).
+		WithSheep().
+		WithProject().
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list running tasks: %w", err)
+	}
+
+	out := make(map[string]*ent.Task, len(tasks))
+	for _, t := range tasks {
+		if t.Edges.Sheep != nil {
+			out[t.Edges.Sheep.Name] = t
+		}
+	}
+	return out, nil
 }
 
 // ProviderDisplayName converts provider to a display string.

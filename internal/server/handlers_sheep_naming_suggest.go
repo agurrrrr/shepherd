@@ -28,7 +28,9 @@ func (s *Server) handleSuggestSheepNames(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "invalid request body")
 	}
 	if body.ProjectName == "" {
-		return fail(c, fiber.StatusBadRequest, "project_name is required")
+		// project_name is prompt context only (#11: the sheep manager suggests
+		// names without a project); namegen still works with an empty label.
+		body.ProjectName = "sheep"
 	}
 
 	// No provider in the body → only allowed when the stored setting supplies one.

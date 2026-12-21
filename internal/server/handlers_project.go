@@ -4,6 +4,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/agurrrrr/shepherd/ent"
+	entsheep "github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/internal/project"
 )
 
@@ -29,12 +30,14 @@ func (s *Server) handleListProjects(c *fiber.Ctx) error {
 	}
 
 	type projectItem struct {
-		Name        string `json:"name"`
-		Path        string `json:"path"`
-		Description string `json:"description,omitempty"`
-		Sheep       string `json:"sheep,omitempty"`
-		RepoURL     string `json:"repo_url,omitempty"`
-		Hidden      bool   `json:"hidden"`
+		Name            string `json:"name"`
+		Path            string `json:"path"`
+		Description     string `json:"description,omitempty"`
+		Sheep           string `json:"sheep,omitempty"`
+		RepoURL         string `json:"repo_url,omitempty"`
+		DefaultProvider string `json:"default_provider"`
+		DefaultModel    string `json:"default_model"`
+		Hidden          bool   `json:"hidden"`
 	}
 
 	var result []projectItem
@@ -45,8 +48,10 @@ func (s *Server) handleListProjects(c *fiber.Ctx) error {
 			Description: p.Description,
 			// Cached only: the list endpoint must not spawn `git` per uncached
 			// project. Startup backfill (project.BackfillRepoURLs) fills these.
-			RepoURL: p.RepoURL,
-			Hidden:  p.Hidden,
+			RepoURL:         p.RepoURL,
+			DefaultProvider: p.DefaultProvider,
+			DefaultModel:    p.DefaultModel,
+			Hidden:          p.Hidden,
 		}
 		if p.Edges.Sheep != nil {
 			item.Sheep = p.Edges.Sheep.Name
@@ -110,10 +115,12 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 	}
 
 	result := map[string]interface{}{
-		"name":        p.Name,
-		"path":        p.Path,
-		"description": p.Description,
-		"hidden":      p.Hidden,
+		"name":             p.Name,
+		"path":             p.Path,
+		"description":      p.Description,
+		"hidden":           p.Hidden,
+		"default_provider": p.DefaultProvider,
+		"default_model":    p.DefaultModel,
 	}
 	if repoURL := repoURLFor(p); repoURL != "" {
 		result["repo_url"] = repoURL
@@ -125,25 +132,50 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 	return success(c, result)
 }
 
-// PATCH /api/projects/:name  body: {"hidden": true}
+// PATCH /api/projects/:name
+//
+// Body: any of {"hidden": bool, "default_provider": "...", "default_model":
+// "..."}. An empty default_provider or default_model clears the field so the
+// project follows the global setting. At least one field must be present.
 func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 	name := paramDecoded(c, "name")
 
 	var body struct {
-		Hidden *bool `json:"hidden"`
+		Hidden          *bool   `json:"hidden"`
+		DefaultProvider *string `json:"default_provider"`
+		DefaultModel    *string `json:"default_model"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid request body")
 	}
-	if body.Hidden == nil {
+	if body.Hidden == nil && body.DefaultProvider == nil && body.DefaultModel == nil {
 		return fail(c, fiber.StatusBadRequest, "nothing to update")
 	}
 
-	if err := project.SetHidden(name, *body.Hidden); err != nil {
-		return fail(c, fiber.StatusNotFound, err.Error())
+	if body.DefaultProvider != nil && *body.DefaultProvider != "" {
+		if err := entsheep.ProviderValidator(entsheep.Provider(*body.DefaultProvider)); err != nil {
+			return fail(c, fiber.StatusBadRequest, "'"+*body.DefaultProvider+"' is not a valid provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)")
+		}
 	}
 
-	return success(c, map[string]interface{}{"name": name, "hidden": *body.Hidden})
+	if err := project.UpdateDefaults(name, body.DefaultProvider, body.DefaultModel); err != nil {
+		return fail(c, fiber.StatusNotFound, err.Error())
+	}
+	if body.Hidden != nil {
+		if err := project.SetHidden(name, *body.Hidden); err != nil {
+			return fail(c, fiber.StatusNotFound, err.Error())
+		}
+	}
+
+	p, err := project.Get(name)
+	if err != nil {
+		return fail(c, fiber.StatusNotFound, err.Error())
+	}
+	return success(c, map[string]interface{}{
+		"name":             name,
+		"default_provider": p.DefaultProvider,
+		"default_model":    p.DefaultModel,
+	})
 }
 
 // DELETE /api/projects/:name

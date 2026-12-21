@@ -7,6 +7,7 @@
 
 	import CommonSettings from '$lib/components/Settings/CommonSettings.svelte';
 	import ShepherdSettings from '$lib/components/Settings/ShepherdSettings.svelte';
+	import SheepManager from '$lib/components/SheepManager.svelte';
 	import ClaudeSettings from '$lib/components/Settings/ClaudeSettings.svelte';
 	import OpenCodeSettings from '$lib/components/Settings/OpenCodeSettings.svelte';
 	import PiSettings from '$lib/components/Settings/PiSettings.svelte';
@@ -53,6 +54,7 @@
 	let activeTab = $state('shepherd');
 	const settingsTabs = [
 		{ value: 'shepherd', key: 'settings.tab.shepherd', hint: 'Workspace, orchestrator' },
+		{ value: 'sheep', key: 'settings.tab.sheep', hint: 'Pool, provider, model' },
 		{ value: 'common', key: 'settings.tab.common', hint: 'Daemon, prompts, wiki, alerts' },
 		{ value: 'claude', label: 'Claude', hint: 'Claude Code CLI' },
 		{ value: 'opencode', label: 'OpenCode', hint: 'OpenCode CLI' },
@@ -301,6 +303,11 @@
 						{#if activeTab === 'shepherd'}
 							<ShepherdSettings {configData} {providerEnabled} {modelOptions} onProvider={(p) => (shepherdProvider = p)} />
 						{/if}
+						{#if activeTab === 'sheep'}
+							<!-- 양 풀 관리 (#11): /sheep 경로와 같은 컴포넌트. 양 추가·변경·삭제는
+							     각 동작이 즉시 API로 저장하므로 아래 공통 Save 버튼은 숨긴다. -->
+							<SheepManager />
+						{/if}
 						{#if activeTab === 'common'}
 							<CommonSettings {configData} />
 						{/if}
@@ -330,9 +337,10 @@
 						{/if}
 
 						<!-- Save/Restart actions — the 목자 tab saves through its own
-						     button (PATCH /api/shepherd/config), so the shared form's
-						     buttons stay hidden there. -->
-						{#if activeTab !== 'shepherd'}
+						     button (PATCH /api/shepherd/config) and the 양 tab saves
+						     through SheepManager's per-action calls, so the shared
+						     form's buttons stay hidden there. -->
+						{#if activeTab !== 'shepherd' && activeTab !== 'sheep'}
 						<div class="setting-actions">
 							{#if saveMsg}
 								<span class="save-msg" class:error={saveMsg.startsWith('Error')} role="status">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { apiGet, apiPost, apiPatch, apiDelete } from '$lib/api.js';
 	import Icon from '$lib/components/Icon.svelte';
 	import MarkdownBody from '$lib/components/MarkdownBody.svelte';
@@ -32,6 +33,29 @@
 
 	// Execute option: enqueue with shepherd_watch turned on for the cascade.
 	let executeWithWatch = $state(false);
+
+	// Provider/model overrides (#11): empty means follow the project default.
+	// The selects auto-save on change; model options come from the daemon's
+	// model list for the selected provider (the global default provider when
+	// the issue follows the project).
+	const PROVIDER_OPTIONS = [
+		{ value: 'claude', label: 'Claude' },
+		{ value: 'opencode', label: 'OpenCode' },
+		{ value: 'pi', label: 'Pi' },
+		{ value: 'grok', label: 'Grok' },
+		{ value: 'codex', label: 'Codex' },
+		{ value: 'antigravity', label: 'Antigravity' },
+		{ value: 'embedded', label: 'Embedded' },
+		{ value: 'magi', label: 'MAGI 🧠' },
+		{ value: 'auto', label: 'Auto' }
+	];
+	let providerSel = $state('');
+	let modelSel = $state('');
+	let modelOptions = $state({});
+	let globalDefaultProvider = $state('claude');
+
+	let modelOptsProvider = $derived(providerSel || globalDefaultProvider || 'claude');
+	let modelOptsForSel = $derived(modelOptions[modelOptsProvider] || []);
 
 	const typeIcons = {
 		design: 'layers',
@@ -71,6 +95,39 @@
 		// Re-fetch whenever the target issue changes (parent/child links).
 		if (projectName && currentId) load();
 	});
+
+	// Keep the override selects in step with the loaded issue.
+	$effect(() => {
+		if (issue) {
+			providerSel = issue.provider || '';
+			modelSel = issue.model || '';
+		}
+	});
+
+	onMount(async () => {
+		const [modelRes, configRes] = await Promise.all([
+			apiGet('/api/config/model-options'),
+			apiGet('/api/config')
+		]);
+		if (modelRes?.data) modelOptions = modelRes.data;
+		if (configRes?.data?.default_provider) globalDefaultProvider = configRes.data.default_provider;
+	});
+
+	async function onProviderChange(e) {
+		const value = e.target.value;
+		const opts = modelOptions[value || globalDefaultProvider] || [];
+		// A model belonging to the old provider would not run on the new one,
+		// so clear it together with the provider change.
+		if (modelSel && !opts.some((o) => o.id === modelSel)) {
+			await patchIssue({ provider: value, model: '' });
+		} else {
+			await patchIssue({ provider: value });
+		}
+	}
+
+	async function onModelChange(e) {
+		await patchIssue({ model: e.target.value });
+	}
 
 	async function patchIssue(payload, reload = true) {
 		busy = true;
@@ -250,6 +307,30 @@
 						<span class="detail-meta">{$t('issue.completedAt', { time: issue.completed_at })}</span>
 					{/if}
 					<span class="detail-meta">{$t('issue.createdAt', { time: issue.created_at })}</span>
+				</div>
+
+				<!-- Provider/model overrides (#11): empty = follow the project default -->
+				<div class="provider-bar">
+					<label class="pb-field">
+						<span class="pb-label">{$t('issue.providerLabel')}</span>
+						<select class="pb-select" value={providerSel} disabled={busy} onchange={onProviderChange} aria-label={$t('issue.providerLabel')}>
+							<option value="">{$t('issue.followProjectDefault')}</option>
+							{#each PROVIDER_OPTIONS as opt}
+								<option value={opt.value}>{opt.label}</option>
+							{/each}
+						</select>
+					</label>
+					<label class="pb-field">
+						<span class="pb-label">{$t('issue.modelLabel')}</span>
+						<select class="pb-select" value={modelSel} disabled={busy} onchange={onModelChange} aria-label={$t('issue.modelLabel')}>
+							<option value="">{$t('issue.followProjectDefault')}</option>
+							{#each modelOptsForSel as opt}
+								{#if opt.id}
+									<option value={opt.id} title={opt.label}>{opt.label}</option>
+								{/if}
+							{/each}
+						</select>
+					</label>
 				</div>
 
 				<!-- Shepherd (목자) controls (#599) -->
@@ -481,6 +562,36 @@
 		gap: 8px 14px;
 		padding-bottom: 4px;
 		font-size: var(--fs-xs);
+	}
+
+	/* Provider/model override selects (#11) */
+	.provider-bar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px 16px;
+		padding: 8px 0 4px;
+	}
+
+	.pb-field {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+
+	.pb-label {
+		font-size: var(--fs-2xs);
+		color: var(--text-tertiary);
+		white-space: nowrap;
+	}
+
+	.pb-select {
+		height: 30px;
+		padding-top: 0;
+		padding-bottom: 0;
+		font-size: var(--fs-xs);
+		max-width: 220px;
+		min-width: 0;
 	}
 
 	.status-label { color: var(--text-tertiary); }

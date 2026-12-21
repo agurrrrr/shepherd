@@ -15,6 +15,7 @@ import (
 	entIssue "github.com/agurrrrr/shepherd/ent/issue"
 	"github.com/agurrrrr/shepherd/ent/predicate"
 	entProject "github.com/agurrrrr/shepherd/ent/project"
+	entsheep "github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -36,17 +37,22 @@ type CreateInput struct {
 	Type     string // design | feature | bug (default: feature)
 	Body     string // optional description
 	Goal     string // optional success criteria
+	Provider string // optional provider override for tasks of this issue; empty = project default
+	Model    string // optional model override; empty = project default
 	ParentID *int   // optional parent issue ID (same project)
 }
 
 // UpdateInput holds optional fields for partial update. Nil pointer = leave unchanged.
 // ParentID: nil = leave; pointer to 0 = clear parent; pointer to positive = set parent.
+// Provider/Model: pointer to "" clears the override (fall back to project default).
 type UpdateInput struct {
 	Title    *string
 	Type     *string
 	Body     *string
 	Goal     *string
 	Status   *string
+	Provider *string
+	Model    *string
 	ParentID *int
 
 	// Shepherd (목자) fields (#597). Nil = leave unchanged.
@@ -176,6 +182,9 @@ func Create(in CreateInput) (*ent.Issue, error) {
 	if err := validateType(issueType); err != nil {
 		return nil, err
 	}
+	if err := validateProvider(in.Provider); err != nil {
+		return nil, err
+	}
 
 	ctx := context.Background()
 	client := db.Client()
@@ -199,6 +208,8 @@ func Create(in CreateInput) (*ent.Issue, error) {
 		SetType(entIssue.Type(issueType)).
 		SetBody(in.Body).
 		SetGoal(in.Goal).
+		SetProvider(in.Provider).
+		SetModel(in.Model).
 		SetProject(project)
 	if in.ParentID != nil && *in.ParentID > 0 {
 		create = create.SetParentID(*in.ParentID)
@@ -477,9 +488,10 @@ func Update(projectName string, id int, in UpdateInput) (*ent.Issue, error) {
 		return nil, err
 	}
 
-	if in.Title == nil && in.Type == nil && in.Body == nil && in.Goal == nil && in.Status == nil && in.ParentID == nil &&
+	if in.Title == nil && in.Type == nil && in.Body == nil && in.Goal == nil && in.Status == nil &&
+		in.Provider == nil && in.Model == nil && in.ParentID == nil &&
 		in.ShepherdWatch == nil && in.ShepherdLastReview == nil && in.ShepherdRounds == nil {
-		return nil, fmt.Errorf("nothing to update: provide at least one of title, type, body, goal, status, parent_id, shepherd_watch, shepherd_last_review, shepherd_rounds")
+		return nil, fmt.Errorf("nothing to update: provide at least one of title, type, body, goal, status, provider, model, parent_id, shepherd_watch, shepherd_last_review, shepherd_rounds")
 	}
 
 	ctx := context.Background()
@@ -503,6 +515,23 @@ func Update(projectName string, id int, in UpdateInput) (*ent.Issue, error) {
 	}
 	if in.Goal != nil {
 		update = update.SetGoal(*in.Goal)
+	}
+	if in.Provider != nil {
+		if err := validateProvider(*in.Provider); err != nil {
+			return nil, err
+		}
+		if *in.Provider == "" {
+			update = update.ClearProvider()
+		} else {
+			update = update.SetProvider(*in.Provider)
+		}
+	}
+	if in.Model != nil {
+		if *in.Model == "" {
+			update = update.ClearModel()
+		} else {
+			update = update.SetModel(*in.Model)
+		}
 	}
 	if in.Status != nil {
 		if err := validateStatus(*in.Status); err != nil {
@@ -951,6 +980,19 @@ func validateType(t string) error {
 	default:
 		return fmt.Errorf("invalid type %q: must be one of %s", t, strings.Join(ValidTypes, ", "))
 	}
+}
+
+// validateProvider accepts an empty value (fall back to the project default)
+// or a known provider name. The message contains "invalid" so the REST layer
+// maps it to 400.
+func validateProvider(p string) error {
+	if p == "" {
+		return nil
+	}
+	if err := entsheep.ProviderValidator(entsheep.Provider(p)); err != nil {
+		return fmt.Errorf("invalid provider %q: must be one of claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto", p)
+	}
+	return nil
 }
 
 func validateStatus(s string) error {
