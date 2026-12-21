@@ -3,6 +3,7 @@ package envutil
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -44,4 +45,27 @@ func SetCleanEnv(cmd *exec.Cmd) {
 		env = append(env, "PWD="+dir)
 	}
 	cmd.Env = env
+}
+
+// ShepherdTaskEnv builds the SHEPHERD_* identity variables a queued run
+// exposes to its child processes (#25): the task id, the per-project slot
+// number, the thread id, the original project folder, and the worktree folder
+// when the run works in one. Task id, thread id, project dir and worktree are
+// omitted when unknown (0 or empty); the slot is always present so single-task
+// projects see 0. The order is fixed so callers can compare output.
+func ShepherdTaskEnv(taskID, slot, threadID int, projectDir, worktree string) [][2]string {
+	pairs := [][2]string{{"SHEPHERD_SLOT", strconv.Itoa(slot)}}
+	if taskID > 0 {
+		pairs = append(pairs, [2]string{"SHEPHERD_TASK_ID", strconv.Itoa(taskID)})
+	}
+	if threadID > 0 {
+		pairs = append(pairs, [2]string{"SHEPHERD_THREAD_ID", strconv.Itoa(threadID)})
+	}
+	if projectDir != "" {
+		pairs = append(pairs, [2]string{"SHEPHERD_PROJECT_DIR", projectDir})
+	}
+	if worktree != "" {
+		pairs = append(pairs, [2]string{"SHEPHERD_WORKTREE", worktree})
+	}
+	return pairs
 }

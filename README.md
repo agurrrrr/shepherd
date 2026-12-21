@@ -48,6 +48,16 @@ Each project has a workspace with these tabs: **Live Output**, **Task History**,
 - **Schedules**: cron or interval jobs that create tasks automatically.
 - **Settings**: per-project options, such as which MCP servers the sheep can use.
 
+### Parallel tasks and `SHEPHERD_SLOT`
+
+A project can run several tasks at once (per-project parallelism of 2 or more): each conversation works in its own git worktree and a successful run merges back into the project folder. Concurrent tasks of one project must not collide on ports, test database names, or temp files, so the dispatcher gives each running task a slot number and exposes it as an environment variable to the provider process, the shell tool, and the worktree setup commands:
+
+- `SHEPHERD_SLOT` — the task's slot number in its project (always `0` when the project runs one task at a time). Add it to anything that must stay apart: `PORT=$((3000 + SHEPHERD_SLOT)) npm run dev`, `createdb "test_$SHEPHERD_SLOT"`, `docker compose -p "app-$SHEPHERD_SLOT" up -d`.
+- `SHEPHERD_TASK_ID` and `SHEPHERD_THREAD_ID` — the queue task and conversation numbers of the run.
+- `SHEPHERD_PROJECT_DIR` — the original project folder; `SHEPHERD_WORKTREE` — the worktree folder when the run works in one, empty otherwise.
+
+Tasks of a parallel project also get a short system-prompt notice telling them to add `SHEPHERD_SLOT` to ports and database names.
+
 ### Task changes and revert
 
 The task detail page shows the prompt, the summary, cost and tokens, the full output, and **every file the task changed**, with a diff per file. You can download the changes as a patch or revert the task. The revert uses a 3-way merge, so edits made after the task are kept. Shepherd stores the snapshots in hidden git refs and does not touch your index, HEAD, or commit history.

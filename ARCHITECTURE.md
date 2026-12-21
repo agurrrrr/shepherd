@@ -294,6 +294,20 @@ A thread is one conversation of a project (`ent/schema/thread.go`). Every projec
 - **Concurrency**: `Ensure`, `List`, `Remove`, `Merge`, and `Sync` serialize per repository by the common git directory (`git rev-parse --git-common-dir`), the same process-local lock used by `checkpoint.Take` and `checkpoint.Transplant`, so worktrees of the same repository share one lock. Git runs with the same `LC_ALL=C` environment as checkpoints.
 - **Known limits**: `git apply --check` runs before applying, so a conflict or patch-check failure leaves both folders untouched. An I/O failure during `git apply`, or a failure while taking the post snapshot or moving the baseline ref, is not rolled back and can leave the destination partially applied or the baseline stale. The lock is process-local, so external processes editing the same working tree are not excluded. Submodules, symlinks, binary files, huge trees, and empty-repository merges were not measured (see `docs/parallel-worktrees.md`).
 
+## Task Environment Variables
+
+A run exposes its identity to the processes it spawns (#25). `envutil.ShepherdTaskEnv` is the single source of the variables; the provider child processes (`worker.applyTaskEnv`), the `shepherd mcp` stdio child config (`GetMCPConfigJSON`, `codexArgs`), the embedded shell tool (`ExecuteOptions.TaskEnv`), and the worktree setup run steps (`worktree.SetupOptions`) all carry the same set:
+
+| Variable | Value | Omitted when |
+|---|---|---|
+| `SHEPHERD_SLOT` | The task's per-project slot number | never — always present, `0` when the project runs one task at a time |
+| `SHEPHERD_TASK_ID` | Queue task number | the run does not belong to a queue task |
+| `SHEPHERD_THREAD_ID` | Conversation (thread) number | the task has no thread |
+| `SHEPHERD_PROJECT_DIR` | The original project folder | the run has no project |
+| `SHEPHERD_WORKTREE` | The worktree folder of the run | the run does not work in a worktree |
+
+Slots come from the dispatcher's `slotAllocator` (`internal/queue`): `executeTask` acquires the smallest number no running task of the project holds and releases it when the run ends, so two tasks dispatched in the same tick get different numbers and a finished number is reusable. The map is memory-only on purpose — a daemon restart runs `RecoverStuckTasks`, which marks every running task failed, so the fresh empty map matches the empty running set. Tasks of a project with parallelism 2 or more also get a short system-prompt notice (`parallelRunSection`) telling them to add `SHEPHERD_SLOT` to ports and database names; single-task projects keep the prompt unchanged.
+
 ## Entity Relationships
 
 ```

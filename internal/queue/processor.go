@@ -154,6 +154,11 @@ type Processor struct {
 	// once on the transition instead of every tick. Guarded by dispatchMu.
 	shepherdWorkspaceWarned string
 
+	// slots hands out per-project slot numbers (#25) to running tasks. It is
+	// memory-only on purpose: a daemon restart runs RecoverStuckTasks, so no
+	// task outlives the map, and a fresh map matches the empty running set.
+	slots slotAllocator
+
 	// Callbacks: each event carries the task's identity. ThreadID is 0 when
 	// the task has no thread (shepherd review and patrol tasks).
 	OnTaskStart    func(TaskStartEvent)
@@ -719,6 +724,43 @@ func (p *Processor) shepherdWorkspace() (string, string) {
 	return "", reason
 }
 
+// slotAllocator hands out per-project slot numbers (#25): the smallest number
+// no running task of that project holds. A slot is held from acquire until
+// release, so two tasks dispatched in the same tick get different numbers and
+// a finished task's number is reusable. Keyed by project name, which is
+// unique; tasks without a project never allocate and keep slot 0.
+type slotAllocator struct {
+	mu   sync.Mutex
+	used map[string]map[int]bool
+}
+
+func (a *slotAllocator) acquire(project string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.used == nil {
+		a.used = map[string]map[int]bool{}
+	}
+	held := a.used[project]
+	if held == nil {
+		held = map[int]bool{}
+		a.used[project] = held
+	}
+	for i := 0; ; i++ {
+		if !held[i] {
+			held[i] = true
+			return i
+		}
+	}
+}
+
+func (a *slotAllocator) release(project string, slot int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if held := a.used[project]; held != nil {
+		delete(held, slot)
+	}
+}
+
 // executeTask executes a single task with rate limit retry and circuit breaker.
 // projectName is the project name stored in the Task (value specified by MCP).
 // threadID is the task's thread (0 when it has none). Caller must
@@ -740,6 +782,15 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	// a stop found nothing to cancel and the run started again (#12455).
 	stopReq := worker.WatchStop(taskID)
 	defer worker.UnwatchStop(taskID)
+
+	// Per-project slot (#25): the smallest number no other running task of
+	// this project holds; tasks without a project keep 0. Held until the run
+	// ends so concurrent runs of one project never share a number.
+	slot := 0
+	if projectName != "" {
+		slot = p.slots.acquire(projectName)
+		defer p.slots.release(projectName, slot)
+	}
 
 	// finishCheckpoint is installed after the start snapshot succeeds. The panic
 	// recovery defer invokes it too, so a panicking task still records its end
@@ -879,7 +930,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	// folder's current state, so uncommitted user changes are included.
 	if !isShepherdTask {
 		var err error
-		wtRun, err = beginWorktreeRun(context.Background(), taskID, coalescer.Append, stopReq)
+		wtRun, err = beginWorktreeRun(context.Background(), taskID, slot, coalescer.Append, stopReq)
 		if err != nil {
 			_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
 			if p.OnStatusChange != nil {
@@ -939,6 +990,9 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	// Carry the task ID into the run so the embedded handoff path can resolve
 	// this task's handoff_depth (registry TaskID isn't set yet at this point).
 	opts.TaskID = taskID
+	// Per-project slot and worktree folder (#25): exposed to the run as
+	// SHEPHERD_SLOT and SHEPHERD_WORKTREE.
+	opts.Slot = slot
 	// Per-task reasoning toggle (OpenCode only). Resolved here so explicit
 	// per-request overrides win over the global default.
 	opts.Thinking = GetTaskThinking(taskID)
@@ -966,6 +1020,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	if wtRun != nil {
 		// A worktree run works in the worktree, whichever sheep runs it (#18).
 		opts.WorkDir = runDir
+		opts.Worktree = runDir
 	}
 	if isShepherdTask {
 		// review/patrol prompts already carry every context they need, so they

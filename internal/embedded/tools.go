@@ -11,6 +11,7 @@ import (
 	slashpath "path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,9 @@ type ToolRegistry struct {
 	// instead of a "cannot read binary" notice. Set by the loop when the task
 	// prompt carries attached files.
 	visionEnabled bool
+	// taskEnv carries the run's SHEPHERD_* identity variables (#25) for the
+	// bash tool's shell child. Set by the loop from ExecuteOptions.TaskEnv.
+	taskEnv map[string]string
 	// mu protects mutable session state that pure-read tools may touch when
 	// a parallel read batch runs (pendingImages, readImages, lastRead*).
 	// Write/side-effect tools stay sequential, so they only contend with
@@ -125,6 +129,12 @@ type pendingImage struct {
 // SetVision enables or disables vision mode for read_file image handling.
 func (tr *ToolRegistry) SetVision(enabled bool) {
 	tr.visionEnabled = enabled
+}
+
+// SetTaskEnv sets the SHEPHERD_* identity variables (#25) the bash tool exports
+// to its shell child. Empty (default) leaves the child environment as it is.
+func (tr *ToolRegistry) SetTaskEnv(env map[string]string) {
+	tr.taskEnv = env
 }
 
 // MarkPreReadImages scans the initial user prompt for image file paths
@@ -1306,6 +1316,23 @@ func (tr *ToolRegistry) execBash(ctx context.Context, args map[string]interface{
 	// clean up.
 	defer proc.close()
 	cmd := proc.cmd
+
+	// The run's identity variables (#25) reach the shell child: concurrent
+	// tasks of one project read SHEPHERD_SLOT to keep ports and database
+	// names apart. cmd.Env is nil here, so the child would otherwise inherit
+	// the daemon's environment without them.
+	if len(tr.taskEnv) > 0 {
+		keys := make([]string, 0, len(tr.taskEnv))
+		for k := range tr.taskEnv {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		env := os.Environ()
+		for _, k := range keys {
+			env = append(env, k+"="+tr.taskEnv[k])
+		}
+		cmd.Env = env
+	}
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

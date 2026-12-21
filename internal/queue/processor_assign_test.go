@@ -25,6 +25,8 @@ type fakeRun struct {
 	Sheep    string
 	Path     string
 	Model    string
+	Slot     int
+	Worktree string
 }
 
 // fakeExecutors records every run. While hold is set, runs block until
