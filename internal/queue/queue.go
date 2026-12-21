@@ -19,6 +19,7 @@ import (
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/db"
+	"github.com/agurrrrr/shepherd/internal/names"
 	"github.com/agurrrrr/shepherd/internal/worker"
 )
 
@@ -133,17 +134,21 @@ func notifyTaskFinished(taskID int) {
 	}()
 }
 
-// CreateTask creates a new task with pending status.
+// CreateTask creates a new task with pending status. sheepID 0 leaves the
+// task unassigned: the processor picks an idle sheep for it at dispatch.
+// A non-zero sheepID pins the task to that sheep, which alone may run it.
 func CreateTask(prompt string, sheepID, projectID int) (*ent.Task, error) {
 	ctx := context.Background()
 	client := db.Client()
 
-	t, err := client.Task.Create().
+	create := client.Task.Create().
 		SetPrompt(prompt).
 		SetStatus(task.StatusPending).
-		SetSheepID(sheepID).
-		SetProjectID(projectID).
-		Save(ctx)
+		SetProjectID(projectID)
+	if sheepID > 0 {
+		create = create.SetSheepID(sheepID)
+	}
+	t, err := create.Save(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create task: %w", err)
 	}
@@ -157,7 +162,7 @@ func CreateTask(prompt string, sheepID, projectID int) (*ent.Task, error) {
 var ErrDuplicateActiveTask = errors.New("issue already has an active (pending/running) task")
 
 // CreateTaskForIssue creates a pending task that is linked to an issue in the
-// SAME INSERT. The partial unique index on tasks.issue_tasks
+// SAME INSERT. sheepID 0 leaves the task unassigned, as in CreateTask. The partial unique index on tasks.issue_tasks
 // (WHERE status IN ('pending','running'), ent schema #627) makes the
 // hasActiveTask-check + insert atomic at the DB level: a concurrent enqueue
 // for the same issue loses the race and gets ErrDuplicateActiveTask instead of
@@ -170,8 +175,10 @@ func CreateTaskForIssue(prompt string, sheepID, projectID, issueID int) (*ent.Ta
 	create := client.Task.Create().
 		SetPrompt(prompt).
 		SetStatus(task.StatusPending).
-		SetSheepID(sheepID).
 		SetIssueID(issueID)
+	if sheepID > 0 {
+		create = create.SetSheepID(sheepID)
+	}
 	if projectID > 0 {
 		create = create.SetProjectID(projectID)
 	}
@@ -246,12 +253,15 @@ func CreateManagerTaskWithKind(prompt string, sheepID, priority int, kind string
 	return t, nil
 }
 
-// CreateFollowUpTask creates a continuation task produced by a context-overflow
-// handoff. It is given priority 1 so it runs ahead of ordinary pending tasks
-// (priority 0) — keeping the handoff chain A→A'→A” contiguous instead of being
-// pushed to the back of the FIFO queue. handoffDepth records how many times this
-// line of work has handed itself off (parent depth + 1), for loop detection and
-// alarms. projectID <= 0 creates a manager task (no project association).
+// CreateFollowUpTask creates the continuation of parentID produced by a
+// context-overflow or rate-limit handoff. It runs at priority 1 so the chain
+// A→A'→A” stays contiguous instead of going to the back of the FIFO queue,
+// inherits the parent's project, and records handoff_depth = parent depth + 1
+// for loop detection and alarms.
+//
+// The follow-up is not pinned to the parent's sheep: the processor assigns an
+// idle sheep that fits provider and model. A parent run by the manager
+// (목자) keeps the manager pin, because manager tasks have their own dispatch.
 //
 // model, when non-empty, is persisted as the per-task model override so the
 // follow-up runs on the same endpoint/model as the parent instead of falling
@@ -260,20 +270,30 @@ func CreateManagerTaskWithKind(prompt string, sheepID, priority int, kind string
 //
 // provider, when non-empty, is persisted as the per-task provider override
 // (#675). Rate-limit handoff follow-ups set it to the configured handoff
-// provider so the continuation runs there instead of on the sheep's own
-// provider. Context-overflow handoffs pass "" and keep the sheep's provider.
-func CreateFollowUpTask(prompt string, sheepID, projectID, handoffDepth int, model, provider string) (*ent.Task, error) {
+// provider so the continuation runs there.
+func CreateFollowUpTask(parentID int, prompt, model, provider string) (*ent.Task, error) {
 	ctx := context.Background()
 	client := db.Client()
+
+	parent, err := client.Task.Query().
+		Where(task.ID(parentID)).
+		WithSheep().
+		WithProject().
+		Only(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load parent task #%d: %w", parentID, err)
+	}
 
 	create := client.Task.Create().
 		SetPrompt(prompt).
 		SetStatus(task.StatusPending).
-		SetSheepID(sheepID).
 		SetPriority(1).
-		SetHandoffDepth(handoffDepth)
-	if projectID > 0 {
-		create = create.SetProjectID(projectID)
+		SetHandoffDepth(parent.HandoffDepth + 1)
+	if parent.Edges.Project != nil {
+		create = create.SetProjectID(parent.Edges.Project.ID)
+	}
+	if parent.Edges.Sheep != nil && names.IsManager(parent.Edges.Sheep.Name) {
+		create = create.SetSheepID(parent.Edges.Sheep.ID)
 	}
 	if model != "" {
 		create = create.SetModel(model)
@@ -287,6 +307,51 @@ func CreateFollowUpTask(prompt string, sheepID, projectID, handoffDepth int, mod
 		return nil, fmt.Errorf("failed to create follow-up task: %w", err)
 	}
 
+	return t, nil
+}
+
+// CreateRetryTask enqueues a fresh copy of a failed or stopped task. orig must
+// be loaded with its sheep, project and issue edges (GetTask does that). The
+// copy keeps the prompt, project, issue link, priority, shepherd kind, and the
+// task-level provider and model, but not the sheep: the processor assigns an
+// idle sheep again. Tasks of the manager (목자) stay pinned to it.
+//
+// The issue link is set in the same INSERT, so a copy for an issue that already
+// has a pending or running task fails with ErrDuplicateActiveTask (#627).
+func CreateRetryTask(orig *ent.Task) (*ent.Task, error) {
+	ctx := context.Background()
+	client := db.Client()
+
+	create := client.Task.Create().
+		SetPrompt(orig.Prompt).
+		SetStatus(task.StatusPending).
+		SetPriority(orig.Priority)
+	if orig.Model != "" {
+		create = create.SetModel(orig.Model)
+	}
+	if orig.ProviderOverride != "" {
+		create = create.SetProviderOverride(orig.ProviderOverride)
+	}
+	if orig.ShepherdKind != "" {
+		create = create.SetShepherdKind(orig.ShepherdKind)
+	}
+	if orig.Edges.Project != nil {
+		create = create.SetProjectID(orig.Edges.Project.ID)
+	}
+	if orig.Edges.Issue != nil {
+		create = create.SetIssueID(orig.Edges.Issue.ID)
+	}
+	if orig.Edges.Sheep != nil && names.IsManager(orig.Edges.Sheep.Name) {
+		create = create.SetSheepID(orig.Edges.Sheep.ID)
+	}
+
+	t, err := create.Save(ctx)
+	if err != nil {
+		if isIssueActiveUniqueViolation(err) {
+			return nil, fmt.Errorf("%w: issue #%d", ErrDuplicateActiveTask, orig.Edges.Issue.ID)
+		}
+		return nil, fmt.Errorf("failed to create retry task: %w", err)
+	}
 	return t, nil
 }
 
@@ -523,30 +588,71 @@ func ShepherdTodayStats() (int, float64, error) {
 	return rows[0].Count, rows[0].Cost, nil
 }
 
-// GetPendingTaskBySheep returns the next pending task for the given sheep.
-// Higher priority first, then oldest-created (FIFO) within the same priority —
-// so a handoff follow-up (priority 1) runs before queued ordinary tasks.
-func GetPendingTaskBySheep(sheepID int) (*ent.Task, error) {
+// ListPendingProjectTasks returns the pending tasks the ordinary dispatcher
+// handles, in dispatch order: higher priority first, then oldest-created
+// (FIFO) within the same priority, so a handoff follow-up (priority 1) runs
+// before queued ordinary tasks. Manager (목자) work is left out: tasks with a
+// shepherd_kind and tasks pinned to the manager go through dispatchShepherd.
+// Tasks without a project are left out too; they have no directory to run in.
+func ListPendingProjectTasks() ([]*ent.Task, error) {
 	ctx := context.Background()
 	client := db.Client()
 
-	t, err := client.Task.Query().
+	tasks, err := client.Task.Query().
 		Where(
 			task.StatusEQ(task.StatusPending),
-			task.HasSheepWith(sheep.ID(sheepID)),
+			task.HasProject(),
+			task.Or(task.ShepherdKindIsNil(), task.ShepherdKindEQ("")),
+			task.Not(task.HasSheepWith(sheep.Name(names.ManagerName))),
 		).
 		WithSheep().
 		WithProject().
-		Order(ent.Desc(task.FieldPriority), ent.Asc(task.FieldCreatedAt)).
-		First(ctx)
+		WithIssue().
+		Order(ent.Desc(task.FieldPriority), ent.Asc(task.FieldCreatedAt), ent.Asc(task.FieldID)).
+		All(ctx)
 	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, nil // No pending tasks
-		}
-		return nil, fmt.Errorf("failed to query task: %w", err)
+		return nil, fmt.Errorf("failed to query pending tasks: %w", err)
 	}
+	return tasks, nil
+}
 
-	return t, nil
+// AssignTask records the sheep the dispatcher picked for a pending task, and
+// the model the run uses when it differs from the task row (it may come from
+// the issue, the project, or the sheep). Persisting the model keeps the
+// concurrency-group count of the running task equal to the group the
+// dispatcher checked. Returns false when the task is no longer pending.
+func AssignTask(taskID, sheepID int, model string) (bool, error) {
+	ctx := context.Background()
+	update := db.Client().Task.Update().
+		Where(task.ID(taskID), task.StatusEQ(task.StatusPending)).
+		SetSheepID(sheepID)
+	if model != "" {
+		update = update.SetModel(model)
+	}
+	n, err := update.Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("failed to assign task #%d: %w", taskID, err)
+	}
+	return n > 0, nil
+}
+
+// LastProjectSheep returns the name of the sheep that started the most recent
+// task of the project, or "" when no task of the project has run yet.
+func LastProjectSheep(projectID int) string {
+	ctx := context.Background()
+	t, err := db.Client().Task.Query().
+		Where(
+			task.HasProjectWith(project.ID(projectID)),
+			task.StartedAtNotNil(),
+			task.HasSheep(),
+		).
+		WithSheep(func(q *ent.SheepQuery) { q.Select(sheep.FieldName) }).
+		Order(ent.Desc(task.FieldStartedAt), ent.Desc(task.FieldID)).
+		First(ctx)
+	if err != nil || t.Edges.Sheep == nil {
+		return ""
+	}
+	return t.Edges.Sheep.Name
 }
 
 // GetPendingShepherdTaskBySheep returns the next pending manager (목자) task
@@ -595,15 +701,15 @@ func GetPendingShepherdTaskBySheep(sheepID int) (*ent.Task, error) {
 	return t, nil
 }
 
-// CountPendingTasksBySheep returns the number of pending tasks for the given sheep.
-func CountPendingTasksBySheep(sheepID int) (int, error) {
+// CountPendingTasksByProject returns the number of pending tasks of a project.
+func CountPendingTasksByProject(projectID int) (int, error) {
 	ctx := context.Background()
 	client := db.Client()
 
 	count, err := client.Task.Query().
 		Where(
 			task.StatusEQ(task.StatusPending),
-			task.HasSheepWith(sheep.ID(sheepID)),
+			task.HasProjectWith(project.ID(projectID)),
 		).
 		Count(ctx)
 	if err != nil {
@@ -1033,26 +1139,39 @@ func CountByStatus() (map[task.Status]int, error) {
 	return result, nil
 }
 
-// CountRunningByGroup returns the number of running tasks grouped by their
-// canonical (provider+model) concurrency-group key (see groupKey). The model is
-// taken from each task's persisted per-task override, falling back to the global
-// per-provider default — so several local OpenCode systems are counted as
-// distinct groups. Tasks without a sheep edge are skipped. Used by the processor
-// to enforce per-group concurrency limits in addition to the global ceiling.
-func CountRunningByGroup() (map[string]int, error) {
+// runningLoad is what the running tasks occupy, read once per dispatch tick.
+type runningLoad struct {
+	// byGroup counts running tasks per (provider+model) concurrency-group key
+	// (see groupKey).
+	byGroup map[string]int
+	// projects holds the IDs of projects that have a running task.
+	projects map[int]bool
+}
+
+// loadRunning reads the running tasks for the dispatcher's gates. A task's
+// group comes from its provider override or its sheep's provider, and its
+// model column, which the dispatcher fills with the model it assigned
+// (AssignTask). So a running task counts against the same group the
+// dispatcher checked when it started the task. Tasks without a sheep edge are
+// not counted in any group.
+func loadRunning() (runningLoad, error) {
 	ctx := context.Background()
 	client := db.Client()
 
 	tasks, err := client.Task.Query().
 		Where(task.StatusEQ(task.StatusRunning)).
 		WithSheep().
+		WithProject(func(q *ent.ProjectQuery) { q.Select(project.FieldID) }).
 		All(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to count running tasks by group: %w", err)
+		return runningLoad{}, fmt.Errorf("failed to read running tasks: %w", err)
 	}
 
-	result := make(map[string]int)
+	load := runningLoad{byGroup: make(map[string]int), projects: make(map[int]bool)}
 	for _, t := range tasks {
+		if t.Edges.Project != nil {
+			load.projects[t.Edges.Project.ID] = true
+		}
 		if t.Edges.Sheep == nil {
 			continue
 		}
@@ -1062,9 +1181,9 @@ func CountRunningByGroup() (map[string]int, error) {
 		if t.ProviderOverride != "" {
 			provider = t.ProviderOverride
 		}
-		result[groupKey(provider, t.Model)]++
+		load.byGroup[groupKey(provider, t.Model)]++
 	}
-	return result, nil
+	return load, nil
 }
 
 // StatusToKorean converts task status to a display string.

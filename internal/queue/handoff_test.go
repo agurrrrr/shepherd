@@ -7,9 +7,7 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/ent/issue"
-	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/i18n"
 	"github.com/agurrrrr/shepherd/internal/worker"
@@ -191,10 +189,14 @@ func TestTryRateLimitHandoff_CreatesFollowUpAndCompletesParent(t *testing.T) {
 	s := client.Sheep.Create().SetName("hamzzi").SaveX(ctx)
 	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SetProjectID(proj.ID).SaveX(ctx)
 
+	// The handoff target needs a sheep of its own.
+	client.Sheep.Create().SetName("grokky").SetProvider("grok").SaveX(ctx)
+
 	parent := client.Task.Create().
 		SetPrompt("do the thing").
 		SetStatus(task.StatusRunning).
 		SetSheepID(s.ID).
+		SetProjectID(proj.ID).
 		SaveX(ctx)
 
 	setupHandoffConfig(t, "grok", "grok-4.5")
@@ -231,16 +233,19 @@ func TestTryRateLimitHandoff_CreatesFollowUpAndCompletesParent(t *testing.T) {
 		t.Errorf("parent output missing handoff notice: %q", joined)
 	}
 
-	// Exactly one follow-up, priority 1, with provider+model overrides and depth 1.
-	followUps := client.Task.Query().Where(task.HasSheepWith(sheep.Name("hamzzi"))).AllX(ctx)
-	var fu *ent.Task
-	for _, c := range followUps {
-		if c.ID != parent.ID {
-			fu = c
-		}
+	// Exactly one follow-up, priority 1, with provider+model overrides and
+	// depth 1. It keeps the parent's project and is not pinned to the parent's
+	// sheep, so a grok sheep can run it.
+	followUps := client.Task.Query().Where(task.IDNEQ(parent.ID)).WithSheep().WithProject().AllX(ctx)
+	if len(followUps) != 1 {
+		t.Fatalf("follow-ups = %d, want 1", len(followUps))
 	}
-	if fu == nil {
-		t.Fatal("no follow-up task created")
+	fu := followUps[0]
+	if fu.Edges.Sheep != nil {
+		t.Errorf("follow-up pinned to %q, want no sheep", fu.Edges.Sheep.Name)
+	}
+	if fu.Edges.Project == nil || fu.Edges.Project.ID != proj.ID {
+		t.Errorf("follow-up project = %+v, want demo", fu.Edges.Project)
 	}
 	if fu.Priority != 1 {
 		t.Errorf("follow-up priority = %d, want 1", fu.Priority)
@@ -301,6 +306,8 @@ func TestTryRateLimitHandoff_InheritsIssue(t *testing.T) {
 	s := client.Sheep.Create().SetName("hamzzi").SaveX(ctx)
 	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SetProjectID(proj.ID).SaveX(ctx)
 
+	client.Sheep.Create().SetName("embie").SetProvider("embedded").SaveX(ctx)
+
 	iss := client.Issue.Create().SetTitle("work item").SetProjectID(proj.ID).SaveX(ctx)
 	parent := client.Task.Create().
 		SetPrompt("x").
@@ -334,5 +341,33 @@ func TestTryRateLimitHandoff_InheritsIssue(t *testing.T) {
 	if followUps[0].ProviderOverride != "embedded" || followUps[0].Model != "ep-1" {
 		t.Errorf("follow-up overrides = (%q,%q), want (embedded,ep-1)",
 			followUps[0].ProviderOverride, followUps[0].Model)
+	}
+}
+
+// A handoff target without any sheep is treated like a disabled target: the
+// follow-up could never be dispatched, so the task keeps the backoff retry.
+func TestTryRateLimitHandoff_SkipsWhenTargetHasNoSheep(t *testing.T) {
+	client := withTestDB(t)
+	ctx := context.Background()
+	proj := client.Project.Create().SetName("demo").SetPath("/tmp/demo").SaveX(ctx)
+	s := client.Sheep.Create().SetName("hamzzi").SaveX(ctx)
+	client.Sheep.UpdateOneID(s.ID).SetProvider("claude").SetProjectID(proj.ID).SaveX(ctx)
+	parent := client.Task.Create().SetPrompt("x").SetStatus(task.StatusRunning).
+		SetSheepID(s.ID).SetProjectID(proj.ID).SaveX(ctx)
+
+	setupHandoffConfig(t, "grok", "")
+
+	var outputLines []string
+	coalescer := worker.NewLineCoalescer(func(line string) { outputLines = append(outputLines, line) })
+	p := &Processor{}
+
+	if p.tryRateLimitHandoff("hamzzi", "demo", parent.ID, "x", outputLines, coalescer, "") {
+		t.Fatal("a target provider without sheep must fall back to retry")
+	}
+	if got := client.Task.GetX(ctx, parent.ID).Status; got != task.StatusRunning {
+		t.Errorf("parent must stay running for the retry loop, got %s", got)
+	}
+	if n := client.Task.Query().CountX(ctx); n != 1 {
+		t.Errorf("no follow-up should be created, found %d task(s)", n)
 	}
 }

@@ -138,7 +138,7 @@ func (f ListFilter) scopePredicate() predicate.Issue {
 type ExecuteInput struct {
 	Project   string
 	IssueID   int
-	SheepName string // optional; falls back to project-assigned sheep
+	SheepName string // optional; pins the tasks to this sheep. Empty lets the processor assign one
 	Model     string // optional per-task model override
 
 	// Watch marks the enqueued issues (and every cascaded child) as shepherd-
@@ -153,10 +153,10 @@ type ExecuteInput struct {
 // When the issue has incomplete children, those are enqueued first (FIFO),
 // then the parent. TaskID / IssueID refer to the primary (requested) issue.
 type ExecuteResult struct {
-	TaskID    int   // primary issue's task (last enqueued when cascading)
-	TaskIDs   []int // all task IDs in enqueue order (children… then primary)
-	IssueIDs  []int // corresponding issue IDs in the same order
-	SheepName string
+	TaskID    int    // primary issue's task (last enqueued when cascading)
+	TaskIDs   []int  // all task IDs in enqueue order (children… then primary)
+	IssueIDs  []int  // corresponding issue IDs in the same order
+	SheepName string // pinned sheep, or "" when the processor assigns one
 	IssueID   int
 }
 
@@ -602,13 +602,18 @@ func Execute(in ExecuteInput) (*ExecuteResult, error) {
 	ctx := context.Background()
 	client := db.Client()
 
-	// Resolve sheep once for the whole cascade.
-	sheep, sheepName, err := resolveSheep(ctx, client, in, iss)
-	if err != nil {
-		return nil, err
-	}
-	if !config.IsProviderEnabled(string(sheep.Provider)) {
-		return nil, fmt.Errorf("provider %q is disabled in settings", sheep.Provider)
+	// An explicit sheep pins the whole cascade. Without one the processor
+	// assigns a sheep per task from the issue's and project's provider.
+	sheepID := 0
+	if in.SheepName != "" {
+		sheep, err := worker.Get(in.SheepName)
+		if err != nil {
+			return nil, fmt.Errorf("sheep not found: %w", err)
+		}
+		if !config.IsProviderEnabled(string(sheep.Provider)) {
+			return nil, fmt.Errorf("provider %q is disabled in settings", sheep.Provider)
+		}
+		sheepID = sheep.ID
 	}
 
 	projectID, err := resolveProjectID(ctx, client, in.Project, iss)
@@ -639,7 +644,7 @@ func Execute(in ExecuteInput) (*ExecuteResult, error) {
 	toEnqueue = append(toEnqueue, iss)
 
 	result := &ExecuteResult{
-		SheepName: sheepName,
+		SheepName: in.SheepName,
 		IssueID:   iss.ID,
 		TaskIDs:   make([]int, 0, len(toEnqueue)),
 		IssueIDs:  make([]int, 0, len(toEnqueue)),
@@ -668,7 +673,7 @@ func Execute(in ExecuteInput) (*ExecuteResult, error) {
 		}
 
 		// Children from Edges.Children may lack Project; use cascade projectID/sheep.
-		taskID, err := enqueueOne(ctx, client, target, sheep, projectID, in.Model)
+		taskID, err := enqueueOne(ctx, client, target, sheepID, projectID, in.Model)
 		if err != nil {
 			if errors.Is(err, queue.ErrDuplicateActiveTask) {
 				// Lost the race to a concurrent enqueue — the issue is queued.
@@ -797,7 +802,7 @@ func ChildrenChecklist(iss *ent.Issue) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-func enqueueOne(ctx context.Context, client *ent.Client, iss *ent.Issue, sheep *ent.Sheep, projectID int, model string) (int, error) {
+func enqueueOne(ctx context.Context, client *ent.Client, iss *ent.Issue, sheepID, projectID int, model string) (int, error) {
 	typeLabel := map[string]string{
 		"design":  "설계",
 		"feature": "기능",
@@ -821,7 +826,7 @@ func enqueueOne(ctx context.Context, client *ent.Client, iss *ent.Issue, sheep *
 		iss.ID, iss.Title, typeLabel, body, iss.Goal,
 	)
 
-	t, err := queue.CreateTaskForIssue(prompt, sheep.ID, projectID, iss.ID)
+	t, err := queue.CreateTaskForIssue(prompt, sheepID, projectID, iss.ID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to create task: %w", err)
 	}
@@ -843,31 +848,6 @@ func enqueueOne(ctx context.Context, client *ent.Client, iss *ent.Issue, sheep *
 	}
 
 	return t.ID, nil
-}
-
-func resolveSheep(ctx context.Context, client *ent.Client, in ExecuteInput, iss *ent.Issue) (*ent.Sheep, string, error) {
-	var sheep *ent.Sheep
-	var err error
-	sheepName := in.SheepName
-	if sheepName != "" {
-		sheep, err = worker.Get(sheepName)
-		if err != nil {
-			return nil, "", fmt.Errorf("sheep not found: %w", err)
-		}
-		return sheep, sheepName, nil
-	}
-	if iss.Edges.Project != nil && iss.Edges.Project.Edges.Sheep != nil {
-		sheep = iss.Edges.Project.Edges.Sheep
-		return sheep, sheep.Name, nil
-	}
-	proj, perr := client.Project.Query().
-		Where(entProject.Name(in.Project)).
-		WithSheep().
-		Only(ctx)
-	if perr == nil && proj.Edges.Sheep != nil {
-		return proj.Edges.Sheep, proj.Edges.Sheep.Name, nil
-	}
-	return nil, "", fmt.Errorf("sheep is required: pass --sheep or assign a sheep to project %q", in.Project)
 }
 
 func resolveProjectID(ctx context.Context, client *ent.Client, projectName string, iss *ent.Issue) (int, error) {

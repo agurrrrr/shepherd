@@ -72,7 +72,7 @@
 |------|------|
 | `internal/embedded/types.go` | `estimateTextTokens`, `trimMessages`, `ExecuteOptions.ShouldHandoff/EnqueueFollowUp` |
 | `internal/embedded/loop.go` | 트리밍/핸드오프 분기, `attemptHandoff`, 빈-응답 루프 감지 |
-| `internal/server/server.go` | `initEmbeddedExecutor`에서 콜백 와이어링 (`worker.Get` + `queue.CountPendingTasksBySheep` / `queue.CreateTask`) |
+| `internal/server/server.go` | `initEmbeddedExecutor`에서 콜백 와이어링 (`queue.CreateFollowUpTask`) |
 
 콜백 구조인 이유: `embedded` 패키지가 `queue`를 직접 import하면 사이클이 생기므로
 (`mcp → queue → worker → mcp`), 큐 접근은 server 레이어에서 주입한다.

@@ -73,33 +73,33 @@ func handleTaskStart(args map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	// 양 조회: sheep_name이 없으면 프로젝트에 할당된 양을 자동 사용
-	if sheepName == "" {
-		if proj.Edges.Sheep == nil {
-			return "", fmt.Errorf("프로젝트 '%s'에 할당된 양이 없습니다. sheep_name을 지정해주세요", projectName)
+	// sheep_name이 있으면 그 양만 실행한다. 없으면 processor가 조건에 맞는
+	// 쉬는 양을 골라 배정한다.
+	sheepID := 0
+	assignee := "자동 배정"
+	if sheepName != "" {
+		sheep, err := worker.Get(sheepName)
+		if err != nil {
+			return "", err
 		}
-		sheepName = proj.Edges.Sheep.Name
-	}
-
-	sheep, err := worker.Get(sheepName)
-	if err != nil {
-		return "", err
+		sheepID = sheep.ID
+		assignee = sheepName
 	}
 
 	// 작업 생성 (pending 상태로 큐에 추가)
 	// StartTask를 호출하지 않음 - Processor가 pending 작업을 찾아서 실행함
-	task, err := queue.CreateTask(prompt, sheep.ID, proj.ID)
+	task, err := queue.CreateTask(prompt, sheepID, proj.ID)
 	if err != nil {
 		return "", err
 	}
 
 	// 대기중인 작업 수 확인
-	pendingCount, _ := queue.CountPendingTasksBySheep(sheep.ID)
+	pendingCount, _ := queue.CountPendingTasksByProject(proj.ID)
 
 	if pendingCount > 1 {
-		return fmt.Sprintf("작업 #%d 대기열에 추가됨 (양: %s, 프로젝트: %s, 대기: %d개)", task.ID, sheepName, projectName, pendingCount), nil
+		return fmt.Sprintf("작업 #%d 대기열에 추가됨 (양: %s, 프로젝트: %s, 대기: %d개)", task.ID, assignee, projectName, pendingCount), nil
 	}
-	return fmt.Sprintf("작업 #%d 큐에 추가됨 (양: %s, 프로젝트: %s)", task.ID, sheepName, projectName), nil
+	return fmt.Sprintf("작업 #%d 큐에 추가됨 (양: %s, 프로젝트: %s)", task.ID, assignee, projectName), nil
 }
 
 // Completion notifiers, run in a goroutine after the DB write. Package vars

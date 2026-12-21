@@ -1041,29 +1041,24 @@ func initEmbeddedExecutor(mcpServer *mcp.Server) {
 				return taskHandoffDepth(opts.TaskID) < maxHandoffChain
 			},
 			EnqueueFollowUp: func(followUpPrompt string) error {
-				s, serr := worker.Get(sheepName)
-				if serr != nil {
-					return serr
-				}
-				depth := taskHandoffDepth(opts.TaskID) + 1
-				projectID := 0
-				projectName := ""
-				if s.Edges.Project != nil {
-					projectID = s.Edges.Project.ID
-					projectName = s.Edges.Project.Name
-				}
 				// Inherit the parent run's endpoint/model. Without this the
 				// follow-up has an empty task.Model and the processor falls
 				// back to the globally active embedded endpoint — which is
 				// often a different (usually smaller) default than the one
-				// that produced this handoff.
+				// that produced this handoff. The provider stays embedded:
+				// the model is an endpoint ID that only embedded understands.
 				model := queue.ResolveFollowUpModel(opts.Model, ep.ID)
-				if _, err := queue.CreateFollowUpTask(followUpPrompt, s.ID, projectID, depth, model, ""); err != nil {
+				followUp, err := queue.CreateFollowUpTask(opts.TaskID, followUpPrompt, model, "embedded")
+				if err != nil {
 					return err
 				}
 				// A deep chain means the model keeps exhausting its context
 				// without finishing — alert a human so they can step in.
-				if depth >= handoffAlarmDepth {
+				if depth := followUp.HandoffDepth; depth >= handoffAlarmDepth {
+					projectName := ""
+					if parent, perr := queue.GetTask(opts.TaskID); perr == nil && parent.Edges.Project != nil {
+						projectName = parent.Edges.Project.Name
+					}
 					go discord.NewTaskNotifier().SendHandoffDepthAlert(sheepName, projectName, depth)
 				}
 				return nil
@@ -1321,7 +1316,7 @@ func initMagiExecutor(mcpServer *mcp.Server) {
 		mcpGuide := buildMCPGuide(proposerMCPDefs, projectName, external.status)
 
 		// 5e. Build the system prompt with MAGI identity + permitted tools.
-		baseSystem := worker.BuildSystemPromptForMagi(sheepName, projectPath, mcpGuide)
+		baseSystem := worker.BuildSystemPromptForMagi(sheepName, projectPath, mcpGuide, opts.TaskID)
 
 		// 5f. Build the MCP dispatcher (same pattern as initEmbeddedExecutor).
 		mcpDispatch := func(name string, args map[string]interface{}) (resultText string, images []embedded.MCPImage, err error) {

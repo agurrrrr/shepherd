@@ -42,7 +42,7 @@ func TestManagerContextEntersEveryBuilder(t *testing.T) {
 	viper.Set("wiki_enabled", false)
 
 	embedded := BuildSystemPromptForEmbedded(names.ManagerName, "/home/user/code", "guide", 0)
-	magi := BuildSystemPromptForMagi(names.ManagerName, "/home/user/code", "guide")
+	magi := BuildSystemPromptForMagi(names.ManagerName, "/home/user/code", "guide", 0)
 
 	cases := map[string]string{
 		"claude streaming": buildSystemContext(names.ManagerName, "p", 0),
@@ -94,7 +94,7 @@ func TestOrdinarySheepPromptsUnchanged(t *testing.T) {
 		"pi":               buildPromptWithContextUsing("양순이", "p", "custom_prompt_pi", 0),
 		"grok":             buildPromptWithContextUsing("양순이", "p", "custom_prompt_grok", 0),
 		"embedded":         BuildSystemPromptForEmbedded("양순이", "/ws/bori", "guide", 0),
-		"magi":             BuildSystemPromptForMagi("양순이", "/ws/bori", "guide"),
+		"magi":             BuildSystemPromptForMagi("양순이", "/ws/bori", "guide", 0),
 	}
 
 	for name, s := range out {
@@ -149,7 +149,7 @@ func TestManagerGetsGlobalSkillsSummaryOnly(t *testing.T) {
 	client.Sheep.Create().SetName(names.ManagerName).SaveX(ctx)
 	client.Sheep.Create().SetName("양순이").SetProject(p).SaveX(ctx)
 
-	mgr := skillsSummaryFor(names.ManagerName)
+	mgr := skillsSummaryFor(names.ManagerName, 0)
 	if !strings.Contains(mgr, "global-notify") {
 		t.Errorf("manager must see enabled global skills:\n%s", mgr)
 	}
@@ -157,7 +157,7 @@ func TestManagerGetsGlobalSkillsSummaryOnly(t *testing.T) {
 		t.Errorf("manager must not see project-scoped skills:\n%s", mgr)
 	}
 
-	sheep := skillsSummaryFor("양순이")
+	sheep := skillsSummaryFor("양순이", 0)
 	if !strings.Contains(sheep, "global-notify") || !strings.Contains(sheep, "bori-only") {
 		t.Errorf("ordinary sheep keeps global + own project skills:\n%s", sheep)
 	}
@@ -166,13 +166,13 @@ func TestManagerGetsGlobalSkillsSummaryOnly(t *testing.T) {
 	disabled := client.Skill.Create().SetName("sleepy").SetDescription("off").
 		SetContent("# off").SetScope(skill.ScopeGlobal).SetEnabled(false).SaveX(ctx)
 	_ = disabled
-	if strings.Contains(skillsSummaryFor(names.ManagerName), "sleepy") {
+	if strings.Contains(skillsSummaryFor(names.ManagerName, 0), "sleepy") {
 		t.Error("disabled global skill must not appear")
 	}
 
 	// getProjectSkillsSummary still returns "" for the manager (no project) —
 	// skillsSummaryFor is what adds the global fallback.
-	if got := getProjectSkillsSummary(names.ManagerName); got != "" {
+	if got := getProjectSkillsSummary(names.ManagerName, 0); got != "" {
 		t.Errorf("manager has no project skills, got %q", got)
 	}
 }
