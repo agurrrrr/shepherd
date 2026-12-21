@@ -30,6 +30,8 @@ const (
 	FieldDefaultModel = "default_model"
 	// FieldHidden holds the string denoting the hidden field in the database.
 	FieldHidden = "hidden"
+	// FieldParallelism holds the string denoting the parallelism field in the database.
+	FieldParallelism = "parallelism"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// FieldUpdatedAt holds the string denoting the updated_at field in the database.
@@ -112,6 +114,7 @@ var Columns = []string{
 	FieldDefaultProvider,
 	FieldDefaultModel,
 	FieldHidden,
+	FieldParallelism,
 	FieldCreatedAt,
 	FieldUpdatedAt,
 }
@@ -133,6 +136,10 @@ var (
 	PathValidator func(string) error
 	// DefaultHidden holds the default value on creation for the "hidden" field.
 	DefaultHidden bool
+	// DefaultParallelism holds the default value on creation for the "parallelism" field.
+	DefaultParallelism int
+	// ParallelismValidator is a validator for the "parallelism" field. It is called by the builders before save.
+	ParallelismValidator func(int) error
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
 	// DefaultUpdatedAt holds the default value on creation for the "updated_at" field.
@@ -182,6 +189,11 @@ func ByDefaultModel(opts ...sql.OrderTermOption) OrderOption {
 // ByHidden orders the results by the hidden field.
 func ByHidden(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldHidden, opts...).ToFunc()
+}
+
+// ByParallelism orders the results by the parallelism field.
+func ByParallelism(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldParallelism, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

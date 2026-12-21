@@ -34,6 +34,8 @@ type Project struct {
 	DefaultModel string `json:"default_model,omitempty"`
 	// 숨김 처리 여부 — 사이드바 목록에서 제외된다 (프로젝트 자체는 그대로 동작)
 	Hidden bool `json:"hidden,omitempty"`
+	// 프로젝트 병렬 작업 수. 1=모든 작업을 프로젝트 폴더에서 직렬 실행, 2 이상=모든 작업을 대화별 git worktree에서 실행하고 성공하면 프로젝트 폴더로 자동 병합
+	Parallelism int `json:"parallelism,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// UpdatedAt holds the value of the "updated_at" field.
@@ -137,7 +139,7 @@ func (*Project) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case project.FieldHidden:
 			values[i] = new(sql.NullBool)
-		case project.FieldID:
+		case project.FieldID, project.FieldParallelism:
 			values[i] = new(sql.NullInt64)
 		case project.FieldName, project.FieldPath, project.FieldDescription, project.FieldRepoURL, project.FieldDefaultProvider, project.FieldDefaultModel:
 			values[i] = new(sql.NullString)
@@ -213,6 +215,12 @@ func (_m *Project) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field hidden", values[i])
 			} else if value.Valid {
 				_m.Hidden = value.Bool
+			}
+		case project.FieldParallelism:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field parallelism", values[i])
+			} else if value.Valid {
+				_m.Parallelism = int(value.Int64)
 			}
 		case project.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -320,6 +328,9 @@ func (_m *Project) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("hidden=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Hidden))
+	builder.WriteString(", ")
+	builder.WriteString("parallelism=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Parallelism))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

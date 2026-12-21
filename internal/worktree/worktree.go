@@ -237,6 +237,63 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 	return worktreeResult(target, prefix, branch, true), nil
 }
 
+// Find returns the managed worktree for key without creating it. A missing
+// worktree is reported as ErrWorktreeNotFound.
+func (m Manager) Find(ctx context.Context, projectDir, key string) (Worktree, error) {
+	root, err := m.root()
+	if err != nil {
+		return Worktree{}, err
+	}
+	if err := validateKey(key); err != nil {
+		return Worktree{}, err
+	}
+	if projectDir == "" {
+		return Worktree{}, errors.New("worktree: project directory is required")
+	}
+	top, prefix, err := checkpoint.Probe(ctx, projectDir)
+	if err != nil {
+		return Worktree{}, err
+	}
+	common, err := checkpoint.CommonGitDir(ctx, top)
+	if err != nil {
+		return Worktree{}, err
+	}
+	unlock := checkpoint.LockRepo(common)
+	defer unlock()
+
+	entries, err := listWorktrees(ctx, top)
+	if err != nil {
+		return Worktree{}, err
+	}
+	branch := branchPrefix + key
+	for _, e := range entries {
+		if e.Branch != branch {
+			continue
+		}
+		if _, entryKey, ok := managedLayout(root, e); !ok || entryKey != key {
+			continue
+		}
+		if e.Prunable || !pathIsDir(e.Path) {
+			return Worktree{}, fmt.Errorf("%w: %s", ErrWorktreeNotFound, e.Path)
+		}
+		return worktreeResult(e.Path, prefix, branch, false), nil
+	}
+	return Worktree{}, fmt.Errorf("%w: %s", ErrWorktreeNotFound, key)
+}
+
+// Dirty reports whether the managed worktree for key holds uncommitted or
+// untracked changes in its run folder. A missing worktree is not dirty.
+func (m Manager) Dirty(ctx context.Context, projectDir, key string) (bool, error) {
+	wt, err := m.Find(ctx, projectDir, key)
+	if errors.Is(err, ErrWorktreeNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return worktreeDirty(ctx, wt.WorkDir)
+}
+
 // List returns the shepherd-managed worktrees of projectDir's repository.
 // Worktrees and branches created by users are not included.
 func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error) {

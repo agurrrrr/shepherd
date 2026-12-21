@@ -1120,25 +1120,33 @@ type runningLoad struct {
 	// byGroup counts running tasks per (provider+model) concurrency-group key
 	// (see groupKey).
 	byGroup map[string]int
-	// projects holds the IDs of projects that have a running task.
-	projects map[int]bool
+	// projectCount counts running tasks per project.
+	projectCount map[int]int
+	// parallelism holds each project's parallelism, at least 1.
+	parallelism map[int]int
 	// threads holds the IDs of threads that have a running task.
 	threads map[int]bool
 }
 
-// busy reports whether t has to wait: its project or its thread already runs
-// a task.
+// busy reports whether t has to wait: its project already runs as many tasks
+// as its parallelism allows, or its thread already runs a task.
 func (l runningLoad) busy(t *ent.Task) bool {
-	if t.Edges.Project != nil && l.projects[t.Edges.Project.ID] {
-		return true
+	if pr := t.Edges.Project; pr != nil {
+		limit := l.parallelism[pr.ID]
+		if limit < 1 {
+			limit = 1
+		}
+		if l.projectCount[pr.ID] >= limit {
+			return true
+		}
 	}
 	return t.Edges.Thread != nil && l.threads[t.Edges.Thread.ID]
 }
 
-// occupy marks the project and thread of t busy.
+// occupy marks a running task of t against its project and thread.
 func (l runningLoad) occupy(t *ent.Task) {
 	if t.Edges.Project != nil {
-		l.projects[t.Edges.Project.ID] = true
+		l.projectCount[t.Edges.Project.ID]++
 	}
 	if t.Edges.Thread != nil {
 		l.threads[t.Edges.Thread.ID] = true
@@ -1150,7 +1158,8 @@ func (l runningLoad) occupy(t *ent.Task) {
 // model column, which the dispatcher fills with the model it assigned
 // (AssignTask). So a running task counts against the same group the
 // dispatcher checked when it started the task. Tasks without a sheep edge are
-// not counted in any group.
+// not counted in any group. Each project's parallelism is read with them so
+// the project gate compares against the configured limit.
 func loadRunning() (runningLoad, error) {
 	ctx := context.Background()
 	client := db.Client()
@@ -1165,7 +1174,21 @@ func loadRunning() (runningLoad, error) {
 		return runningLoad{}, fmt.Errorf("failed to read running tasks: %w", err)
 	}
 
-	load := runningLoad{byGroup: make(map[string]int), projects: make(map[int]bool), threads: make(map[int]bool)}
+	projects, err := client.Project.Query().All(ctx)
+	if err != nil {
+		return runningLoad{}, fmt.Errorf("failed to read project parallelism: %w", err)
+	}
+	parallelism := make(map[int]int, len(projects))
+	for _, p := range projects {
+		parallelism[p.ID] = p.Parallelism
+	}
+
+	load := runningLoad{
+		byGroup:      make(map[string]int),
+		projectCount: make(map[int]int),
+		parallelism:  parallelism,
+		threads:      make(map[int]bool),
+	}
 	for _, t := range tasks {
 		load.occupy(t)
 		if t.Edges.Sheep == nil {
@@ -1252,6 +1275,9 @@ func RecoverStuckTasks() (int, error) {
 		runningCount++
 	}
 	syncIssuesFailedForTasks(recoveredIDs)
+	// The daemon died before the task could merge its worktree: leave every
+	// recovered thread whose worktree still holds changes pending (#18).
+	markThreadsPendingForRecoveredWorktrees(ctx, recoveredIDs)
 
 	return runningCount, nil
 }

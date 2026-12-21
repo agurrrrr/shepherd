@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/agurrrrr/shepherd/ent"
@@ -52,6 +53,9 @@ func Revert(ctx context.Context, t *ent.Task, dryRun bool) (*Result, error) {
 	}
 	if t.CheckpointDir == "" || t.CheckpointStart == "" || t.CheckpointEnd == "" {
 		return nil, &Error{Status: 400, Message: i18n.T().Revert.NoCheckpoint}
+	}
+	if err := rejectWorktreeTask(ctx, t); err != nil {
+		return nil, err
 	}
 	if !checkpoint.CommitExists(ctx, t.CheckpointDir, t.CheckpointStart) ||
 		!checkpoint.CommitExists(ctx, t.CheckpointDir, t.CheckpointEnd) {
@@ -119,6 +123,9 @@ func Undo(ctx context.Context, t *ent.Task) (*Result, error) {
 	if t.RevertPre == "" || t.CheckpointDir == "" {
 		return nil, &Error{Status: 400, Message: i18n.T().Revert.MissingRevertSnapshot}
 	}
+	if err := rejectWorktreeTask(ctx, t); err != nil {
+		return nil, err
+	}
 	if !checkpoint.CommitExists(ctx, t.CheckpointDir, t.RevertPre) {
 		return nil, &Error{Status: 400, Message: i18n.T().Revert.RevertSnapshotPruned}
 	}
@@ -159,6 +166,36 @@ func Undo(ctx context.Context, t *ent.Task) (*Result, error) {
 		result.Post = tr.Post.Commit
 	}
 	return result, nil
+}
+
+// rejectWorktreeTask refuses a task that ran in a conversation worktree: its
+// checkpoints live in the worktree folder, and reverting one is stage 3's job
+// (issue #20). A task whose checkpoint folder is its project folder — every
+// task of a parallelism-1 project — reverts as before (#18).
+func rejectWorktreeTask(ctx context.Context, t *ent.Task) error {
+	if t.Edges.Project == nil {
+		var err error
+		t.Edges.Project, err = db.Client().Task.Query().
+			Where(entTask.ID(t.ID)).
+			QueryProject().
+			Only(ctx)
+		if err != nil {
+			return nil
+		}
+	}
+	proj := t.Edges.Project
+	if proj == nil || t.CheckpointDir == "" {
+		return nil
+	}
+	checkDir, err1 := filepath.Abs(t.CheckpointDir)
+	projPath, err2 := filepath.Abs(proj.Path)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	if filepath.Clean(checkDir) != filepath.Clean(projPath) {
+		return &Error{Status: 400, Message: i18n.T().Revert.WorktreeNotSupported}
+	}
+	return nil
 }
 
 // ensureNoRunningTask rejects the operation when another task is running in

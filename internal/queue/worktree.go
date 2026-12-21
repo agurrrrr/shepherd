@@ -1,0 +1,251 @@
+package queue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/agurrrrr/shepherd/ent"
+	enttask "github.com/agurrrrr/shepherd/ent/task"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
+	"github.com/agurrrrr/shepherd/internal/config"
+	"github.com/agurrrrr/shepherd/internal/db"
+	"github.com/agurrrrr/shepherd/internal/worktree"
+)
+
+// Thread merge-state transitions (one table, #18):
+//
+//	from      event                                   to        merge_detail
+//	none      run succeeds, Merge applied changes     merged    —
+//	none      run succeeds, nothing to merge          none      —
+//	none      Sync or Merge conflicted                conflict  conflicting files
+//	merged    run fails or stops, worktree dirty      pending   —
+//	none      run fails or stops, worktree dirty      pending   —
+//	pending   run succeeds, Merge applied changes     merged    —
+//	pending   Sync or Merge conflicted                conflict  conflicting files
+//	conflict  —                                       conflict  resolution lands in
+//	                                                          stage 3 (issue #19)
+//
+// A thread in conflict state is not dispatched: its tasks wait until the
+// conflict is resolved.
+
+// threadWorktreeKey is the worktree (and branch shepherd/<key>) of a thread.
+func threadWorktreeKey(threadID int) string {
+	return fmt.Sprintf("thread-%d", threadID)
+}
+
+// projectWorktreeManager returns the worktree manager for a project folder.
+// Its root sits beside the project folder when the parent is writable
+// (<parent>/<project>.worktrees, docs/parallel-worktrees.md); otherwise it
+// falls back to the config directory. The root is never inside the project.
+func projectWorktreeManager(projectDir string) worktree.Manager {
+	clean := filepath.Clean(projectDir)
+	parent, base := filepath.Dir(clean), filepath.Base(clean)
+	if parent != "" && parent != clean {
+		candidate := filepath.Join(parent, base+".worktrees")
+		if err := os.MkdirAll(candidate, 0o755); err == nil {
+			return worktree.Manager{Root: candidate}
+		}
+	}
+	return worktree.Manager{Root: filepath.Join(config.GetConfigDir(), "worktrees")}
+}
+
+// setThreadMergeState writes a thread's merge state and detail.
+func setThreadMergeState(threadID int, state entThread.MergeState, detail string) {
+	update := db.Client().Thread.Update().Where(entThread.ID(threadID))
+	switch state {
+	case entThread.MergeStateConflict:
+		_, _ = update.SetMergeState(state).SetMergeDetail(detail).Save(context.Background())
+	default:
+		_, _ = update.SetMergeState(state).ClearMergeDetail().Save(context.Background())
+	}
+}
+
+// setThreadConflict records a Sync or Merge conflict on the thread.
+func setThreadConflict(threadID int, conflicts []string) {
+	setThreadMergeState(threadID, entThread.MergeStateConflict, strings.Join(conflicts, "\n"))
+}
+
+// markThreadPendingIfDirty leaves the thread pending when its worktree still
+// holds changes a failed or stopped run did not merge.
+func markThreadPendingIfDirty(ctx context.Context, projectDir string, threadID int) {
+	dirty, err := projectWorktreeManager(projectDir).Dirty(ctx, projectDir, threadWorktreeKey(threadID))
+	if err != nil {
+		log.Printf("[queue] thread #%d dirty check: %v", threadID, err)
+		return
+	}
+	if dirty {
+		setThreadMergeState(threadID, entThread.MergeStatePending, "")
+	}
+}
+
+// markThreadsPendingForRecoveredWorktrees leaves every recovered task's thread
+// pending when its worktree still holds changes (the daemon died before the
+// task could merge them). Called after RecoverStuckTasks.
+func markThreadsPendingForRecoveredWorktrees(ctx context.Context, taskIDs []int) {
+	if len(taskIDs) == 0 {
+		return
+	}
+	tasks, err := db.Client().Task.Query().
+		Where(enttask.IDIn(taskIDs...)).
+		WithProject().
+		WithThread(func(q *ent.ThreadQuery) { q.Select(entThread.FieldID) }).
+		All(ctx)
+	if err != nil {
+		log.Printf("[queue] recovered worktree check: %v", err)
+		return
+	}
+	for _, t := range tasks {
+		if t.Edges.Project == nil || t.Edges.Thread == nil {
+			continue
+		}
+		markThreadPendingIfDirty(ctx, t.Edges.Project.Path, t.Edges.Thread.ID)
+	}
+}
+
+// mergeWorktreeRun merges a finished run's worktree into the project folder
+// and records the outcome on the thread (transition table above). The result
+// line goes to the task output; the project folder stays unchanged on conflict.
+func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, taskID int, emit func(string)) {
+	key := threadWorktreeKey(threadID)
+	mgr := projectWorktreeManager(project.Path)
+	res, err := mgr.Merge(ctx, worktree.MergeSpec{ProjectDir: project.Path, Key: key})
+	if err != nil {
+		if emit != nil {
+			emit(fmt.Sprintf("🔀 merge into the project folder failed: %v\n", err))
+		}
+		log.Printf("[queue] task #%d merge into %s: %v", taskID, project.Path, err)
+		markThreadPendingIfDirty(ctx, project.Path, threadID)
+		return
+	}
+	switch res.State {
+	case worktree.Merged:
+		setThreadMergeState(threadID, entThread.MergeStateMerged, "")
+		if emit != nil {
+			emit(fmt.Sprintf("🔀 merged %d file(s) into the project folder\n", len(res.Files)))
+		}
+	case worktree.UpToDate:
+		setThreadMergeState(threadID, entThread.MergeStateNone, "")
+		if emit != nil {
+			emit("🔀 nothing to merge into the project folder\n")
+		}
+	case worktree.Conflict:
+		setThreadConflict(threadID, res.Conflicts)
+		if emit != nil {
+			emit(fmt.Sprintf("🔀 merge conflict in %d file(s): %s — the project folder is unchanged\n",
+				len(res.Conflicts), strings.Join(res.Conflicts, ", ")))
+		}
+	}
+}
+
+// prepareWorktreeRun brings the thread's worktree up to date with the project
+// folder and returns the folder the run works in. A missing worktree starts
+// from a snapshot of the project folder's current state (including the user's
+// uncommitted changes). A Sync conflict does not start the run: the thread
+// goes to conflict state and errWorktreeConflict is returned.
+func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, emit func(string)) (string, error) {
+	key := threadWorktreeKey(threadID)
+	mgr := projectWorktreeManager(project.Path)
+
+	if ok, reason := worktree.Supported(ctx, project.Path); !ok {
+		// The project was a git repository when parallelism was set but its
+		// folder changed: run in the project folder like parallelism 1.
+		if emit != nil {
+			emit(fmt.Sprintf("🌳 parallelism is set but the project folder is not a git repository (%s); running in the project folder\n", reason))
+		}
+		return project.Path, nil
+	}
+
+	wt, err := mgr.Find(ctx, project.Path, key)
+	if errors.Is(err, worktree.ErrWorktreeNotFound) {
+		snap, snapErr := checkpoint.Take(ctx, project.Path, "",
+			fmt.Sprintf("shepherd worktree start point for thread #%d", threadID))
+		if snapErr != nil {
+			return "", fmt.Errorf("snapshot project folder for worktree start: %w", snapErr)
+		}
+		wt, err = mgr.Ensure(ctx, worktree.Spec{
+			Project:    project.Name,
+			ProjectDir: project.Path,
+			Key:        key,
+			StartPoint: snap.Commit,
+		})
+		if err != nil {
+			return "", fmt.Errorf("ensure worktree: %w", err)
+		}
+		return wt.WorkDir, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("find worktree: %w", err)
+	}
+
+	sync, err := mgr.Sync(ctx, worktree.SyncSpec{ProjectDir: project.Path, Key: key})
+	if err != nil {
+		return "", fmt.Errorf("sync worktree: %w", err)
+	}
+	if sync.State == worktree.Conflict {
+		setThreadConflict(threadID, sync.Conflicts)
+		if emit != nil {
+			emit(fmt.Sprintf("🌳 worktree sync conflict with the project folder in %d file(s): %s — resolve it before the next run\n",
+				len(sync.Conflicts), strings.Join(sync.Conflicts, ", ")))
+		}
+		return "", errWorktreeConflict
+	}
+	return wt.WorkDir, nil
+}
+
+// errWorktreeConflict ends a run whose worktree could not sync with the
+// project folder; the thread is in conflict state instead.
+var errWorktreeConflict = errors.New("worktree sync conflict with the project folder")
+
+// worktreeRun describes a task run inside its thread's worktree (#18).
+type worktreeRun struct {
+	Project  *ent.Project
+	ThreadID int
+	WorkDir  string
+}
+
+// beginWorktreeRun prepares the run's worktree. It returns nil when the task
+// runs in the project folder like before: no project, parallelism 1, no
+// thread, or a folder that is no longer a git repository (with a line in the
+// task output). errWorktreeConflict means the thread went to conflict state
+// and the run must not start.
+func beginWorktreeRun(ctx context.Context, taskID int, emit func(string)) (*worktreeRun, error) {
+	t, err := db.Client().Task.Query().
+		Where(enttask.ID(taskID)).
+		WithProject().
+		WithThread(func(q *ent.ThreadQuery) { q.Select(entThread.FieldID) }).
+		Only(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load task for worktree run: %w", err)
+	}
+	proj := t.Edges.Project
+	if proj == nil || proj.Parallelism < 2 || t.Edges.Thread == nil {
+		return nil, nil
+	}
+	dir, err := prepareWorktreeRun(ctx, proj, t.Edges.Thread.ID, emit)
+	if err != nil {
+		return nil, err
+	}
+	return &worktreeRun{Project: proj, ThreadID: t.Edges.Thread.ID, WorkDir: dir}, nil
+}
+
+// conflictedThreadIDs returns the threads waiting on merge-conflict
+// resolution; their tasks stay pending until stage 3 (issue #19) resolves it.
+func conflictedThreadIDs() (map[int]bool, error) {
+	ids, err := db.Client().Thread.Query().
+		Where(entThread.MergeStateEQ(entThread.MergeStateConflict)).
+		IDs(context.Background())
+	if err != nil {
+		return nil, fmt.Errorf("failed to read conflicted threads: %w", err)
+	}
+	set := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set, nil
+}

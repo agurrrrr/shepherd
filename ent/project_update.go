@@ -169,6 +169,27 @@ func (_u *ProjectUpdate) SetNillableHidden(v *bool) *ProjectUpdate {
 	return _u
 }
 
+// SetParallelism sets the "parallelism" field.
+func (_u *ProjectUpdate) SetParallelism(v int) *ProjectUpdate {
+	_u.mutation.ResetParallelism()
+	_u.mutation.SetParallelism(v)
+	return _u
+}
+
+// SetNillableParallelism sets the "parallelism" field if the given value is not nil.
+func (_u *ProjectUpdate) SetNillableParallelism(v *int) *ProjectUpdate {
+	if v != nil {
+		_u.SetParallelism(*v)
+	}
+	return _u
+}
+
+// AddParallelism adds value to the "parallelism" field.
+func (_u *ProjectUpdate) AddParallelism(v int) *ProjectUpdate {
+	_u.mutation.AddParallelism(v)
+	return _u
+}
+
 // SetUpdatedAt sets the "updated_at" field.
 func (_u *ProjectUpdate) SetUpdatedAt(v time.Time) *ProjectUpdate {
 	_u.mutation.SetUpdatedAt(v)
@@ -480,6 +501,11 @@ func (_u *ProjectUpdate) check() error {
 			return &ValidationError{Name: "path", err: fmt.Errorf(`ent: validator failed for field "Project.path": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Parallelism(); ok {
+		if err := project.ParallelismValidator(v); err != nil {
+			return &ValidationError{Name: "parallelism", err: fmt.Errorf(`ent: validator failed for field "Project.parallelism": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -533,6 +559,12 @@ func (_u *ProjectUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Hidden(); ok {
 		_spec.SetField(project.FieldHidden, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Parallelism(); ok {
+		_spec.SetField(project.FieldParallelism, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedParallelism(); ok {
+		_spec.AddField(project.FieldParallelism, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(project.FieldUpdatedAt, field.TypeTime, value)
@@ -1006,6 +1038,27 @@ func (_u *ProjectUpdateOne) SetNillableHidden(v *bool) *ProjectUpdateOne {
 	return _u
 }
 
+// SetParallelism sets the "parallelism" field.
+func (_u *ProjectUpdateOne) SetParallelism(v int) *ProjectUpdateOne {
+	_u.mutation.ResetParallelism()
+	_u.mutation.SetParallelism(v)
+	return _u
+}
+
+// SetNillableParallelism sets the "parallelism" field if the given value is not nil.
+func (_u *ProjectUpdateOne) SetNillableParallelism(v *int) *ProjectUpdateOne {
+	if v != nil {
+		_u.SetParallelism(*v)
+	}
+	return _u
+}
+
+// AddParallelism adds value to the "parallelism" field.
+func (_u *ProjectUpdateOne) AddParallelism(v int) *ProjectUpdateOne {
+	_u.mutation.AddParallelism(v)
+	return _u
+}
+
 // SetUpdatedAt sets the "updated_at" field.
 func (_u *ProjectUpdateOne) SetUpdatedAt(v time.Time) *ProjectUpdateOne {
 	_u.mutation.SetUpdatedAt(v)
@@ -1330,6 +1383,11 @@ func (_u *ProjectUpdateOne) check() error {
 			return &ValidationError{Name: "path", err: fmt.Errorf(`ent: validator failed for field "Project.path": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Parallelism(); ok {
+		if err := project.ParallelismValidator(v); err != nil {
+			return &ValidationError{Name: "parallelism", err: fmt.Errorf(`ent: validator failed for field "Project.parallelism": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -1400,6 +1458,12 @@ func (_u *ProjectUpdateOne) sqlSave(ctx context.Context) (_node *Project, err er
 	}
 	if value, ok := _u.mutation.Hidden(); ok {
 		_spec.SetField(project.FieldHidden, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Parallelism(); ok {
+		_spec.SetField(project.FieldParallelism, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedParallelism(); ok {
+		_spec.AddField(project.FieldParallelism, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(project.FieldUpdatedAt, field.TypeTime, value)
