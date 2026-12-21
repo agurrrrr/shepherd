@@ -28,6 +28,16 @@
 //	list, err := m.List(ctx, projectDir) // only worktrees created by shepherd
 //
 //	err = m.Remove(ctx, projectDir, "thread-12", worktree.RemoveOptions{DeleteBranch: true})
+//
+//	res, err := m.Merge(ctx, worktree.MergeSpec{ProjectDir: projectDir, Key: "thread-12", DryRun: false})
+//	switch res.State {
+//	case worktree.Merged: // res.Files: applied files; res.Pre/res.Post: project snapshots
+//	case worktree.UpToDate: // nothing to merge
+//	case worktree.Conflict: // res.Conflicts: conflicting files; project folder unchanged
+//	}
+//
+//	res, err = m.Sync(ctx, worktree.SyncSpec{ProjectDir: projectDir, Key: "thread-12"})
+//	// brings the project folder's current state into the worktree; same states
 package worktree
 
 import (
@@ -128,7 +138,7 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 	if err != nil {
 		return Worktree{}, err
 	}
-	common, err := commonGitDir(ctx, top)
+	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
 		return Worktree{}, err
 	}
@@ -206,6 +216,9 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 		if err := runWorktreeAdd(ctx, top, target, branch, ""); err != nil {
 			return Worktree{}, err
 		}
+		if err := ensureBaseline(ctx, top, spec.Key, branch); err != nil {
+			return Worktree{}, err
+		}
 		return worktreeResult(target, prefix, branch, true), nil
 	}
 
@@ -216,6 +229,9 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 		return Worktree{}, fmt.Errorf("%w: %q is not a commit", ErrInvalidStartPoint, spec.StartPoint)
 	}
 	if err := runWorktreeAdd(ctx, top, target, branch, spec.StartPoint); err != nil {
+		return Worktree{}, err
+	}
+	if err := recordBaseline(ctx, top, spec.Key, branch); err != nil {
 		return Worktree{}, err
 	}
 	return worktreeResult(target, prefix, branch, true), nil
@@ -235,7 +251,7 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 	if err != nil {
 		return nil, err
 	}
-	common, err := commonGitDir(ctx, top)
+	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +299,7 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 	if err != nil {
 		return err
 	}
-	common, err := commonGitDir(ctx, top)
+	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
 		return err
 	}
@@ -353,12 +369,18 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 				if err := pruneWorktrees(ctx, top); err != nil {
 					return err
 				}
-				return m.removeBranch(ctx, top, branch)
+				if err := m.removeBranch(ctx, top, branch); err != nil {
+					return err
+				}
+				return deleteBaseline(ctx, top, key)
 			}
 			return fmt.Errorf("%w: %s", ErrBranchInUse, branch)
 		}
 	}
-	return m.removeBranch(ctx, top, branch)
+	if err := m.removeBranch(ctx, top, branch); err != nil {
+		return err
+	}
+	return deleteBaseline(ctx, top, key)
 }
 
 func (m Manager) removeBranch(ctx context.Context, top, branch string) error {
@@ -446,23 +468,6 @@ func worktreeDirty(ctx context.Context, dir string) (bool, error) {
 		return false, fmt.Errorf("git status in %s failed: %s", dir, strings.TrimSpace(string(stderr)))
 	}
 	return len(out) > 0, nil
-}
-
-func commonGitDir(ctx context.Context, top string) (string, error) {
-	out, err := checkpoint.GitOutput(ctx, top, nil, nil,
-		"rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return "", fmt.Errorf("resolve git common dir: %w", err)
-	}
-	p := strings.TrimSpace(string(out))
-	if p == "" {
-		return "", errors.New("resolve git common dir: empty path")
-	}
-	p = nativePath(p)
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(top, p)
-	}
-	return evalWithMissing(p), nil
 }
 
 type worktreeEntry struct {
