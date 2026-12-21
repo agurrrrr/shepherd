@@ -183,6 +183,54 @@ func UpdateDefaults(name string, provider, model *string) error {
 	return nil
 }
 
+// MaxParallelism is the ceiling of a project's parallelism. Beyond it the
+// queue would spread one project over so many sheep and worktrees that the
+// merge step and local providers saturate; 8 keeps the worst case bounded
+// while leaving headroom for typical multi-sheep setups (#18).
+const MaxParallelism = 8
+
+// SetParallelism writes the project's parallelism. The caller validates the
+// range and the git-repository requirement (the REST handler answers 400);
+// this only writes the column.
+func SetParallelism(name string, parallelism int) error {
+	ctx := context.Background()
+
+	n, err := db.Client().Project.Update().
+		Where(entProject.Name(name)).
+		SetParallelism(parallelism).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to update project: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("project '%s' not found", name)
+	}
+
+	return nil
+}
+
+// ThreadsAwaitingMerge returns the project's threads whose merge state is
+// pending or conflict — conversations with changes not merged into the project
+// folder (#18).
+func ThreadsAwaitingMerge(name string) ([]*ent.Thread, error) {
+	ctx := context.Background()
+
+	p, err := Get(name)
+	if err != nil {
+		return nil, err
+	}
+	return db.Client().Thread.Query().
+		Where(
+			entThread.HasProjectWith(entProject.ID(p.ID)),
+			entThread.Or(
+				entThread.MergeStateEQ(entThread.MergeStatePending),
+				entThread.MergeStateEQ(entThread.MergeStateConflict),
+			),
+		).
+		Order(ent.Asc(entThread.FieldID)).
+		All(ctx)
+}
+
 // GetByPath returns the project name for the given absolute path.
 func GetByPath(absPath string) (string, error) {
 	ctx := context.Background()

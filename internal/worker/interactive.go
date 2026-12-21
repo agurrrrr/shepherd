@@ -78,11 +78,12 @@ type InteractiveOptions struct {
 	// The daemon's direct embedded endpoint uses a unique per-request value so a
 	// cwd run cannot clobber a queued task's registry entry (StopTask target).
 	RegistryName string
-	// WorkDir is the working directory for a run whose sheep has no assigned
-	// project (#594). Only the manager (목자) queue path sets it: shepherd
-	// tasks run in the configured workspace_path because the manager has no
-	// project row by design. Ignored for sheep that have a project — the
-	// project path always wins — so ordinary sheep runs are unaffected.
+	// WorkDir is the working directory of a run that departs from the plain
+	// project path. The manager (목자) queue path sets it: shepherd tasks run
+	// in the configured workspace_path because the manager has no project row
+	// by design (#594). A parallel project's queue run sets it to the thread's
+	// worktree (#18); it wins over the project path. Runs that never set it
+	// keep running in their project path.
 	WorkDir string
 	// ThreadID is the thread whose provider session this run resumes and
 	// records (see sessionToResume). Zero: a fresh session nobody resumes.
@@ -633,8 +634,10 @@ func DefaultInteractiveOptions(onOutput OutputHandler, onInput InputHandler) Int
 // selectWorkDir decides which directory ExecuteInteractive runs in (#594).
 //
 //   - Runs with a project (the queue task's project, or the sheep's own for
-//     runs outside the queue; see runProject): always the project path.
-//     opts.WorkDir is ignored.
+//     runs outside the queue; see runProject): the project path, unless
+//     opts.WorkDir names another folder — a parallel project's queue run
+//     works in the thread's worktree (#18), which the dispatcher passes
+//     through opts.WorkDir.
 //   - Manager sheep (목자) without a project and with opts.WorkDir set: the
 //     working directory the queue dispatcher passed. Shepherd tasks have no
 //     project row by design (see the #592 design note: no fake project), so
@@ -650,6 +653,9 @@ func DefaultInteractiveOptions(onOutput OutputHandler, onInput InputHandler) Int
 //     entry (StopTask target, double-dispatch defence). When that fix lands,
 //     separate the registry key via opts.RegistryName first.
 func selectWorkDir(sheepName string, hasProject bool, projectPath string, opts InteractiveOptions) (string, error) {
+	if hasProject && opts.WorkDir != "" {
+		return opts.WorkDir, nil
+	}
 	if hasProject {
 		return projectPath, nil
 	}

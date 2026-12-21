@@ -627,3 +627,54 @@ func TestLifecycleVisibleToGit(t *testing.T) {
 		t.Fatalf("git branch --list shepherd/* = %q; want empty", branches)
 	}
 }
+
+// Find reports a missing worktree as ErrWorktreeNotFound and the managed
+// worktree when it exists; Dirty reports uncommitted changes and treats a
+// missing worktree as clean (#18).
+func TestFindAndDirty(t *testing.T) {
+	repo := newRepo(t)
+	writeFile(t, repo, "base.txt", "line one\n")
+	commitAll(t, repo, "initial")
+	m := Manager{Root: filepath.Join(t.TempDir(), "worktrees")}
+	ctx := context.Background()
+
+	dirty, err := m.Dirty(ctx, repo, "thread-1")
+	if err != nil {
+		t.Fatalf("Dirty on a missing worktree: %v", err)
+	}
+	if dirty {
+		t.Error("Dirty = true on a missing worktree, want false")
+	}
+	if _, err := m.Find(ctx, repo, "thread-1"); !errors.Is(err, ErrWorktreeNotFound) {
+		t.Errorf("Find on a missing worktree = %v, want ErrWorktreeNotFound", err)
+	}
+
+	snap := takeSnapshot(t, repo)
+	wt, err := m.Ensure(ctx, Spec{Project: "repo", ProjectDir: repo, Key: "thread-1", StartPoint: snap})
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	found, err := m.Find(ctx, repo, "thread-1")
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	if found.WorkDir != wt.WorkDir || found.Branch != "shepherd/thread-1" {
+		t.Errorf("Find = %+v, want the worktree %+v", found, wt)
+	}
+
+	dirty, err = m.Dirty(ctx, repo, "thread-1")
+	if err != nil {
+		t.Fatalf("Dirty: %v", err)
+	}
+	if dirty {
+		t.Error("Dirty = true on a fresh worktree, want false")
+	}
+	writeFile(t, wt.WorkDir, "agent.txt", "change\n")
+	dirty, err = m.Dirty(ctx, repo, "thread-1")
+	if err != nil {
+		t.Fatalf("Dirty: %v", err)
+	}
+	if !dirty {
+		t.Error("Dirty = false on a worktree with changes, want true")
+	}
+}

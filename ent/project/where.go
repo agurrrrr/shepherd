@@ -90,6 +90,11 @@ func Hidden(v bool) predicate.Project {
 	return predicate.Project(sql.FieldEQ(FieldHidden, v))
 }
 
+// Parallelism applies equality check predicate on the "parallelism" field. It's identical to ParallelismEQ.
+func Parallelism(v int) predicate.Project {
+	return predicate.Project(sql.FieldEQ(FieldParallelism, v))
+}
+
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.Project {
 	return predicate.Project(sql.FieldEQ(FieldCreatedAt, v))
@@ -548,6 +553,46 @@ func HiddenEQ(v bool) predicate.Project {
 // HiddenNEQ applies the NEQ predicate on the "hidden" field.
 func HiddenNEQ(v bool) predicate.Project {
 	return predicate.Project(sql.FieldNEQ(FieldHidden, v))
+}
+
+// ParallelismEQ applies the EQ predicate on the "parallelism" field.
+func ParallelismEQ(v int) predicate.Project {
+	return predicate.Project(sql.FieldEQ(FieldParallelism, v))
+}
+
+// ParallelismNEQ applies the NEQ predicate on the "parallelism" field.
+func ParallelismNEQ(v int) predicate.Project {
+	return predicate.Project(sql.FieldNEQ(FieldParallelism, v))
+}
+
+// ParallelismIn applies the In predicate on the "parallelism" field.
+func ParallelismIn(vs ...int) predicate.Project {
+	return predicate.Project(sql.FieldIn(FieldParallelism, vs...))
+}
+
+// ParallelismNotIn applies the NotIn predicate on the "parallelism" field.
+func ParallelismNotIn(vs ...int) predicate.Project {
+	return predicate.Project(sql.FieldNotIn(FieldParallelism, vs...))
+}
+
+// ParallelismGT applies the GT predicate on the "parallelism" field.
+func ParallelismGT(v int) predicate.Project {
+	return predicate.Project(sql.FieldGT(FieldParallelism, v))
+}
+
+// ParallelismGTE applies the GTE predicate on the "parallelism" field.
+func ParallelismGTE(v int) predicate.Project {
+	return predicate.Project(sql.FieldGTE(FieldParallelism, v))
+}
+
+// ParallelismLT applies the LT predicate on the "parallelism" field.
+func ParallelismLT(v int) predicate.Project {
+	return predicate.Project(sql.FieldLT(FieldParallelism, v))
+}
+
+// ParallelismLTE applies the LTE predicate on the "parallelism" field.
+func ParallelismLTE(v int) predicate.Project {
+	return predicate.Project(sql.FieldLTE(FieldParallelism, v))
 }
 
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.

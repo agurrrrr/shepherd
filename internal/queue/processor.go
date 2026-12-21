@@ -367,11 +367,13 @@ func groupConcurrencyLimit(limits map[string]int, groupKey, provider string) int
 // that fits the provider and model the task resolves to (internal/assign).
 //
 // A task starts only when all of these hold:
-//   - Project gate     — its project has no running task, counting tasks
-//     claimed in this or an earlier tick that have not started yet. Projects
-//     run one task at a time; a manager task without a project skips this gate.
+//   - Project gate     — its project runs fewer tasks than its parallelism
+//     (default 1) allows, counting tasks claimed in this or an earlier tick
+//     that have not started yet. A manager task without a project skips it.
 //   - Thread gate      — likewise its thread has no running task: a thread
-//     runs one task at a time, and the next one resumes its session.
+//     runs one task at a time, and the next one resumes its session. A thread
+//     in merge-conflict state is not dispatched: its task waits until the
+//     conflict is resolved (stage 3, issue #19).
 //   - Provider enabled — otherwise the task fails with the reason.
 //   - A fitting sheep  — when no sheep of the provider exists at all, the task
 //     fails with a reason that names the provider to create a sheep for. When
@@ -403,6 +405,11 @@ func (p *Processor) checkAndExecutePendingTasks() {
 	if err != nil {
 		return
 	}
+	conflicted, err := conflictedThreadIDs()
+	if err != nil {
+		return
+	}
+
 	totalRunning := 0
 	for _, n := range running.byGroup {
 		totalRunning += n
@@ -441,6 +448,9 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			continue
 		}
 		proj, th := t.Edges.Project, t.Edges.Thread
+		if th != nil && conflicted[th.ID] {
+			continue
+		}
 
 		req := taskRequirement(t)
 		if !config.IsProviderEnabled(req.Provider) {
@@ -736,6 +746,18 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	var finishCheckpointOnce sync.Once
 	finishCheckpointFn := func() {}
 
+	// wtRun is the run's worktree (#18), set once the run prepares it below.
+	// markWorktreePending keeps a failed or stopped run's worktree changes for
+	// a later merge: the thread shows pending until it merges or is resolved.
+	// Callers must run it before the task row takes its terminal status, so an
+	// observer that sees failed/stopped also sees the thread's pending state.
+	var wtRun *worktreeRun
+	markWorktreePending := func() {
+		if wtRun != nil {
+			markThreadPendingIfDirty(context.Background(), wtRun.Project.Path, wtRun.ThreadID)
+		}
+	}
+
 	// Isolate task panics from the daemon process. Go kills the entire process
 	// on an unrecovered panic in any goroutine; without this, a nil-pointer or
 	// tool-path bug during one LLM task stops every other sheep.
@@ -754,6 +776,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 				p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 			}
 			// Best-effort: FailTask if still running; ignore if already terminal.
+			markWorktreePending()
 			_ = FailTask(taskID, errMsg)
 			// Surface a short stack in the live log so WebUI shows the failure.
 			if p.OnOutput != nil {
@@ -849,9 +872,33 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	isShepherdTask := shepherdKind != ""
 	isManagerProjectTask := !isShepherdTask && names.IsManager(sheepName)
 
+	// Worktree run (#18): a task of a project whose parallelism is 2 or more
+	// runs in its thread's worktree and merges back into the project folder
+	// when it succeeds. The worktree starts from a snapshot of the project
+	// folder's current state, so uncommitted user changes are included.
+	if !isShepherdTask {
+		var err error
+		wtRun, err = beginWorktreeRun(context.Background(), taskID, coalescer.Append)
+		if err != nil {
+			_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
+			if p.OnStatusChange != nil {
+				p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
+			}
+			if p.OnTaskFail != nil {
+				p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: err.Error()})
+			}
+			_ = FailTaskWithOutput(taskID, err.Error(), outputLines)
+			return
+		}
+	}
+	runDir := projectPath
+	if wtRun != nil {
+		runDir = wtRun.WorkDir
+	}
+
 	// Start checkpoint: snapshot the working tree before the agent runs. The
 	// snapshot is best effort — a failure is recorded on the task but never
-	// blocks execution.
+	// blocks execution. A worktree run checkpoints in the worktree (#18).
 	//
 	// Shepherd tasks skip the checkpoint entirely (#594): the shepherd never
 	// edits code, and when the workspace is a git repository the snapshot
@@ -861,14 +908,14 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	if isShepherdTask {
 		emitCheckpointLine(coalescer.Append, "📸 checkpoint skipped: shepherd task")
 	} else {
-		checkpointStarted, checkpointErr = beginCheckpoint(context.Background(), taskID, projectPath, coalescer.Append)
+		checkpointStarted, checkpointErr = beginCheckpoint(context.Background(), taskID, runDir, coalescer.Append)
 	}
 	if checkpointErr != nil {
 		log.Printf("[processor] task #%d checkpoint start: %v", taskID, checkpointErr)
 	}
 	finishCheckpointFn = func() {
 		finishCheckpointOnce.Do(func() {
-			if err := finishCheckpoint(context.Background(), taskID, projectPath, checkpointStarted, coalescer.Append); err != nil {
+			if err := finishCheckpoint(context.Background(), taskID, runDir, checkpointStarted, coalescer.Append); err != nil {
 				log.Printf("[processor] task #%d checkpoint end: %v", taskID, err)
 			}
 		})
@@ -907,6 +954,10 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		// For kind-marked shepherd tasks that is the validated workspace_path;
 		// for project-linked manager tasks (#629) it is the task's project path.
 		opts.WorkDir = projectPath
+	}
+	if wtRun != nil {
+		// A worktree run works in the worktree, whichever sheep runs it (#18).
+		opts.WorkDir = runDir
 	}
 	if isShepherdTask {
 		// review/patrol prompts already carry every context they need, so they
@@ -1005,6 +1056,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 			if p.OnTaskStop != nil {
 				p.OnTaskStop(TaskStopEvent{EventIdentity: id, Reason: execErr.Error()})
 			}
+			markWorktreePending()
 			_ = StopTaskWithOutput(taskID, execErr.Error(), outputLines)
 			return
 		}
@@ -1039,6 +1091,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 		}
 		// Save output even on failure
+		markWorktreePending()
 		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
 		return
 	}
@@ -1059,6 +1112,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		if p.OnTaskFail != nil {
 			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 		}
+		markWorktreePending()
 		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
 		return
 	}
@@ -1066,6 +1120,12 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	costUSD := result.CostUSD
 	promptTokens := result.PromptTokens
 	completionTokens := result.CompletionTokens
+
+	// Merge the worktree run into the project folder before the task is marked
+	// complete, so the merge line lands in the task output (#18).
+	if wtRun != nil {
+		mergeWorktreeRun(context.Background(), wtRun.Project, wtRun.ThreadID, taskID, coalescer.Append)
+	}
 
 	if err := CompleteTaskWithTokens(taskID, result.Result, result.FilesModified, outputLines, costUSD, promptTokens, completionTokens); err != nil {
 		if p.OnTaskFail != nil {

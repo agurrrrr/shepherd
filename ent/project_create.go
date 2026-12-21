@@ -115,6 +115,20 @@ func (_c *ProjectCreate) SetNillableHidden(v *bool) *ProjectCreate {
 	return _c
 }
 
+// SetParallelism sets the "parallelism" field.
+func (_c *ProjectCreate) SetParallelism(v int) *ProjectCreate {
+	_c.mutation.SetParallelism(v)
+	return _c
+}
+
+// SetNillableParallelism sets the "parallelism" field if the given value is not nil.
+func (_c *ProjectCreate) SetNillableParallelism(v *int) *ProjectCreate {
+	if v != nil {
+		_c.SetParallelism(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *ProjectCreate) SetCreatedAt(v time.Time) *ProjectCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -287,6 +301,10 @@ func (_c *ProjectCreate) defaults() {
 		v := project.DefaultHidden
 		_c.mutation.SetHidden(v)
 	}
+	if _, ok := _c.mutation.Parallelism(); !ok {
+		v := project.DefaultParallelism
+		_c.mutation.SetParallelism(v)
+	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := project.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
@@ -317,6 +335,14 @@ func (_c *ProjectCreate) check() error {
 	}
 	if _, ok := _c.mutation.Hidden(); !ok {
 		return &ValidationError{Name: "hidden", err: errors.New(`ent: missing required field "Project.hidden"`)}
+	}
+	if _, ok := _c.mutation.Parallelism(); !ok {
+		return &ValidationError{Name: "parallelism", err: errors.New(`ent: missing required field "Project.parallelism"`)}
+	}
+	if v, ok := _c.mutation.Parallelism(); ok {
+		if err := project.ParallelismValidator(v); err != nil {
+			return &ValidationError{Name: "parallelism", err: fmt.Errorf(`ent: validator failed for field "Project.parallelism": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "Project.created_at"`)}
@@ -381,6 +407,10 @@ func (_c *ProjectCreate) createSpec() (*Project, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Hidden(); ok {
 		_spec.SetField(project.FieldHidden, field.TypeBool, value)
 		_node.Hidden = value
+	}
+	if value, ok := _c.mutation.Parallelism(); ok {
+		_spec.SetField(project.FieldParallelism, field.TypeInt, value)
+		_node.Parallelism = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(project.FieldCreatedAt, field.TypeTime, value)

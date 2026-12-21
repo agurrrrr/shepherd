@@ -219,7 +219,7 @@ func TestDispatchThreadGate(t *testing.T) {
 		Project: &ent.Project{ID: 1},
 		Thread:  &ent.Thread{ID: 7},
 	}}
-	load := runningLoad{projects: map[int]bool{}, threads: map[int]bool{7: true}}
+	load := runningLoad{projectCount: map[int]int{}, parallelism: map[int]int{1: 1}, threads: map[int]bool{7: true}}
 	if !load.busy(inThread) {
 		t.Error("task of a busy thread is not held back")
 	}
@@ -228,7 +228,7 @@ func TestDispatchThreadGate(t *testing.T) {
 		t.Error("task of an idle thread in an idle project is held back")
 	}
 	load.occupy(inThread)
-	if !load.threads[7] || !load.projects[1] {
+	if !load.threads[7] || load.projectCount[1] != 1 {
 		t.Errorf("occupy did not mark project and thread busy: %+v", load)
 	}
 }
