@@ -16,6 +16,8 @@
 	// activeId: active thread id.
 	// onRename/onClose/onReopen resolve to an error string or null; the row
 	// shows a non-null result itself.
+	// onMergeBadge opens the merge status card for a thread (#22); the parent
+	// also selects that thread so the card describes what was clicked.
 	let {
 		threads = [],
 		closedThreads = [],
@@ -24,7 +26,8 @@
 		onCreate = () => {},
 		onRename = async () => null,
 		onClose = async () => null,
-		onReopen = async () => null
+		onReopen = async () => null,
+		onMergeBadge = () => {}
 	} = $props();
 
 	let editingId = $state(null);
@@ -112,29 +115,35 @@
 <div class="thread-tabs-bar">
 	<nav class="thread-tabs" role="tablist" aria-label={$t('threads.tabsAria')} bind:this={tabsEl} onkeydown={onKeydown}>
 		{#each threads as th (th.id)}
-			<button
-				id="threadtab-{th.id}"
-				type="button"
-				class="thread-tab"
-				class:active={th.id === activeId}
-				role="tab"
-				aria-selected={th.id === activeId}
-				tabindex={th.id === activeId ? 0 : -1}
-				onclick={() => onChange(th.id)}
-				title={threadLabel(th)}
-			>
-				<span class="tt-dot" class:running={!!th.running_task_id} class:pending={!th.running_task_id && th.pending_count > 0} aria-label={$t(statusKey(th))}></span>
-				<span class="tt-title">{threadLabel(th)}</span>
-				{#if th.kind === 'issue' && th.issue_id}
-					<span class="tt-issue mono num">#{th.issue_id}</span>
-				{/if}
+			<div class="thread-tab-wrap" class:active={th.id === activeId}>
+				<button
+					id="threadtab-{th.id}"
+					type="button"
+					class="thread-tab"
+					role="tab"
+					aria-selected={th.id === activeId}
+					tabindex={th.id === activeId ? 0 : -1}
+					onclick={() => onChange(th.id)}
+					title={threadLabel(th)}
+				>
+					<span class="tt-dot" class:running={!!th.running_task_id} class:pending={!th.running_task_id && th.pending_count > 0} aria-label={$t(statusKey(th))}></span>
+					<span class="tt-title">{threadLabel(th)}</span>
+					{#if th.kind === 'issue' && th.issue_id}
+						<span class="tt-issue mono num">#{th.issue_id}</span>
+					{/if}
+				</button>
 				{#if th.merge_state && th.merge_state !== 'none'}
-					<span class="tt-merge {th.merge_state}">{$t(`threads.merge.${th.merge_state}`)}</span>
+					<button
+						type="button"
+						class="tt-merge {th.merge_state}"
+						onclick={() => onMergeBadge(th)}
+						title={$t('threads.merge.badgeTitle')}
+					>{$t(`threads.merge.${th.merge_state}`)}</button>
 				{/if}
 				{#if th.unread > 0}
 					<span class="tt-unread mono num" aria-label={$t('threads.unreadAria', { count: th.unread })}>{th.unread > 99 ? '99+' : th.unread}</span>
 				{/if}
-			</button>
+			</div>
 		{/each}
 		{#if editingId != null}
 			<span class="tt-rename-editor">
@@ -225,6 +234,24 @@
 		display: none;
 	}
 
+	.thread-tab-wrap {
+		display: inline-flex;
+		align-items: center;
+		gap: 0;
+		flex-shrink: 0;
+		max-width: 220px;
+		border-radius: 0;
+	}
+
+	.thread-tab-wrap:hover {
+		background: var(--bg-2);
+	}
+
+	.thread-tab-wrap.active {
+		background: var(--bg-2);
+		box-shadow: inset 0 -2px 0 0 var(--highlight);
+	}
+
 	.thread-tab {
 		display: inline-flex;
 		align-items: center;
@@ -235,25 +262,21 @@
 		color: var(--text-secondary);
 		font-size: var(--fs-xs);
 		white-space: nowrap;
-		flex-shrink: 0;
+		min-width: 0;
 		cursor: pointer;
 		border-radius: 0;
-		max-width: 220px;
 	}
 
-	.thread-tab:hover {
-		color: var(--text-primary);
-		background: var(--bg-2);
-	}
-
-	.thread-tab.active {
+	.thread-tab-wrap.active .thread-tab {
 		color: var(--highlight);
-		background: var(--bg-2);
-		box-shadow: inset 0 -2px 0 0 var(--highlight);
 	}
 
 	.thread-tab:focus-visible {
 		outline-offset: -3px;
+	}
+
+	.tt-merge:focus-visible {
+		outline-offset: -2px;
 	}
 
 	.tt-title {
@@ -290,9 +313,11 @@
 		font-size: var(--fs-2xs);
 		padding: 0 5px;
 		line-height: 15px;
+		border: none;
 		background: var(--bg-1);
 		box-shadow: var(--px-ring);
 		color: var(--text-secondary);
+		flex-shrink: 0;
 	}
 
 	.tt-merge.merged {
@@ -403,7 +428,7 @@
 			display: none;
 		}
 
-		.thread-tab {
+		.thread-tab-wrap {
 			max-width: 150px;
 		}
 	}
