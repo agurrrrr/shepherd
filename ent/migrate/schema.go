@@ -107,6 +107,7 @@ var (
 		{Name: "default_model", Type: field.TypeString, Nullable: true},
 		{Name: "hidden", Type: field.TypeBool, Default: false},
 		{Name: "parallelism", Type: field.TypeInt, Default: 1},
+		{Name: "worktree_setup", Type: field.TypeJSON, Nullable: true},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
 	}

@@ -813,5 +813,28 @@ export default {
 	'gitTab.pullDetached': '분리된 HEAD는 풀 수 없습니다. upstream이 있는 브랜치를 쓰세요',
 	'gitTab.pullNoUpstream': '이 브랜치에는 풀 대상 upstream이 없습니다',
 	'gitTab.pushTitle': '{upstream}에 푸시',
-	'gitTab.pushSetUpstream': '푸시 (upstream 설정)'
+	'gitTab.pushSetUpstream': '푸시 (upstream 설정)',
+
+	// 프로젝트 설정: worktree 준비 단계 (ProjectSettings.svelte, #23)
+	'projectSettings.loading': '불러오는 중…',
+	'projectSettings.worktreeTitle': 'Worktree 준비',
+	'projectSettings.worktreeHint': '대화 worktree를 새로 만들 때 첫 작업 전에 단계를 순서대로 실행합니다.',
+	'projectSettings.parallelismNotice': '병렬 수가 2 이상일 때만 쓰입니다.',
+	'projectSettings.examples': '예시 — Node: .env 복사, npm ci 실행. Go 프로젝트는 보통 단계가 필요 없습니다.',
+	'projectSettings.empty': '준비 단계가 없습니다. worktree는 기존처럼 만들어집니다.',
+	'projectSettings.kind': '단계 종류',
+	'projectSettings.kindCopy': '복사',
+	'projectSettings.kindLink': '링크',
+	'projectSettings.kindRun': '실행',
+	'projectSettings.path': '경로',
+	'projectSettings.pathPlaceholder': '프로젝트 폴더 기준 상대 경로 (예: .env)',
+	'projectSettings.command': '명령',
+	'projectSettings.commandPlaceholder': '셸 명령 (예: npm ci)',
+	'projectSettings.moveUp': '위로',
+	'projectSettings.moveDown': '아래로',
+	'projectSettings.remove': '단계 삭제',
+	'projectSettings.addStep': '단계 추가',
+	'projectSettings.saved': '저장했습니다',
+	'projectSettings.saveFailed': '오류: {message}'
+
 };

@@ -10,6 +10,7 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/agurrrrr/shepherd/ent/issue"
 	"github.com/agurrrrr/shepherd/ent/predicate"
@@ -20,6 +21,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/agurrrrr/shepherd/ent/wikipageversion"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 // ProjectUpdate is the builder for updating Project entities.
@@ -187,6 +189,24 @@ func (_u *ProjectUpdate) SetNillableParallelism(v *int) *ProjectUpdate {
 // AddParallelism adds value to the "parallelism" field.
 func (_u *ProjectUpdate) AddParallelism(v int) *ProjectUpdate {
 	_u.mutation.AddParallelism(v)
+	return _u
+}
+
+// SetWorktreeSetup sets the "worktree_setup" field.
+func (_u *ProjectUpdate) SetWorktreeSetup(v []worktree.SetupStep) *ProjectUpdate {
+	_u.mutation.SetWorktreeSetup(v)
+	return _u
+}
+
+// AppendWorktreeSetup appends value to the "worktree_setup" field.
+func (_u *ProjectUpdate) AppendWorktreeSetup(v []worktree.SetupStep) *ProjectUpdate {
+	_u.mutation.AppendWorktreeSetup(v)
+	return _u
+}
+
+// ClearWorktreeSetup clears the value of the "worktree_setup" field.
+func (_u *ProjectUpdate) ClearWorktreeSetup() *ProjectUpdate {
+	_u.mutation.ClearWorktreeSetup()
 	return _u
 }
 
@@ -565,6 +585,17 @@ func (_u *ProjectUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedParallelism(); ok {
 		_spec.AddField(project.FieldParallelism, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.WorktreeSetup(); ok {
+		_spec.SetField(project.FieldWorktreeSetup, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedWorktreeSetup(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, project.FieldWorktreeSetup, value)
+		})
+	}
+	if _u.mutation.WorktreeSetupCleared() {
+		_spec.ClearField(project.FieldWorktreeSetup, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(project.FieldUpdatedAt, field.TypeTime, value)
@@ -1059,6 +1090,24 @@ func (_u *ProjectUpdateOne) AddParallelism(v int) *ProjectUpdateOne {
 	return _u
 }
 
+// SetWorktreeSetup sets the "worktree_setup" field.
+func (_u *ProjectUpdateOne) SetWorktreeSetup(v []worktree.SetupStep) *ProjectUpdateOne {
+	_u.mutation.SetWorktreeSetup(v)
+	return _u
+}
+
+// AppendWorktreeSetup appends value to the "worktree_setup" field.
+func (_u *ProjectUpdateOne) AppendWorktreeSetup(v []worktree.SetupStep) *ProjectUpdateOne {
+	_u.mutation.AppendWorktreeSetup(v)
+	return _u
+}
+
+// ClearWorktreeSetup clears the value of the "worktree_setup" field.
+func (_u *ProjectUpdateOne) ClearWorktreeSetup() *ProjectUpdateOne {
+	_u.mutation.ClearWorktreeSetup()
+	return _u
+}
+
 // SetUpdatedAt sets the "updated_at" field.
 func (_u *ProjectUpdateOne) SetUpdatedAt(v time.Time) *ProjectUpdateOne {
 	_u.mutation.SetUpdatedAt(v)
@@ -1464,6 +1513,17 @@ func (_u *ProjectUpdateOne) sqlSave(ctx context.Context) (_node *Project, err er
 	}
 	if value, ok := _u.mutation.AddedParallelism(); ok {
 		_spec.AddField(project.FieldParallelism, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.WorktreeSetup(); ok {
+		_spec.SetField(project.FieldWorktreeSetup, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedWorktreeSetup(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, project.FieldWorktreeSetup, value)
+		})
+	}
+	if _u.mutation.WorktreeSetupCleared() {
+		_spec.ClearField(project.FieldWorktreeSetup, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(project.FieldUpdatedAt, field.TypeTime, value)

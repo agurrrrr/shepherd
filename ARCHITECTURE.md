@@ -344,3 +344,4 @@ and model resolve from task → issue → project default → global default
 - **Git input validation**: Branch names, commit hashes, file paths sanitized
 - **Path traversal protection**: Docs endpoint restricts to `.md` files within project
 - **No secrets in repo**: Config file in `~/.shepherd/`, not in project directory
+- **Worktree setup commands**: `run` steps in a project's `worktree_setup` execute shell commands with the daemon user's privileges in the conversation worktree. They can only be changed through the authenticated `PATCH /api/projects/:name` settings API; no MCP/agent tool can modify project settings, so an agent cannot add or change a preparation command. `copy`/`link` paths are restricted to relative paths inside the project folder (no `..`, absolute paths, `.git`, or symlink escapes)

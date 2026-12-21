@@ -32,6 +32,8 @@ const (
 	FieldHidden = "hidden"
 	// FieldParallelism holds the string denoting the parallelism field in the database.
 	FieldParallelism = "parallelism"
+	// FieldWorktreeSetup holds the string denoting the worktree_setup field in the database.
+	FieldWorktreeSetup = "worktree_setup"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// FieldUpdatedAt holds the string denoting the updated_at field in the database.
@@ -115,6 +117,7 @@ var Columns = []string{
 	FieldDefaultModel,
 	FieldHidden,
 	FieldParallelism,
+	FieldWorktreeSetup,
 	FieldCreatedAt,
 	FieldUpdatedAt,
 }
