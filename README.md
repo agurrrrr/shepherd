@@ -33,13 +33,13 @@ The shepherd is a manager agent with no project of its own. It never edits code.
 
 ![Shepherd console](assets/webui-shepherd-console.png)
 
-The shepherd screen also has its task history, the patrol log, a **cross-project issue board**, and a **needs-attention** list for things that need your decision. Autonomy tiers (report, plan, execute, full) and daily caps on wakes, active delegations, and cost keep it under control. You set all of this in **Settings → 목자 (Shepherd)**.
+The shepherd screen also has its task history, the patrol log, a **cross-project issue board**, and a **needs-attention** list for things that need your decision. Autonomy tiers (report, plan, execute, full) and daily caps on wakes, active delegations, and cost keep it under control. You set all of this in **Settings → Shepherd**.
 
 ![Cross-project issue board](assets/webui-issue-board.png)
 
 ### Project workspace
 
-Each project has a workspace with these tabs: **Live Output**, **Task History**, **Files**, **Git**, **Schedules**, **Skills**, **Issues**, **Wiki**, and **Settings**. Live Output holds one tab per conversation: **New conversation** opens one, each tab has its own output, input box, Stop button, running sheep, and merge-state badge, and you can rename or close tabs. Every task belongs to exactly one conversation — issue tasks run in the issue's conversation (an issue is one conversation), scheduled tasks in the schedule's conversation, and everything else in the project's default conversation. The header sets the project's default provider and model ("follow global default" is an option), and shows the sheep running the project's current task. Tasks carry no fixed sheep: an idle sheep of the matching provider runs each one.
+Each project has a workspace with these tabs: **Live Output**, **Task History**, **Files**, **Git**, **Schedules**, **Skills**, **Issues**, **Wiki**, and **Settings**. Live Output holds one tab per conversation: **New conversation** opens one, each tab has its own output, input box, Stop button, running sheep, and merge-state badge, and you can rename or close tabs. Every task belongs to exactly one conversation — issue tasks run in the issue's conversation (an issue is one conversation), scheduled tasks in the schedule's conversation, and everything else in the project's default conversation. From Live Output you send tasks, add instructions to a running task, or stop it. The header sets the project's default provider and model ("follow global default" is an option), and shows the sheep running the project's current task. Tasks carry no fixed sheep: an idle sheep of the matching provider runs each one.
 
 ![Project live output](assets/webui-project-output.png)
 
@@ -104,7 +104,8 @@ Each project has a markdown wiki for architecture notes, gotchas, and runbooks. 
 - **Skills**: reusable prompt templates, global or per project. Agents load the full text only when they need it.
 - **Notifications**: PWA Web Push and Discord webhooks for finished and failed tasks and for shepherd reports.
 - **Sheep pool**: the `/sheep` screen (also **Settings → Sheep**) creates sheep with a name (or an auto-assigned one), provider and model, and shows each sheep's status and current task. An LLM can suggest names. You can rename sheep, change their provider and model, and remove them at any time.
-- **Account**: change the login name and password in **Settings → 공통 (Common)**. Changing them signs out all other sessions.
+- **Account**: change the login name and password in **Settings → Common**. Changing them signs out all other sessions.
+- **Language**: the Web UI starts in Korean. Switch it to English in **Settings → 공통 → Language** (공통 is the Common tab).
 
 ## Providers
 
@@ -125,7 +126,11 @@ The CLI providers use their own login, so Shepherd does not store API keys for t
 
 ## Getting started
 
-Requirements: **Go 1.25+**, **Node.js 18+**, and at least one provider (for example the Claude Code CLI in `PATH`, or an OpenAI-compatible endpoint).
+You need at least one provider (for example the Claude Code CLI in `PATH`, or an OpenAI-compatible endpoint).
+
+Prebuilt binaries for Linux, macOS, and Windows are on the [Releases](https://github.com/agurrrrr/shepherd/releases) page. Check a download with `sha256sum -c checksums.txt --ignore-missing` and put the `shepherd` binary in `~/.local/bin` (see [PATH and the install directory](#path-and-the-install-directory)).
+
+To build from source you need **Go 1.25+** and **Node.js 18+**:
 
 ```bash
 git clone https://github.com/agurrrrr/shepherd.git
@@ -221,6 +226,33 @@ systemctl --user cat shepherd 2>/dev/null || systemctl cat shepherd
 ```
 
 If `shepherd --version` shows an old build time, or the resolved path is not `$HOME/.local/bin/shepherd`, a different copy is running. Restart the daemon only when no tasks are in progress. The daemon is the parent of every agent session, so restarting it ends running tasks.
+
+## Upgrading
+
+Stop the daemon before you replace the binary, and start it again afterwards. The database migrates on the first start of a new version.
+
+### From 0.4.5 to 0.5.0
+
+In 0.5.0 sheep are a shared pool instead of one sheep per project. You do not need to create sheep first: the first start of 0.5.0 migrates the database and keeps your sheep.
+
+1. Stop the daemon (`shepherd serve stop`, or `systemctl --user stop shepherd`) and back up the database. Copy every `shepherd.db*` file: 0.4.5 can leave its latest rows in `shepherd.db-wal`, so `shepherd.db` alone may miss the last tasks.
+
+   ```bash
+   mkdir -p ~/shepherd-backup-0.4.5
+   cp -p ~/.shepherd/shepherd.db* ~/shepherd-backup-0.4.5/
+   ```
+
+2. Install 0.5.0 (a release binary, or `make install` from the source) and start the daemon. The first start migrates the database; later starts change nothing. Check `shepherd --version` and `curl -s http://localhost:8585/api/health`; both should report 0.5.0.
+
+What the migration keeps and changes:
+
+- Sheep keep their names, providers, status, and task history, and join the pool. 0.4.5 sheep had no model, so their model is empty; set one in **Settings → Sheep** if you want.
+- Each project's default provider becomes the provider of the sheep it was linked to, so its new tasks run on the same kind of sheep as before.
+- Each project gets a default conversation that holds its existing tasks and continues the provider session of its latest task.
+- Nothing new turns on: parallelism stays 1 and the worktree setup stays empty, so projects work as before.
+- `shepherd project assign` and `shepherd project unassign` are gone, because sheep are no longer tied to projects.
+
+To go back to 0.4.5, stop the daemon, delete the current `~/.shepherd/shepherd.db*` files, copy the backup files back, and start 0.4.5. Tasks run after the upgrade are lost. Opening the upgraded database with 0.4.5 instead does start, but no project has a sheep (tasks are refused until you run `shepherd project assign <project> <sheep>` for each project), and 0.4.5 deletes the sheep models and the tasks' merge records. See [CHANGELOG.md](CHANGELOG.md) for the details.
 
 ## Development
 
