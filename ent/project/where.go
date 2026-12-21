@@ -75,6 +75,16 @@ func RepoURL(v string) predicate.Project {
 	return predicate.Project(sql.FieldEQ(FieldRepoURL, v))
 }
 
+// DefaultProvider applies equality check predicate on the "default_provider" field. It's identical to DefaultProviderEQ.
+func DefaultProvider(v string) predicate.Project {
+	return predicate.Project(sql.FieldEQ(FieldDefaultProvider, v))
+}
+
+// DefaultModel applies equality check predicate on the "default_model" field. It's identical to DefaultModelEQ.
+func DefaultModel(v string) predicate.Project {
+	return predicate.Project(sql.FieldEQ(FieldDefaultModel, v))
+}
+
 // Hidden applies equality check predicate on the "hidden" field. It's identical to HiddenEQ.
 func Hidden(v bool) predicate.Project {
 	return predicate.Project(sql.FieldEQ(FieldHidden, v))
@@ -378,6 +388,156 @@ func McpServersIsNil() predicate.Project {
 // McpServersNotNil applies the NotNil predicate on the "mcp_servers" field.
 func McpServersNotNil() predicate.Project {
 	return predicate.Project(sql.FieldNotNull(FieldMcpServers))
+}
+
+// DefaultProviderEQ applies the EQ predicate on the "default_provider" field.
+func DefaultProviderEQ(v string) predicate.Project {
+	return predicate.Project(sql.FieldEQ(FieldDefaultProvider, v))
+}
+
+// DefaultProviderNEQ applies the NEQ predicate on the "default_provider" field.
+func DefaultProviderNEQ(v string) predicate.Project {
+	return predicate.Project(sql.FieldNEQ(FieldDefaultProvider, v))
+}
+
+// DefaultProviderIn applies the In predicate on the "default_provider" field.
+func DefaultProviderIn(vs ...string) predicate.Project {
+	return predicate.Project(sql.FieldIn(FieldDefaultProvider, vs...))
+}
+
+// DefaultProviderNotIn applies the NotIn predicate on the "default_provider" field.
+func DefaultProviderNotIn(vs ...string) predicate.Project {
+	return predicate.Project(sql.FieldNotIn(FieldDefaultProvider, vs...))
+}
+
+// DefaultProviderGT applies the GT predicate on the "default_provider" field.
+func DefaultProviderGT(v string) predicate.Project {
+	return predicate.Project(sql.FieldGT(FieldDefaultProvider, v))
+}
+
+// DefaultProviderGTE applies the GTE predicate on the "default_provider" field.
+func DefaultProviderGTE(v string) predicate.Project {
+	return predicate.Project(sql.FieldGTE(FieldDefaultProvider, v))
+}
+
+// DefaultProviderLT applies the LT predicate on the "default_provider" field.
+func DefaultProviderLT(v string) predicate.Project {
+	return predicate.Project(sql.FieldLT(FieldDefaultProvider, v))
+}
+
+// DefaultProviderLTE applies the LTE predicate on the "default_provider" field.
+func DefaultProviderLTE(v string) predicate.Project {
+	return predicate.Project(sql.FieldLTE(FieldDefaultProvider, v))
+}
+
+// DefaultProviderContains applies the Contains predicate on the "default_provider" field.
+func DefaultProviderContains(v string) predicate.Project {
+	return predicate.Project(sql.FieldContains(FieldDefaultProvider, v))
+}
+
+// DefaultProviderHasPrefix applies the HasPrefix predicate on the "default_provider" field.
+func DefaultProviderHasPrefix(v string) predicate.Project {
+	return predicate.Project(sql.FieldHasPrefix(FieldDefaultProvider, v))
+}
+
+// DefaultProviderHasSuffix applies the HasSuffix predicate on the "default_provider" field.
+func DefaultProviderHasSuffix(v string) predicate.Project {
+	return predicate.Project(sql.FieldHasSuffix(FieldDefaultProvider, v))
+}
+
+// DefaultProviderIsNil applies the IsNil predicate on the "default_provider" field.
+func DefaultProviderIsNil() predicate.Project {
+	return predicate.Project(sql.FieldIsNull(FieldDefaultProvider))
+}
+
+// DefaultProviderNotNil applies the NotNil predicate on the "default_provider" field.
+func DefaultProviderNotNil() predicate.Project {
+	return predicate.Project(sql.FieldNotNull(FieldDefaultProvider))
+}
+
+// DefaultProviderEqualFold applies the EqualFold predicate on the "default_provider" field.
+func DefaultProviderEqualFold(v string) predicate.Project {
+	return predicate.Project(sql.FieldEqualFold(FieldDefaultProvider, v))
+}
+
+// DefaultProviderContainsFold applies the ContainsFold predicate on the "default_provider" field.
+func DefaultProviderContainsFold(v string) predicate.Project {
+	return predicate.Project(sql.FieldContainsFold(FieldDefaultProvider, v))
+}
+
+// DefaultModelEQ applies the EQ predicate on the "default_model" field.
+func DefaultModelEQ(v string) predicate.Project {
+	return predicate.Project(sql.FieldEQ(FieldDefaultModel, v))
+}
+
+// DefaultModelNEQ applies the NEQ predicate on the "default_model" field.
+func DefaultModelNEQ(v string) predicate.Project {
+	return predicate.Project(sql.FieldNEQ(FieldDefaultModel, v))
+}
+
+// DefaultModelIn applies the In predicate on the "default_model" field.
+func DefaultModelIn(vs ...string) predicate.Project {
+	return predicate.Project(sql.FieldIn(FieldDefaultModel, vs...))
+}
+
+// DefaultModelNotIn applies the NotIn predicate on the "default_model" field.
+func DefaultModelNotIn(vs ...string) predicate.Project {
+	return predicate.Project(sql.FieldNotIn(FieldDefaultModel, vs...))
+}
+
+// DefaultModelGT applies the GT predicate on the "default_model" field.
+func DefaultModelGT(v string) predicate.Project {
+	return predicate.Project(sql.FieldGT(FieldDefaultModel, v))
+}
+
+// DefaultModelGTE applies the GTE predicate on the "default_model" field.
+func DefaultModelGTE(v string) predicate.Project {
+	return predicate.Project(sql.FieldGTE(FieldDefaultModel, v))
+}
+
+// DefaultModelLT applies the LT predicate on the "default_model" field.
+func DefaultModelLT(v string) predicate.Project {
+	return predicate.Project(sql.FieldLT(FieldDefaultModel, v))
+}
+
+// DefaultModelLTE applies the LTE predicate on the "default_model" field.
+func DefaultModelLTE(v string) predicate.Project {
+	return predicate.Project(sql.FieldLTE(FieldDefaultModel, v))
+}
+
+// DefaultModelContains applies the Contains predicate on the "default_model" field.
+func DefaultModelContains(v string) predicate.Project {
+	return predicate.Project(sql.FieldContains(FieldDefaultModel, v))
+}
+
+// DefaultModelHasPrefix applies the HasPrefix predicate on the "default_model" field.
+func DefaultModelHasPrefix(v string) predicate.Project {
+	return predicate.Project(sql.FieldHasPrefix(FieldDefaultModel, v))
+}
+
+// DefaultModelHasSuffix applies the HasSuffix predicate on the "default_model" field.
+func DefaultModelHasSuffix(v string) predicate.Project {
+	return predicate.Project(sql.FieldHasSuffix(FieldDefaultModel, v))
+}
+
+// DefaultModelIsNil applies the IsNil predicate on the "default_model" field.
+func DefaultModelIsNil() predicate.Project {
+	return predicate.Project(sql.FieldIsNull(FieldDefaultModel))
+}
+
+// DefaultModelNotNil applies the NotNil predicate on the "default_model" field.
+func DefaultModelNotNil() predicate.Project {
+	return predicate.Project(sql.FieldNotNull(FieldDefaultModel))
+}
+
+// DefaultModelEqualFold applies the EqualFold predicate on the "default_model" field.
+func DefaultModelEqualFold(v string) predicate.Project {
+	return predicate.Project(sql.FieldEqualFold(FieldDefaultModel, v))
+}
+
+// DefaultModelContainsFold applies the ContainsFold predicate on the "default_model" field.
+func DefaultModelContainsFold(v string) predicate.Project {
+	return predicate.Project(sql.FieldContainsFold(FieldDefaultModel, v))
 }
 
 // HiddenEQ applies the EQ predicate on the "hidden" field.

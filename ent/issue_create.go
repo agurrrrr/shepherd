@@ -84,6 +84,34 @@ func (_c *IssueCreate) SetNillableGoal(v *string) *IssueCreate {
 	return _c
 }
 
+// SetProvider sets the "provider" field.
+func (_c *IssueCreate) SetProvider(v string) *IssueCreate {
+	_c.mutation.SetProvider(v)
+	return _c
+}
+
+// SetNillableProvider sets the "provider" field if the given value is not nil.
+func (_c *IssueCreate) SetNillableProvider(v *string) *IssueCreate {
+	if v != nil {
+		_c.SetProvider(*v)
+	}
+	return _c
+}
+
+// SetModel sets the "model" field.
+func (_c *IssueCreate) SetModel(v string) *IssueCreate {
+	_c.mutation.SetModel(v)
+	return _c
+}
+
+// SetNillableModel sets the "model" field if the given value is not nil.
+func (_c *IssueCreate) SetNillableModel(v *string) *IssueCreate {
+	if v != nil {
+		_c.SetModel(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *IssueCreate) SetCreatedAt(v time.Time) *IssueCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -403,6 +431,14 @@ func (_c *IssueCreate) createSpec() (*Issue, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Goal(); ok {
 		_spec.SetField(issue.FieldGoal, field.TypeString, value)
 		_node.Goal = value
+	}
+	if value, ok := _c.mutation.Provider(); ok {
+		_spec.SetField(issue.FieldProvider, field.TypeString, value)
+		_node.Provider = value
+	}
+	if value, ok := _c.mutation.Model(); ok {
+		_spec.SetField(issue.FieldModel, field.TypeString, value)
+		_node.Model = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(issue.FieldCreatedAt, field.TypeTime, value)

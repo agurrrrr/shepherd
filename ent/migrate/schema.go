@@ -41,6 +41,8 @@ var (
 		{Name: "status", Type: field.TypeEnum, Enums: []string{"todo", "in_progress", "testing", "failed", "done"}, Default: "todo"},
 		{Name: "body", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "goal", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "provider", Type: field.TypeString, Nullable: true},
+		{Name: "model", Type: field.TypeString, Nullable: true},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
 		{Name: "started_at", Type: field.TypeTime, Nullable: true},
@@ -60,13 +62,13 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "issues_issues_children",
-				Columns:    []*schema.Column{IssuesColumns[14]},
+				Columns:    []*schema.Column{IssuesColumns[16]},
 				RefColumns: []*schema.Column{IssuesColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "issues_projects_issues",
-				Columns:    []*schema.Column{IssuesColumns[15]},
+				Columns:    []*schema.Column{IssuesColumns[17]},
 				RefColumns: []*schema.Column{ProjectsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -101,6 +103,8 @@ var (
 		{Name: "description", Type: field.TypeString, Nullable: true},
 		{Name: "repo_url", Type: field.TypeString, Nullable: true},
 		{Name: "mcp_servers", Type: field.TypeJSON, Nullable: true},
+		{Name: "default_provider", Type: field.TypeString, Nullable: true},
+		{Name: "default_model", Type: field.TypeString, Nullable: true},
 		{Name: "hidden", Type: field.TypeBool, Default: false},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
@@ -147,6 +151,7 @@ var (
 		{Name: "status", Type: field.TypeEnum, Enums: []string{"idle", "working", "error"}, Default: "idle"},
 		{Name: "session_id", Type: field.TypeString, Nullable: true},
 		{Name: "provider", Type: field.TypeEnum, Enums: []string{"claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi", "auto"}, Default: "claude"},
+		{Name: "model", Type: field.TypeString, Nullable: true},
 		{Name: "consecutive_failures", Type: field.TypeInt, Default: 0},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},
@@ -160,7 +165,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "sheep_projects_sheep",
-				Columns:    []*schema.Column{SheepColumns[8]},
+				Columns:    []*schema.Column{SheepColumns[9]},
 				RefColumns: []*schema.Column{ProjectsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},

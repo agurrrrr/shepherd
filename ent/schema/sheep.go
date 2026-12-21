@@ -31,6 +31,9 @@ func (Sheep) Fields() []ent.Field {
 			Values("claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi", "auto").
 			Default("claude").
 			Comment("AI provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)"),
+		field.String("model").
+			Optional().
+			Comment("이 양이 쓰는 모델. 비어 있으면 프로바이더의 전역 기본 모델 (embedded는 endpoint ID)"),
 		field.Int("consecutive_failures").
 			Default(0).
 			Comment("연속 실패 횟수 (서킷 브레이커)"),
