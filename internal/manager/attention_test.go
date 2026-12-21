@@ -631,6 +631,91 @@ func TestAttentionScopeExclusion(t *testing.T) {
 	}
 }
 
+// TestAttentionMergeConflict pins the merge_conflict kind (#19): one item per
+// conflicted thread with project/thread in the title, thread id and files in
+// Detail, a stable fingerprint while the conflict stays, and a new fingerprint
+// when a resolved thread conflicts again.
+func TestAttentionMergeConflict(t *testing.T) {
+	client := attentionTestDB(t)
+	attentionConfig(t, 120, 60, 3)
+	ctx := context.Background()
+	now := time.Now()
+
+	p := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
+	th := client.Thread.Create().
+		SetKind("chat").SetTitle("Fix auth").
+		SetProject(p).
+		SetMergeState("conflict").SetMergeDetail("a.txt\nextra.txt").
+		SetUpdatedAt(now.Add(-time.Minute)).
+		SaveX(ctx)
+
+	items, err := CollectAttention(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflicts := itemsByKind(items)[AttentionMergeConflict]
+	if len(conflicts) != 1 {
+		t.Fatalf("want 1 merge_conflict item, got %d: %+v", len(conflicts), conflicts)
+	}
+	it := conflicts[0]
+	if it.Severity <= 6 {
+		t.Errorf("severity = %d, want above failed_task (6)", it.Severity)
+	}
+	if it.TargetID != th.ID || it.TargetName != "Fix auth" || it.Project != "bori" {
+		t.Errorf("target/project = %+v", it)
+	}
+	if !strings.Contains(it.Title, "bori") || !strings.Contains(it.Title, "Fix auth") {
+		t.Errorf("title = %q, want project and thread title", it.Title)
+	}
+	if it.ActionKind != "resolve_merge_conflict" {
+		t.Errorf("action kind = %q", it.ActionKind)
+	}
+	if got, _ := it.Detail["thread_id"].(int); got != th.ID {
+		t.Errorf("detail thread_id = %v, want %d", it.Detail["thread_id"], th.ID)
+	}
+	files, _ := it.Detail["conflict_files"].([]string)
+	if len(files) != 2 || files[0] != "a.txt" || files[1] != "extra.txt" {
+		t.Errorf("detail conflict_files = %v", it.Detail["conflict_files"])
+	}
+
+	// Same conflict continues: fingerprint stays put.
+	again, err := CollectAttention(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflicts2 := itemsByKind(again)[AttentionMergeConflict]
+	if len(conflicts2) != 1 || conflicts2[0].Fingerprint != it.Fingerprint {
+		t.Fatalf("fingerprint changed while the conflict stayed: %+v vs %+v", conflicts2, it)
+	}
+
+	// Ack hides it; once resolved and conflicted again, a new item appears.
+	if err := AckAttention(it.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	afterAck, err := CollectAttention(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(itemsByKind(afterAck)[AttentionMergeConflict]) != 0 {
+		t.Fatal("acked merge_conflict item must be hidden")
+	}
+	client.Thread.UpdateOneID(th.ID).SetMergeState("merged").
+		SetUpdatedAt(now.Add(-30 * time.Second)).ExecX(ctx)
+	client.Thread.UpdateOneID(th.ID).SetMergeState("conflict").SetMergeDetail("a.txt").
+		SetUpdatedAt(now.Add(-10 * time.Second)).ExecX(ctx)
+	reconflict, err := CollectAttention(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflicts3 := itemsByKind(reconflict)[AttentionMergeConflict]
+	if len(conflicts3) != 1 {
+		t.Fatalf("re-conflict should surface a new item, got %+v", conflicts3)
+	}
+	if conflicts3[0].Fingerprint == it.Fingerprint {
+		t.Fatalf("re-conflict kept the old fingerprint %q", it.Fingerprint)
+	}
+}
+
 // TestAttentionQueryCountFixed pins the "one query per kind, not per project"
 // rule: doubling the number of in-scope projects must not change any kind's
 // query count.
@@ -677,7 +762,7 @@ func TestAttentionQueryCountFixed(t *testing.T) {
 	for _, kind := range []string{
 		AttentionFailedTask, AttentionLongRunning, AttentionCircuitOpen,
 		AttentionPendingBacklog, AttentionReviewLimit, AttentionUserStopped,
-		AttentionShepherdBlocked,
+		AttentionShepherdBlocked, AttentionMergeConflict,
 	} {
 		if first[kind] != 1 {
 			t.Errorf("kind %s query count = %d, want 1", kind, first[kind])
@@ -776,6 +861,8 @@ func TestAttentionRendersInEnglish(t *testing.T) {
 	client.Task.Create().SetPrompt("user killed").SetStatus(entTask.StatusStopped).
 		SetError("stopped by user").SetIssue(watched).SetProject(proj).
 		SetCompletedAt(now.Add(-1 * time.Hour)).SaveX(ctx)
+	client.Thread.Create().SetKind("chat").SetTitle("merge me").SetProject(proj).
+		SetMergeState("conflict").SetMergeDetail("f.txt").SaveX(ctx)
 
 	shep := client.Sheep.Create().SetName("worker").SetProvider(sheep.ProviderClaude).
 		SetStatus(sheep.StatusIdle).SetConsecutiveFailures(4).SaveX(ctx)
@@ -788,7 +875,7 @@ func TestAttentionRendersInEnglish(t *testing.T) {
 	kinds := itemsByKind(items)
 	for _, kind := range []string{
 		AttentionFailedTask, AttentionLongRunning, AttentionPendingBacklog,
-		AttentionReviewLimit, AttentionUserStopped,
+		AttentionReviewLimit, AttentionUserStopped, AttentionMergeConflict,
 	} {
 		if len(kinds[kind]) == 0 {
 			t.Fatalf("kind %s produced no item — the en assertions below prove nothing", kind)

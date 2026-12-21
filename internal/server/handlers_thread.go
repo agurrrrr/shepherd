@@ -156,25 +156,119 @@ func (s *Server) handleUpdateThread(c *fiber.Ctx) error {
 	return s.respondThread(c, id)
 }
 
-// respondThread answers with the current state of one thread.
-func (s *Server) respondThread(c *fiber.Ctx, id int) error {
-	ctx := context.Background()
-	client := db.Client()
-	p, err := client.Thread.Query().Where(entThread.ID(id)).QueryProject().Only(ctx)
-	if ent.IsNotFound(err) {
-		return fail(c, fiber.StatusNotFound, "thread not found")
+// POST /api/threads/:id/resolve — let a sheep resolve a merge conflict (#19).
+// The thread worktree gets conflict markers from the project folder and a
+// high-priority resolution task is queued in that worktree. Returns the thread
+// state plus task_id.
+func (s *Server) handleResolveThread(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil {
+		return fail(c, fiber.StatusBadRequest, "invalid thread ID")
 	}
+	ctx := context.Background()
+	task, err := queue.ResolveThreadConflict(ctx, id)
+	if err != nil {
+		return failThreadAction(c, err)
+	}
+	if s.processor != nil {
+		s.processor.ProcessPendingNow()
+	}
+	data, err := s.threadData(ctx, id)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
+	}
+	data["task_id"] = task.ID
+	return success(c, data)
+}
+
+// POST /api/threads/:id/merge — retry merging a conflict or pending thread
+// worktree into the project folder (#19), e.g. after the user fixed the
+// project folder directly.
+func (s *Server) handleMergeThread(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil {
+		return fail(c, fiber.StatusBadRequest, "invalid thread ID")
+	}
+	ctx := context.Background()
+	if err := queue.MergeThreadWorktree(ctx, id); err != nil {
+		return failThreadAction(c, err)
+	}
+	if s.processor != nil {
+		s.processor.ProcessPendingNow()
+	}
+	return s.respondThread(c, id)
+}
+
+// POST /api/threads/:id/discard — discard a conflicted thread's worktree and
+// branch (#19). The body must carry {"confirm": true}; the project folder is
+// never changed.
+func (s *Server) handleDiscardThread(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil {
+		return fail(c, fiber.StatusBadRequest, "invalid thread ID")
+	}
+	var body struct {
+		Confirm bool `json:"confirm"`
+	}
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&body); err != nil {
+			return fail(c, fiber.StatusBadRequest, "invalid request body")
+		}
+	}
+	if !body.Confirm {
+		return fail(c, fiber.StatusBadRequest, "confirm must be true to discard a thread's changes")
+	}
+	ctx := context.Background()
+	if err := queue.DiscardThreadConflict(ctx, id); err != nil {
+		return failThreadAction(c, err)
+	}
+	if s.processor != nil {
+		s.processor.ProcessPendingNow()
+	}
+	return s.respondThread(c, id)
+}
+
+func failThreadAction(c *fiber.Ctx, err error) error {
+	switch {
+	case ent.IsNotFound(err):
+		return fail(c, fiber.StatusNotFound, "thread not found")
+	case errors.Is(err, queue.ErrThreadRunning),
+		errors.Is(err, queue.ErrThreadConflictRequired),
+		errors.Is(err, queue.ErrThreadNotMergeable):
+		return fail(c, fiber.StatusConflict, err.Error())
+	case errors.Is(err, queue.ErrInvalidThread):
+		return fail(c, fiber.StatusBadRequest, err.Error())
+	default:
+		return fail(c, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// respondThread answers with the current state of one thread.
+func (s *Server) respondThread(c *fiber.Ctx, id int) error {
+	data, err := s.threadData(context.Background(), id)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return fail(c, fiber.StatusNotFound, "thread not found")
+		}
+		return fail(c, fiber.StatusInternalServerError, err.Error())
+	}
+	return success(c, data)
+}
+
+func (s *Server) threadData(ctx context.Context, id int) (map[string]interface{}, error) {
+	client := db.Client()
+	p, err := client.Thread.Query().Where(entThread.ID(id)).QueryProject().Only(ctx)
+	if err != nil {
+		return nil, err
 	}
 	threads, err := queue.ListThreads(ctx, client, p.ID)
 	if err != nil {
-		return fail(c, fiber.StatusInternalServerError, err.Error())
+		return nil, err
 	}
 	for _, t := range threads {
 		if t.Thread.ID == id {
-			return success(c, threadJSON(p.Name, t))
+			return threadJSON(p.Name, t), nil
 		}
 	}
-	return fail(c, fiber.StatusNotFound, "thread not found")
+	return nil, &ent.NotFoundError{}
 }

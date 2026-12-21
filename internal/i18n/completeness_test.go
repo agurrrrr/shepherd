@@ -132,6 +132,7 @@ func TestPushAndAttentionRenderInEnglish(t *testing.T) {
 		m.Push.ShepherdReport, m.Push.ReportReview, m.Push.ReportPatrol, m.Push.ReportCommand,
 		m.Push.RequestTitleFmt, m.Push.RequestAwaitingFmt,
 		m.Push.CostCapTitle, m.Push.CostCapBodyFmt,
+		m.Push.MergeConflictTitle, m.Push.MergeConflictBodyFmt,
 	} {
 		if s == "" || koreanRE.MatchString(s) {
 			t.Errorf("push dictionary leaked: %q", s)
