@@ -6,7 +6,7 @@
 
 1. **All AI interactions go through CLI subprocesses** — no direct API calls, no API key management
 2. **Daemon owns all business logic** — CLI, Web UI, and MCP are pure presentation layers
-3. **One sheep per project** — each project gets a dedicated Claude Code worker with persistent session
+3. **Sheep are a shared pool** — each sheep has a provider and an optional model, and every task runs on an idle sheep that fits
 4. **Single binary deployment** — Web UI is embedded via `go:embed`
 
 ## System Overview
@@ -51,8 +51,14 @@
    └── MCP:   task_start tool call
 
 2. Task is queued
-   └── Queue Processor picks up pending tasks and assigns each to a sheep
-       (project tasks → the project's sheep; shepherd tasks → the manager sheep)
+   └── Queue Processor takes pending tasks by priority, then age, and for
+       each task:
+       ├── Resolve provider and model (task → issue → project default →
+       │   global default, first set wins; internal/assign)
+       ├── Pick an idle sheep of that provider (internal/assign; prefers the
+       │   sheep that ran the project's previous task)
+       └── start at most one task per project, respecting max_concurrent_tasks
+           and concurrency_limits
 
 3. Worker executes
    ├── Claude Code CLI: claude --print --resume <session_id> -p <prompt>
@@ -64,6 +70,31 @@
    ├── Summary, modified files, error (if any)
    └── Session ID preserved for conversation continuity
 ```
+
+### Assignment Rules (`internal/assign`)
+
+`internal/assign` holds the pure rules both the queue processor and other
+callers share. It imports only the standard library.
+
+**Provider and model resolution** (`Resolve`) checks four levels in order —
+task, issue, project default, global default — and takes the provider from
+the first level that sets one. The model is then taken from that same level
+or a higher one; models below the provider's level are ignored because they
+may belong to a different provider.
+
+**Sheep pick** (`Pick`):
+
+- A task pinned to a sheep (`sheep_name`) has only that sheep as a candidate:
+  missing → `PinnedMissing`, busy → `PinnedBusy`, idle but wrong provider →
+  `NoSheepForProvider`. Pick never falls back to another sheep.
+- Unpinned tasks choose among idle sheep whose provider matches. When the
+  task names a model, a candidate sheep must have the same model or an empty
+  model (a generalist).
+- Ties break by the caller's hint (the sheep that ran the project's previous
+  task), then exact model match, then longest idle, then name.
+- If no sheep of the provider exists at all, the task fails with a reason
+  naming the provider. If sheep of that provider exist but are busy, the task
+  waits.
 
 ### Direct Embedded Run (CLI)
 
@@ -96,8 +127,8 @@ cmd/shepherd/
 
 ent/
 └── schema/              # Database entities
-    ├── sheep.go         # id, name, status, session_id, provider, project_id
-    ├── project.go       # id, name, path, description
+    ├── sheep.go         # id, name, status, session_id, provider, model
+    ├── project.go       # id, name, path, description, default_provider, default_model
     ├── task.go          # id, prompt, status, summary, files_modified, error
     ├── skill.go         # id, name, content, tags, project_id (nullable)
     └── schedule.go      # id, type, expression, prompt, enabled, project_id
@@ -142,7 +173,7 @@ internal/
 │   └── names.go         # Default pool + custom names CRUD
 │
 ├── project/             # Project management
-│   └── project.go       # Add, remove, list, assign sheep (1:1 mapping)
+│   └── project.go       # Add, remove, list, default provider/model
 │
 ├── queue/               # Task lifecycle
 │   └── queue.go         # Create, process, complete, fail, list
@@ -224,12 +255,12 @@ web/                     # Svelte SPA (JavaScript only, no TypeScript)
 ## Entity Relationships
 
 ```
-Sheep 1:1 Project       # Each sheep is assigned to exactly one project
-Project 1:N Task        # A project has many tasks
-Sheep 1:N Task          # A sheep executes many tasks
-Project 1:N Schedule    # A project has many schedules
-Project 0:N Skill       # A project can have project-scoped skills
-(global) 0:N Skill      # Skills with no project_id are global
+Sheep pool               # Sheep are not tied to projects; tasks pick idle sheep
+Project 1:N Task         # A project has many tasks
+Sheep 1:N Task           # A sheep executes many tasks (one at a time)
+Project 1:N Schedule     # A project has many schedules
+Project 0:N Skill        # A project can have project-scoped skills
+(global) 0:N Skill       # Skills with no project_id are global
 ```
 
 ## Key Technical Decisions
@@ -245,7 +276,7 @@ Project 0:N Skill       # A project can have project-scoped skills
 | Direct embedded endpoint | CLI `shepherd "..."` runs the agent in cwd via `/api/embedded/run`, bypassing manager/sheep/queue |
 | Rod for browser | Chromium DevTools Protocol, no external browser driver |
 | Config-based auth | Single-user tool; no need for user table in DB |
-| 1:1 sheep-project | Session continuity; each sheep maintains conversation context |
+| Sheep pool, per-task assignment | Provider and model are chosen per task (task → issue → project → global); sheep stay reusable across projects, and a sheep keeps its session while its tasks stay in one project |
 
 ## Multi-Provider Architecture
 
@@ -257,7 +288,9 @@ AgentProvider (interface)
                       # Falls back on rate limit
 ```
 
-Provider selection per sheep: `claude` (default), `opencode`, or `auto`.
+Each sheep carries a provider and an optional model. Per task, the provider
+and model resolve from task → issue → project default → global default
+(see Assignment Rules above).
 
 ## Security Model
 
