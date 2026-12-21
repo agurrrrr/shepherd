@@ -115,6 +115,46 @@ func (_u *ProjectUpdate) ClearMcpServers() *ProjectUpdate {
 	return _u
 }
 
+// SetDefaultProvider sets the "default_provider" field.
+func (_u *ProjectUpdate) SetDefaultProvider(v string) *ProjectUpdate {
+	_u.mutation.SetDefaultProvider(v)
+	return _u
+}
+
+// SetNillableDefaultProvider sets the "default_provider" field if the given value is not nil.
+func (_u *ProjectUpdate) SetNillableDefaultProvider(v *string) *ProjectUpdate {
+	if v != nil {
+		_u.SetDefaultProvider(*v)
+	}
+	return _u
+}
+
+// ClearDefaultProvider clears the value of the "default_provider" field.
+func (_u *ProjectUpdate) ClearDefaultProvider() *ProjectUpdate {
+	_u.mutation.ClearDefaultProvider()
+	return _u
+}
+
+// SetDefaultModel sets the "default_model" field.
+func (_u *ProjectUpdate) SetDefaultModel(v string) *ProjectUpdate {
+	_u.mutation.SetDefaultModel(v)
+	return _u
+}
+
+// SetNillableDefaultModel sets the "default_model" field if the given value is not nil.
+func (_u *ProjectUpdate) SetNillableDefaultModel(v *string) *ProjectUpdate {
+	if v != nil {
+		_u.SetDefaultModel(*v)
+	}
+	return _u
+}
+
+// ClearDefaultModel clears the value of the "default_model" field.
+func (_u *ProjectUpdate) ClearDefaultModel() *ProjectUpdate {
+	_u.mutation.ClearDefaultModel()
+	return _u
+}
+
 // SetHidden sets the "hidden" field.
 func (_u *ProjectUpdate) SetHidden(v bool) *ProjectUpdate {
 	_u.mutation.SetHidden(v)
@@ -467,6 +507,18 @@ func (_u *ProjectUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.McpServersCleared() {
 		_spec.ClearField(project.FieldMcpServers, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.DefaultProvider(); ok {
+		_spec.SetField(project.FieldDefaultProvider, field.TypeString, value)
+	}
+	if _u.mutation.DefaultProviderCleared() {
+		_spec.ClearField(project.FieldDefaultProvider, field.TypeString)
+	}
+	if value, ok := _u.mutation.DefaultModel(); ok {
+		_spec.SetField(project.FieldDefaultModel, field.TypeString, value)
+	}
+	if _u.mutation.DefaultModelCleared() {
+		_spec.ClearField(project.FieldDefaultModel, field.TypeString)
 	}
 	if value, ok := _u.mutation.Hidden(); ok {
 		_spec.SetField(project.FieldHidden, field.TypeBool, value)
@@ -873,6 +925,46 @@ func (_u *ProjectUpdateOne) ClearMcpServers() *ProjectUpdateOne {
 	return _u
 }
 
+// SetDefaultProvider sets the "default_provider" field.
+func (_u *ProjectUpdateOne) SetDefaultProvider(v string) *ProjectUpdateOne {
+	_u.mutation.SetDefaultProvider(v)
+	return _u
+}
+
+// SetNillableDefaultProvider sets the "default_provider" field if the given value is not nil.
+func (_u *ProjectUpdateOne) SetNillableDefaultProvider(v *string) *ProjectUpdateOne {
+	if v != nil {
+		_u.SetDefaultProvider(*v)
+	}
+	return _u
+}
+
+// ClearDefaultProvider clears the value of the "default_provider" field.
+func (_u *ProjectUpdateOne) ClearDefaultProvider() *ProjectUpdateOne {
+	_u.mutation.ClearDefaultProvider()
+	return _u
+}
+
+// SetDefaultModel sets the "default_model" field.
+func (_u *ProjectUpdateOne) SetDefaultModel(v string) *ProjectUpdateOne {
+	_u.mutation.SetDefaultModel(v)
+	return _u
+}
+
+// SetNillableDefaultModel sets the "default_model" field if the given value is not nil.
+func (_u *ProjectUpdateOne) SetNillableDefaultModel(v *string) *ProjectUpdateOne {
+	if v != nil {
+		_u.SetDefaultModel(*v)
+	}
+	return _u
+}
+
+// ClearDefaultModel clears the value of the "default_model" field.
+func (_u *ProjectUpdateOne) ClearDefaultModel() *ProjectUpdateOne {
+	_u.mutation.ClearDefaultModel()
+	return _u
+}
+
 // SetHidden sets the "hidden" field.
 func (_u *ProjectUpdateOne) SetHidden(v bool) *ProjectUpdateOne {
 	_u.mutation.SetHidden(v)
@@ -1255,6 +1347,18 @@ func (_u *ProjectUpdateOne) sqlSave(ctx context.Context) (_node *Project, err er
 	}
 	if _u.mutation.McpServersCleared() {
 		_spec.ClearField(project.FieldMcpServers, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.DefaultProvider(); ok {
+		_spec.SetField(project.FieldDefaultProvider, field.TypeString, value)
+	}
+	if _u.mutation.DefaultProviderCleared() {
+		_spec.ClearField(project.FieldDefaultProvider, field.TypeString)
+	}
+	if value, ok := _u.mutation.DefaultModel(); ok {
+		_spec.SetField(project.FieldDefaultModel, field.TypeString, value)
+	}
+	if _u.mutation.DefaultModelCleared() {
+		_spec.ClearField(project.FieldDefaultModel, field.TypeString)
 	}
 	if value, ok := _u.mutation.Hidden(); ok {
 		_spec.SetField(project.FieldHidden, field.TypeBool, value)

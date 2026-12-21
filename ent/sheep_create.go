@@ -71,6 +71,20 @@ func (_c *SheepCreate) SetNillableProvider(v *sheep.Provider) *SheepCreate {
 	return _c
 }
 
+// SetModel sets the "model" field.
+func (_c *SheepCreate) SetModel(v string) *SheepCreate {
+	_c.mutation.SetModel(v)
+	return _c
+}
+
+// SetNillableModel sets the "model" field if the given value is not nil.
+func (_c *SheepCreate) SetNillableModel(v *string) *SheepCreate {
+	if v != nil {
+		_c.SetModel(*v)
+	}
+	return _c
+}
+
 // SetConsecutiveFailures sets the "consecutive_failures" field.
 func (_c *SheepCreate) SetConsecutiveFailures(v int) *SheepCreate {
 	_c.mutation.SetConsecutiveFailures(v)
@@ -299,6 +313,10 @@ func (_c *SheepCreate) createSpec() (*Sheep, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Provider(); ok {
 		_spec.SetField(sheep.FieldProvider, field.TypeEnum, value)
 		_node.Provider = value
+	}
+	if value, ok := _c.mutation.Model(); ok {
+		_spec.SetField(sheep.FieldModel, field.TypeString, value)
+		_node.Model = value
 	}
 	if value, ok := _c.mutation.ConsecutiveFailures(); ok {
 		_spec.SetField(sheep.FieldConsecutiveFailures, field.TypeInt, value)

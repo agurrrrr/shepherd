@@ -109,6 +109,9 @@ internal/
 │   ├── opencode.go      # OpenCode CLI wrapper
 │   └── router.go        # Auto-select logic based on prompt analysis
 │
+├── assign/              # Pure provider/model resolution and idle sheep pick
+│   └── assign.go        # Resolve, Pick, Requirement, Choice
+│
 ├── browser/             # Browser automation (Rod)
 │   ├── manager.go       # Browser lifecycle (launch, connect, close)
 │   ├── session.go       # Per-sheep session management, multi-page

@@ -2819,6 +2819,14 @@ func runServeForeground() {
 		}
 	}()
 
+	// Give projects registered before default_provider existed the provider of
+	// their attached sheep, before the queue processor reads any project.
+	if n, err := project.BackfillDefaultProviders(); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Failed to backfill project default providers: %v\n", err)
+	} else if n > 0 {
+		fmt.Printf("🐑 Set the default provider of %d projects from their sheep\n", n)
+	}
+
 	// Start queue processor
 	processor := queue.NewProcessor(2 * time.Second)
 	processor.Start()

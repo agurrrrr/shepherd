@@ -93,6 +93,26 @@ func (_u *SheepUpdate) SetNillableProvider(v *sheep.Provider) *SheepUpdate {
 	return _u
 }
 
+// SetModel sets the "model" field.
+func (_u *SheepUpdate) SetModel(v string) *SheepUpdate {
+	_u.mutation.SetModel(v)
+	return _u
+}
+
+// SetNillableModel sets the "model" field if the given value is not nil.
+func (_u *SheepUpdate) SetNillableModel(v *string) *SheepUpdate {
+	if v != nil {
+		_u.SetModel(*v)
+	}
+	return _u
+}
+
+// ClearModel clears the value of the "model" field.
+func (_u *SheepUpdate) ClearModel() *SheepUpdate {
+	_u.mutation.ClearModel()
+	return _u
+}
+
 // SetConsecutiveFailures sets the "consecutive_failures" field.
 func (_u *SheepUpdate) SetConsecutiveFailures(v int) *SheepUpdate {
 	_u.mutation.ResetConsecutiveFailures()
@@ -294,6 +314,12 @@ func (_u *SheepUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.Provider(); ok {
 		_spec.SetField(sheep.FieldProvider, field.TypeEnum, value)
 	}
+	if value, ok := _u.mutation.Model(); ok {
+		_spec.SetField(sheep.FieldModel, field.TypeString, value)
+	}
+	if _u.mutation.ModelCleared() {
+		_spec.ClearField(sheep.FieldModel, field.TypeString)
+	}
 	if value, ok := _u.mutation.ConsecutiveFailures(); ok {
 		_spec.SetField(sheep.FieldConsecutiveFailures, field.TypeInt, value)
 	}
@@ -485,6 +511,26 @@ func (_u *SheepUpdateOne) SetNillableProvider(v *sheep.Provider) *SheepUpdateOne
 	if v != nil {
 		_u.SetProvider(*v)
 	}
+	return _u
+}
+
+// SetModel sets the "model" field.
+func (_u *SheepUpdateOne) SetModel(v string) *SheepUpdateOne {
+	_u.mutation.SetModel(v)
+	return _u
+}
+
+// SetNillableModel sets the "model" field if the given value is not nil.
+func (_u *SheepUpdateOne) SetNillableModel(v *string) *SheepUpdateOne {
+	if v != nil {
+		_u.SetModel(*v)
+	}
+	return _u
+}
+
+// ClearModel clears the value of the "model" field.
+func (_u *SheepUpdateOne) ClearModel() *SheepUpdateOne {
+	_u.mutation.ClearModel()
 	return _u
 }
 
@@ -718,6 +764,12 @@ func (_u *SheepUpdateOne) sqlSave(ctx context.Context) (_node *Sheep, err error)
 	}
 	if value, ok := _u.mutation.Provider(); ok {
 		_spec.SetField(sheep.FieldProvider, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.Model(); ok {
+		_spec.SetField(sheep.FieldModel, field.TypeString, value)
+	}
+	if _u.mutation.ModelCleared() {
+		_spec.ClearField(sheep.FieldModel, field.TypeString)
 	}
 	if value, ok := _u.mutation.ConsecutiveFailures(); ok {
 		_spec.SetField(sheep.FieldConsecutiveFailures, field.TypeInt, value)

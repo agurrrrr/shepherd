@@ -32,6 +32,12 @@ func (Project) Fields() []ent.Field {
 		field.JSON("mcp_servers", map[string]interface{}{}).
 			Optional().
 			Comment("프로젝트별 MCP 서버 활성화 설정: {server_name: {enabled: bool}}"),
+		field.String("default_provider").
+			Optional().
+			Comment("이 프로젝트 작업의 기본 프로바이더. 비어 있으면 전역 설정 default_provider"),
+		field.String("default_model").
+			Optional().
+			Comment("이 프로젝트 작업의 기본 모델. 비어 있으면 프로바이더의 전역 기본 모델"),
 		field.Bool("hidden").
 			Default(false).
 			Comment("숨김 처리 여부 — 사이드바 목록에서 제외된다 (프로젝트 자체는 그대로 동작)"),
