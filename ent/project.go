@@ -29,6 +29,10 @@ type Project struct {
 	RepoURL string `json:"repo_url,omitempty"`
 	// 프로젝트별 MCP 서버 활성화 설정: {server_name: {enabled: bool}}
 	McpServers map[string]interface{} `json:"mcp_servers,omitempty"`
+	// 이 프로젝트 작업의 기본 프로바이더. 비어 있으면 전역 설정 default_provider
+	DefaultProvider string `json:"default_provider,omitempty"`
+	// 이 프로젝트 작업의 기본 모델. 비어 있으면 프로바이더의 전역 기본 모델
+	DefaultModel string `json:"default_model,omitempty"`
 	// 숨김 처리 여부 — 사이드바 목록에서 제외된다 (프로젝트 자체는 그대로 동작)
 	Hidden bool `json:"hidden,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
@@ -138,7 +142,7 @@ func (*Project) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case project.FieldID:
 			values[i] = new(sql.NullInt64)
-		case project.FieldName, project.FieldPath, project.FieldDescription, project.FieldRepoURL:
+		case project.FieldName, project.FieldPath, project.FieldDescription, project.FieldRepoURL, project.FieldDefaultProvider, project.FieldDefaultModel:
 			values[i] = new(sql.NullString)
 		case project.FieldCreatedAt, project.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
@@ -194,6 +198,18 @@ func (_m *Project) assignValues(columns []string, values []any) error {
 				if err := json.Unmarshal(*value, &_m.McpServers); err != nil {
 					return fmt.Errorf("unmarshal field mcp_servers: %w", err)
 				}
+			}
+		case project.FieldDefaultProvider:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field default_provider", values[i])
+			} else if value.Valid {
+				_m.DefaultProvider = value.String
+			}
+		case project.FieldDefaultModel:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field default_model", values[i])
+			} else if value.Valid {
+				_m.DefaultModel = value.String
 			}
 		case project.FieldHidden:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -298,6 +314,12 @@ func (_m *Project) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("mcp_servers=")
 	builder.WriteString(fmt.Sprintf("%v", _m.McpServers))
+	builder.WriteString(", ")
+	builder.WriteString("default_provider=")
+	builder.WriteString(_m.DefaultProvider)
+	builder.WriteString(", ")
+	builder.WriteString("default_model=")
+	builder.WriteString(_m.DefaultModel)
 	builder.WriteString(", ")
 	builder.WriteString("hidden=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Hidden))

@@ -73,6 +73,34 @@ func (_c *ProjectCreate) SetMcpServers(v map[string]interface{}) *ProjectCreate 
 	return _c
 }
 
+// SetDefaultProvider sets the "default_provider" field.
+func (_c *ProjectCreate) SetDefaultProvider(v string) *ProjectCreate {
+	_c.mutation.SetDefaultProvider(v)
+	return _c
+}
+
+// SetNillableDefaultProvider sets the "default_provider" field if the given value is not nil.
+func (_c *ProjectCreate) SetNillableDefaultProvider(v *string) *ProjectCreate {
+	if v != nil {
+		_c.SetDefaultProvider(*v)
+	}
+	return _c
+}
+
+// SetDefaultModel sets the "default_model" field.
+func (_c *ProjectCreate) SetDefaultModel(v string) *ProjectCreate {
+	_c.mutation.SetDefaultModel(v)
+	return _c
+}
+
+// SetNillableDefaultModel sets the "default_model" field if the given value is not nil.
+func (_c *ProjectCreate) SetNillableDefaultModel(v *string) *ProjectCreate {
+	if v != nil {
+		_c.SetDefaultModel(*v)
+	}
+	return _c
+}
+
 // SetHidden sets the "hidden" field.
 func (_c *ProjectCreate) SetHidden(v bool) *ProjectCreate {
 	_c.mutation.SetHidden(v)
@@ -345,6 +373,14 @@ func (_c *ProjectCreate) createSpec() (*Project, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.McpServers(); ok {
 		_spec.SetField(project.FieldMcpServers, field.TypeJSON, value)
 		_node.McpServers = value
+	}
+	if value, ok := _c.mutation.DefaultProvider(); ok {
+		_spec.SetField(project.FieldDefaultProvider, field.TypeString, value)
+		_node.DefaultProvider = value
+	}
+	if value, ok := _c.mutation.DefaultModel(); ok {
+		_spec.SetField(project.FieldDefaultModel, field.TypeString, value)
+		_node.DefaultModel = value
 	}
 	if value, ok := _c.mutation.Hidden(); ok {
 		_spec.SetField(project.FieldHidden, field.TypeBool, value)

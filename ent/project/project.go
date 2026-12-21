@@ -24,6 +24,10 @@ const (
 	FieldRepoURL = "repo_url"
 	// FieldMcpServers holds the string denoting the mcp_servers field in the database.
 	FieldMcpServers = "mcp_servers"
+	// FieldDefaultProvider holds the string denoting the default_provider field in the database.
+	FieldDefaultProvider = "default_provider"
+	// FieldDefaultModel holds the string denoting the default_model field in the database.
+	FieldDefaultModel = "default_model"
 	// FieldHidden holds the string denoting the hidden field in the database.
 	FieldHidden = "hidden"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
@@ -105,6 +109,8 @@ var Columns = []string{
 	FieldDescription,
 	FieldRepoURL,
 	FieldMcpServers,
+	FieldDefaultProvider,
+	FieldDefaultModel,
 	FieldHidden,
 	FieldCreatedAt,
 	FieldUpdatedAt,
@@ -161,6 +167,16 @@ func ByDescription(opts ...sql.OrderTermOption) OrderOption {
 // ByRepoURL orders the results by the repo_url field.
 func ByRepoURL(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRepoURL, opts...).ToFunc()
+}
+
+// ByDefaultProvider orders the results by the default_provider field.
+func ByDefaultProvider(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDefaultProvider, opts...).ToFunc()
+}
+
+// ByDefaultModel orders the results by the default_model field.
+func ByDefaultModel(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDefaultModel, opts...).ToFunc()
 }
 
 // ByHidden orders the results by the hidden field.

@@ -53,21 +53,21 @@ func init() {
 	// issue.TitleValidator is a validator for the "title" field. It is called by the builders before save.
 	issue.TitleValidator = issueDescTitle.Validators[0].(func(string) error)
 	// issueDescCreatedAt is the schema descriptor for created_at field.
-	issueDescCreatedAt := issueFields[5].Descriptor()
+	issueDescCreatedAt := issueFields[7].Descriptor()
 	// issue.DefaultCreatedAt holds the default value on creation for the created_at field.
 	issue.DefaultCreatedAt = issueDescCreatedAt.Default.(func() time.Time)
 	// issueDescUpdatedAt is the schema descriptor for updated_at field.
-	issueDescUpdatedAt := issueFields[6].Descriptor()
+	issueDescUpdatedAt := issueFields[8].Descriptor()
 	// issue.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	issue.DefaultUpdatedAt = issueDescUpdatedAt.Default.(func() time.Time)
 	// issue.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	issue.UpdateDefaultUpdatedAt = issueDescUpdatedAt.UpdateDefault.(func() time.Time)
 	// issueDescShepherdWatch is the schema descriptor for shepherd_watch field.
-	issueDescShepherdWatch := issueFields[10].Descriptor()
+	issueDescShepherdWatch := issueFields[12].Descriptor()
 	// issue.DefaultShepherdWatch holds the default value on creation for the shepherd_watch field.
 	issue.DefaultShepherdWatch = issueDescShepherdWatch.Default.(bool)
 	// issueDescShepherdRounds is the schema descriptor for shepherd_rounds field.
-	issueDescShepherdRounds := issueFields[11].Descriptor()
+	issueDescShepherdRounds := issueFields[13].Descriptor()
 	// issue.DefaultShepherdRounds holds the default value on creation for the shepherd_rounds field.
 	issue.DefaultShepherdRounds = issueDescShepherdRounds.Default.(int)
 	mcpserverFields := schema.MCPServer{}.Fields()
@@ -101,15 +101,15 @@ func init() {
 	// project.PathValidator is a validator for the "path" field. It is called by the builders before save.
 	project.PathValidator = projectDescPath.Validators[0].(func(string) error)
 	// projectDescHidden is the schema descriptor for hidden field.
-	projectDescHidden := projectFields[5].Descriptor()
+	projectDescHidden := projectFields[7].Descriptor()
 	// project.DefaultHidden holds the default value on creation for the hidden field.
 	project.DefaultHidden = projectDescHidden.Default.(bool)
 	// projectDescCreatedAt is the schema descriptor for created_at field.
-	projectDescCreatedAt := projectFields[6].Descriptor()
+	projectDescCreatedAt := projectFields[8].Descriptor()
 	// project.DefaultCreatedAt holds the default value on creation for the created_at field.
 	project.DefaultCreatedAt = projectDescCreatedAt.Default.(func() time.Time)
 	// projectDescUpdatedAt is the schema descriptor for updated_at field.
-	projectDescUpdatedAt := projectFields[7].Descriptor()
+	projectDescUpdatedAt := projectFields[9].Descriptor()
 	// project.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	project.DefaultUpdatedAt = projectDescUpdatedAt.Default.(func() time.Time)
 	// project.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
@@ -145,15 +145,15 @@ func init() {
 	// sheep.NameValidator is a validator for the "name" field. It is called by the builders before save.
 	sheep.NameValidator = sheepDescName.Validators[0].(func(string) error)
 	// sheepDescConsecutiveFailures is the schema descriptor for consecutive_failures field.
-	sheepDescConsecutiveFailures := sheepFields[4].Descriptor()
+	sheepDescConsecutiveFailures := sheepFields[5].Descriptor()
 	// sheep.DefaultConsecutiveFailures holds the default value on creation for the consecutive_failures field.
 	sheep.DefaultConsecutiveFailures = sheepDescConsecutiveFailures.Default.(int)
 	// sheepDescCreatedAt is the schema descriptor for created_at field.
-	sheepDescCreatedAt := sheepFields[5].Descriptor()
+	sheepDescCreatedAt := sheepFields[6].Descriptor()
 	// sheep.DefaultCreatedAt holds the default value on creation for the created_at field.
 	sheep.DefaultCreatedAt = sheepDescCreatedAt.Default.(func() time.Time)
 	// sheepDescUpdatedAt is the schema descriptor for updated_at field.
-	sheepDescUpdatedAt := sheepFields[6].Descriptor()
+	sheepDescUpdatedAt := sheepFields[7].Descriptor()
 	// sheep.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	sheep.DefaultUpdatedAt = sheepDescUpdatedAt.Default.(func() time.Time)
 	// sheep.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.

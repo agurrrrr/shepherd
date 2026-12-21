@@ -695,6 +695,8 @@ type IssueMutation struct {
 	status               *issue.Status
 	body                 *string
 	goal                 *string
+	provider             *string
+	model                *string
 	created_at           *time.Time
 	updated_at           *time.Time
 	started_at           *time.Time
@@ -1022,6 +1024,104 @@ func (m *IssueMutation) GoalCleared() bool {
 func (m *IssueMutation) ResetGoal() {
 	m.goal = nil
 	delete(m.clearedFields, issue.FieldGoal)
+}
+
+// SetProvider sets the "provider" field.
+func (m *IssueMutation) SetProvider(s string) {
+	m.provider = &s
+}
+
+// Provider returns the value of the "provider" field in the mutation.
+func (m *IssueMutation) Provider() (r string, exists bool) {
+	v := m.provider
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProvider returns the old "provider" field's value of the Issue entity.
+// If the Issue object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IssueMutation) OldProvider(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProvider is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProvider requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProvider: %w", err)
+	}
+	return oldValue.Provider, nil
+}
+
+// ClearProvider clears the value of the "provider" field.
+func (m *IssueMutation) ClearProvider() {
+	m.provider = nil
+	m.clearedFields[issue.FieldProvider] = struct{}{}
+}
+
+// ProviderCleared returns if the "provider" field was cleared in this mutation.
+func (m *IssueMutation) ProviderCleared() bool {
+	_, ok := m.clearedFields[issue.FieldProvider]
+	return ok
+}
+
+// ResetProvider resets all changes to the "provider" field.
+func (m *IssueMutation) ResetProvider() {
+	m.provider = nil
+	delete(m.clearedFields, issue.FieldProvider)
+}
+
+// SetModel sets the "model" field.
+func (m *IssueMutation) SetModel(s string) {
+	m.model = &s
+}
+
+// Model returns the value of the "model" field in the mutation.
+func (m *IssueMutation) Model() (r string, exists bool) {
+	v := m.model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModel returns the old "model" field's value of the Issue entity.
+// If the Issue object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IssueMutation) OldModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModel: %w", err)
+	}
+	return oldValue.Model, nil
+}
+
+// ClearModel clears the value of the "model" field.
+func (m *IssueMutation) ClearModel() {
+	m.model = nil
+	m.clearedFields[issue.FieldModel] = struct{}{}
+}
+
+// ModelCleared returns if the "model" field was cleared in this mutation.
+func (m *IssueMutation) ModelCleared() bool {
+	_, ok := m.clearedFields[issue.FieldModel]
+	return ok
+}
+
+// ResetModel resets all changes to the "model" field.
+func (m *IssueMutation) ResetModel() {
+	m.model = nil
+	delete(m.clearedFields, issue.FieldModel)
 }
 
 // SetCreatedAt sets the "created_at" field.
@@ -1641,7 +1741,7 @@ func (m *IssueMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *IssueMutation) Fields() []string {
-	fields := make([]string, 0, 14)
+	fields := make([]string, 0, 16)
 	if m.title != nil {
 		fields = append(fields, issue.FieldTitle)
 	}
@@ -1656,6 +1756,12 @@ func (m *IssueMutation) Fields() []string {
 	}
 	if m.goal != nil {
 		fields = append(fields, issue.FieldGoal)
+	}
+	if m.provider != nil {
+		fields = append(fields, issue.FieldProvider)
+	}
+	if m.model != nil {
+		fields = append(fields, issue.FieldModel)
 	}
 	if m.created_at != nil {
 		fields = append(fields, issue.FieldCreatedAt)
@@ -1702,6 +1808,10 @@ func (m *IssueMutation) Field(name string) (ent.Value, bool) {
 		return m.Body()
 	case issue.FieldGoal:
 		return m.Goal()
+	case issue.FieldProvider:
+		return m.Provider()
+	case issue.FieldModel:
+		return m.Model()
 	case issue.FieldCreatedAt:
 		return m.CreatedAt()
 	case issue.FieldUpdatedAt:
@@ -1739,6 +1849,10 @@ func (m *IssueMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldBody(ctx)
 	case issue.FieldGoal:
 		return m.OldGoal(ctx)
+	case issue.FieldProvider:
+		return m.OldProvider(ctx)
+	case issue.FieldModel:
+		return m.OldModel(ctx)
 	case issue.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	case issue.FieldUpdatedAt:
@@ -1800,6 +1914,20 @@ func (m *IssueMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetGoal(v)
+		return nil
+	case issue.FieldProvider:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProvider(v)
+		return nil
+	case issue.FieldModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModel(v)
 		return nil
 	case issue.FieldCreatedAt:
 		v, ok := value.(time.Time)
@@ -1915,6 +2043,12 @@ func (m *IssueMutation) ClearedFields() []string {
 	if m.FieldCleared(issue.FieldGoal) {
 		fields = append(fields, issue.FieldGoal)
 	}
+	if m.FieldCleared(issue.FieldProvider) {
+		fields = append(fields, issue.FieldProvider)
+	}
+	if m.FieldCleared(issue.FieldModel) {
+		fields = append(fields, issue.FieldModel)
+	}
 	if m.FieldCleared(issue.FieldStartedAt) {
 		fields = append(fields, issue.FieldStartedAt)
 	}
@@ -1949,6 +2083,12 @@ func (m *IssueMutation) ClearField(name string) error {
 		return nil
 	case issue.FieldGoal:
 		m.ClearGoal()
+		return nil
+	case issue.FieldProvider:
+		m.ClearProvider()
+		return nil
+	case issue.FieldModel:
+		m.ClearModel()
 		return nil
 	case issue.FieldStartedAt:
 		m.ClearStartedAt()
@@ -1987,6 +2127,12 @@ func (m *IssueMutation) ResetField(name string) error {
 		return nil
 	case issue.FieldGoal:
 		m.ResetGoal()
+		return nil
+	case issue.FieldProvider:
+		m.ResetProvider()
+		return nil
+	case issue.FieldModel:
+		m.ResetModel()
 		return nil
 	case issue.FieldCreatedAt:
 		m.ResetCreatedAt()
@@ -3159,6 +3305,8 @@ type ProjectMutation struct {
 	description          *string
 	repo_url             *string
 	mcp_servers          *map[string]interface{}
+	default_provider     *string
+	default_model        *string
 	hidden               *bool
 	created_at           *time.Time
 	updated_at           *time.Time
@@ -3503,6 +3651,104 @@ func (m *ProjectMutation) McpServersCleared() bool {
 func (m *ProjectMutation) ResetMcpServers() {
 	m.mcp_servers = nil
 	delete(m.clearedFields, project.FieldMcpServers)
+}
+
+// SetDefaultProvider sets the "default_provider" field.
+func (m *ProjectMutation) SetDefaultProvider(s string) {
+	m.default_provider = &s
+}
+
+// DefaultProvider returns the value of the "default_provider" field in the mutation.
+func (m *ProjectMutation) DefaultProvider() (r string, exists bool) {
+	v := m.default_provider
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultProvider returns the old "default_provider" field's value of the Project entity.
+// If the Project object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectMutation) OldDefaultProvider(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultProvider is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultProvider requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultProvider: %w", err)
+	}
+	return oldValue.DefaultProvider, nil
+}
+
+// ClearDefaultProvider clears the value of the "default_provider" field.
+func (m *ProjectMutation) ClearDefaultProvider() {
+	m.default_provider = nil
+	m.clearedFields[project.FieldDefaultProvider] = struct{}{}
+}
+
+// DefaultProviderCleared returns if the "default_provider" field was cleared in this mutation.
+func (m *ProjectMutation) DefaultProviderCleared() bool {
+	_, ok := m.clearedFields[project.FieldDefaultProvider]
+	return ok
+}
+
+// ResetDefaultProvider resets all changes to the "default_provider" field.
+func (m *ProjectMutation) ResetDefaultProvider() {
+	m.default_provider = nil
+	delete(m.clearedFields, project.FieldDefaultProvider)
+}
+
+// SetDefaultModel sets the "default_model" field.
+func (m *ProjectMutation) SetDefaultModel(s string) {
+	m.default_model = &s
+}
+
+// DefaultModel returns the value of the "default_model" field in the mutation.
+func (m *ProjectMutation) DefaultModel() (r string, exists bool) {
+	v := m.default_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultModel returns the old "default_model" field's value of the Project entity.
+// If the Project object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectMutation) OldDefaultModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultModel: %w", err)
+	}
+	return oldValue.DefaultModel, nil
+}
+
+// ClearDefaultModel clears the value of the "default_model" field.
+func (m *ProjectMutation) ClearDefaultModel() {
+	m.default_model = nil
+	m.clearedFields[project.FieldDefaultModel] = struct{}{}
+}
+
+// DefaultModelCleared returns if the "default_model" field was cleared in this mutation.
+func (m *ProjectMutation) DefaultModelCleared() bool {
+	_, ok := m.clearedFields[project.FieldDefaultModel]
+	return ok
+}
+
+// ResetDefaultModel resets all changes to the "default_model" field.
+func (m *ProjectMutation) ResetDefaultModel() {
+	m.default_model = nil
+	delete(m.clearedFields, project.FieldDefaultModel)
 }
 
 // SetHidden sets the "hidden" field.
@@ -4010,7 +4256,7 @@ func (m *ProjectMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProjectMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 10)
 	if m.name != nil {
 		fields = append(fields, project.FieldName)
 	}
@@ -4025,6 +4271,12 @@ func (m *ProjectMutation) Fields() []string {
 	}
 	if m.mcp_servers != nil {
 		fields = append(fields, project.FieldMcpServers)
+	}
+	if m.default_provider != nil {
+		fields = append(fields, project.FieldDefaultProvider)
+	}
+	if m.default_model != nil {
+		fields = append(fields, project.FieldDefaultModel)
 	}
 	if m.hidden != nil {
 		fields = append(fields, project.FieldHidden)
@@ -4053,6 +4305,10 @@ func (m *ProjectMutation) Field(name string) (ent.Value, bool) {
 		return m.RepoURL()
 	case project.FieldMcpServers:
 		return m.McpServers()
+	case project.FieldDefaultProvider:
+		return m.DefaultProvider()
+	case project.FieldDefaultModel:
+		return m.DefaultModel()
 	case project.FieldHidden:
 		return m.Hidden()
 	case project.FieldCreatedAt:
@@ -4078,6 +4334,10 @@ func (m *ProjectMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldRepoURL(ctx)
 	case project.FieldMcpServers:
 		return m.OldMcpServers(ctx)
+	case project.FieldDefaultProvider:
+		return m.OldDefaultProvider(ctx)
+	case project.FieldDefaultModel:
+		return m.OldDefaultModel(ctx)
 	case project.FieldHidden:
 		return m.OldHidden(ctx)
 	case project.FieldCreatedAt:
@@ -4127,6 +4387,20 @@ func (m *ProjectMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetMcpServers(v)
+		return nil
+	case project.FieldDefaultProvider:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultProvider(v)
+		return nil
+	case project.FieldDefaultModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultModel(v)
 		return nil
 	case project.FieldHidden:
 		v, ok := value.(bool)
@@ -4188,6 +4462,12 @@ func (m *ProjectMutation) ClearedFields() []string {
 	if m.FieldCleared(project.FieldMcpServers) {
 		fields = append(fields, project.FieldMcpServers)
 	}
+	if m.FieldCleared(project.FieldDefaultProvider) {
+		fields = append(fields, project.FieldDefaultProvider)
+	}
+	if m.FieldCleared(project.FieldDefaultModel) {
+		fields = append(fields, project.FieldDefaultModel)
+	}
 	return fields
 }
 
@@ -4211,6 +4491,12 @@ func (m *ProjectMutation) ClearField(name string) error {
 	case project.FieldMcpServers:
 		m.ClearMcpServers()
 		return nil
+	case project.FieldDefaultProvider:
+		m.ClearDefaultProvider()
+		return nil
+	case project.FieldDefaultModel:
+		m.ClearDefaultModel()
+		return nil
 	}
 	return fmt.Errorf("unknown Project nullable field %s", name)
 }
@@ -4233,6 +4519,12 @@ func (m *ProjectMutation) ResetField(name string) error {
 		return nil
 	case project.FieldMcpServers:
 		m.ResetMcpServers()
+		return nil
+	case project.FieldDefaultProvider:
+		m.ResetDefaultProvider()
+		return nil
+	case project.FieldDefaultModel:
+		m.ResetDefaultModel()
 		return nil
 	case project.FieldHidden:
 		m.ResetHidden()
@@ -5484,6 +5776,7 @@ type SheepMutation struct {
 	status                  *sheep.Status
 	session_id              *string
 	provider                *sheep.Provider
+	model                   *string
 	consecutive_failures    *int
 	addconsecutive_failures *int
 	created_at              *time.Time
@@ -5754,6 +6047,55 @@ func (m *SheepMutation) OldProvider(ctx context.Context) (v sheep.Provider, err 
 // ResetProvider resets all changes to the "provider" field.
 func (m *SheepMutation) ResetProvider() {
 	m.provider = nil
+}
+
+// SetModel sets the "model" field.
+func (m *SheepMutation) SetModel(s string) {
+	m.model = &s
+}
+
+// Model returns the value of the "model" field in the mutation.
+func (m *SheepMutation) Model() (r string, exists bool) {
+	v := m.model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModel returns the old "model" field's value of the Sheep entity.
+// If the Sheep object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SheepMutation) OldModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModel: %w", err)
+	}
+	return oldValue.Model, nil
+}
+
+// ClearModel clears the value of the "model" field.
+func (m *SheepMutation) ClearModel() {
+	m.model = nil
+	m.clearedFields[sheep.FieldModel] = struct{}{}
+}
+
+// ModelCleared returns if the "model" field was cleared in this mutation.
+func (m *SheepMutation) ModelCleared() bool {
+	_, ok := m.clearedFields[sheep.FieldModel]
+	return ok
+}
+
+// ResetModel resets all changes to the "model" field.
+func (m *SheepMutation) ResetModel() {
+	m.model = nil
+	delete(m.clearedFields, sheep.FieldModel)
 }
 
 // SetConsecutiveFailures sets the "consecutive_failures" field.
@@ -6050,7 +6392,7 @@ func (m *SheepMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SheepMutation) Fields() []string {
-	fields := make([]string, 0, 7)
+	fields := make([]string, 0, 8)
 	if m.name != nil {
 		fields = append(fields, sheep.FieldName)
 	}
@@ -6062,6 +6404,9 @@ func (m *SheepMutation) Fields() []string {
 	}
 	if m.provider != nil {
 		fields = append(fields, sheep.FieldProvider)
+	}
+	if m.model != nil {
+		fields = append(fields, sheep.FieldModel)
 	}
 	if m.consecutive_failures != nil {
 		fields = append(fields, sheep.FieldConsecutiveFailures)
@@ -6088,6 +6433,8 @@ func (m *SheepMutation) Field(name string) (ent.Value, bool) {
 		return m.SessionID()
 	case sheep.FieldProvider:
 		return m.Provider()
+	case sheep.FieldModel:
+		return m.Model()
 	case sheep.FieldConsecutiveFailures:
 		return m.ConsecutiveFailures()
 	case sheep.FieldCreatedAt:
@@ -6111,6 +6458,8 @@ func (m *SheepMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldSessionID(ctx)
 	case sheep.FieldProvider:
 		return m.OldProvider(ctx)
+	case sheep.FieldModel:
+		return m.OldModel(ctx)
 	case sheep.FieldConsecutiveFailures:
 		return m.OldConsecutiveFailures(ctx)
 	case sheep.FieldCreatedAt:
@@ -6153,6 +6502,13 @@ func (m *SheepMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetProvider(v)
+		return nil
+	case sheep.FieldModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModel(v)
 		return nil
 	case sheep.FieldConsecutiveFailures:
 		v, ok := value.(int)
@@ -6223,6 +6579,9 @@ func (m *SheepMutation) ClearedFields() []string {
 	if m.FieldCleared(sheep.FieldSessionID) {
 		fields = append(fields, sheep.FieldSessionID)
 	}
+	if m.FieldCleared(sheep.FieldModel) {
+		fields = append(fields, sheep.FieldModel)
+	}
 	return fields
 }
 
@@ -6239,6 +6598,9 @@ func (m *SheepMutation) ClearField(name string) error {
 	switch name {
 	case sheep.FieldSessionID:
 		m.ClearSessionID()
+		return nil
+	case sheep.FieldModel:
+		m.ClearModel()
 		return nil
 	}
 	return fmt.Errorf("unknown Sheep nullable field %s", name)
@@ -6259,6 +6621,9 @@ func (m *SheepMutation) ResetField(name string) error {
 		return nil
 	case sheep.FieldProvider:
 		m.ResetProvider()
+		return nil
+	case sheep.FieldModel:
+		m.ResetModel()
 		return nil
 	case sheep.FieldConsecutiveFailures:
 		m.ResetConsecutiveFailures()

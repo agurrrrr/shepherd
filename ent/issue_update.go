@@ -112,6 +112,46 @@ func (_u *IssueUpdate) ClearGoal() *IssueUpdate {
 	return _u
 }
 
+// SetProvider sets the "provider" field.
+func (_u *IssueUpdate) SetProvider(v string) *IssueUpdate {
+	_u.mutation.SetProvider(v)
+	return _u
+}
+
+// SetNillableProvider sets the "provider" field if the given value is not nil.
+func (_u *IssueUpdate) SetNillableProvider(v *string) *IssueUpdate {
+	if v != nil {
+		_u.SetProvider(*v)
+	}
+	return _u
+}
+
+// ClearProvider clears the value of the "provider" field.
+func (_u *IssueUpdate) ClearProvider() *IssueUpdate {
+	_u.mutation.ClearProvider()
+	return _u
+}
+
+// SetModel sets the "model" field.
+func (_u *IssueUpdate) SetModel(v string) *IssueUpdate {
+	_u.mutation.SetModel(v)
+	return _u
+}
+
+// SetNillableModel sets the "model" field if the given value is not nil.
+func (_u *IssueUpdate) SetNillableModel(v *string) *IssueUpdate {
+	if v != nil {
+		_u.SetModel(*v)
+	}
+	return _u
+}
+
+// ClearModel clears the value of the "model" field.
+func (_u *IssueUpdate) ClearModel() *IssueUpdate {
+	_u.mutation.ClearModel()
+	return _u
+}
+
 // SetUpdatedAt sets the "updated_at" field.
 func (_u *IssueUpdate) SetUpdatedAt(v time.Time) *IssueUpdate {
 	_u.mutation.SetUpdatedAt(v)
@@ -450,6 +490,18 @@ func (_u *IssueUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.GoalCleared() {
 		_spec.ClearField(issue.FieldGoal, field.TypeString)
 	}
+	if value, ok := _u.mutation.Provider(); ok {
+		_spec.SetField(issue.FieldProvider, field.TypeString, value)
+	}
+	if _u.mutation.ProviderCleared() {
+		_spec.ClearField(issue.FieldProvider, field.TypeString)
+	}
+	if value, ok := _u.mutation.Model(); ok {
+		_spec.SetField(issue.FieldModel, field.TypeString, value)
+	}
+	if _u.mutation.ModelCleared() {
+		_spec.ClearField(issue.FieldModel, field.TypeString)
+	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(issue.FieldUpdatedAt, field.TypeTime, value)
 	}
@@ -733,6 +785,46 @@ func (_u *IssueUpdateOne) SetNillableGoal(v *string) *IssueUpdateOne {
 // ClearGoal clears the value of the "goal" field.
 func (_u *IssueUpdateOne) ClearGoal() *IssueUpdateOne {
 	_u.mutation.ClearGoal()
+	return _u
+}
+
+// SetProvider sets the "provider" field.
+func (_u *IssueUpdateOne) SetProvider(v string) *IssueUpdateOne {
+	_u.mutation.SetProvider(v)
+	return _u
+}
+
+// SetNillableProvider sets the "provider" field if the given value is not nil.
+func (_u *IssueUpdateOne) SetNillableProvider(v *string) *IssueUpdateOne {
+	if v != nil {
+		_u.SetProvider(*v)
+	}
+	return _u
+}
+
+// ClearProvider clears the value of the "provider" field.
+func (_u *IssueUpdateOne) ClearProvider() *IssueUpdateOne {
+	_u.mutation.ClearProvider()
+	return _u
+}
+
+// SetModel sets the "model" field.
+func (_u *IssueUpdateOne) SetModel(v string) *IssueUpdateOne {
+	_u.mutation.SetModel(v)
+	return _u
+}
+
+// SetNillableModel sets the "model" field if the given value is not nil.
+func (_u *IssueUpdateOne) SetNillableModel(v *string) *IssueUpdateOne {
+	if v != nil {
+		_u.SetModel(*v)
+	}
+	return _u
+}
+
+// ClearModel clears the value of the "model" field.
+func (_u *IssueUpdateOne) ClearModel() *IssueUpdateOne {
+	_u.mutation.ClearModel()
 	return _u
 }
 
@@ -1103,6 +1195,18 @@ func (_u *IssueUpdateOne) sqlSave(ctx context.Context) (_node *Issue, err error)
 	}
 	if _u.mutation.GoalCleared() {
 		_spec.ClearField(issue.FieldGoal, field.TypeString)
+	}
+	if value, ok := _u.mutation.Provider(); ok {
+		_spec.SetField(issue.FieldProvider, field.TypeString, value)
+	}
+	if _u.mutation.ProviderCleared() {
+		_spec.ClearField(issue.FieldProvider, field.TypeString)
+	}
+	if value, ok := _u.mutation.Model(); ok {
+		_spec.SetField(issue.FieldModel, field.TypeString, value)
+	}
+	if _u.mutation.ModelCleared() {
+		_spec.ClearField(issue.FieldModel, field.TypeString)
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(issue.FieldUpdatedAt, field.TypeTime, value)
