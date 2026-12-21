@@ -28,6 +28,10 @@ type Issue struct {
 	Body string `json:"body,omitempty"`
 	// 성공 여부 판단 기준
 	Goal string `json:"goal,omitempty"`
+	// 이 이슈의 작업을 실행할 프로바이더 지정 (비어 있으면 프로젝트 기본값)
+	Provider string `json:"provider,omitempty"`
+	// 이 이슈의 작업을 실행할 모델 지정 (비어 있으면 프로젝트 기본값)
+	Model string `json:"model,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// UpdatedAt holds the value of the "updated_at" field.
@@ -117,7 +121,7 @@ func (*Issue) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case issue.FieldID, issue.FieldParentID, issue.FieldShepherdRounds:
 			values[i] = new(sql.NullInt64)
-		case issue.FieldTitle, issue.FieldType, issue.FieldStatus, issue.FieldBody, issue.FieldGoal, issue.FieldShepherdLastReview:
+		case issue.FieldTitle, issue.FieldType, issue.FieldStatus, issue.FieldBody, issue.FieldGoal, issue.FieldProvider, issue.FieldModel, issue.FieldShepherdLastReview:
 			values[i] = new(sql.NullString)
 		case issue.FieldCreatedAt, issue.FieldUpdatedAt, issue.FieldStartedAt, issue.FieldCompletedAt, issue.FieldShepherdWatchedAt:
 			values[i] = new(sql.NullTime)
@@ -173,6 +177,18 @@ func (_m *Issue) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field goal", values[i])
 			} else if value.Valid {
 				_m.Goal = value.String
+			}
+		case issue.FieldProvider:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field provider", values[i])
+			} else if value.Valid {
+				_m.Provider = value.String
+			}
+		case issue.FieldModel:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field model", values[i])
+			} else if value.Valid {
+				_m.Model = value.String
 			}
 		case issue.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -309,6 +325,12 @@ func (_m *Issue) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("goal=")
 	builder.WriteString(_m.Goal)
+	builder.WriteString(", ")
+	builder.WriteString("provider=")
+	builder.WriteString(_m.Provider)
+	builder.WriteString(", ")
+	builder.WriteString("model=")
+	builder.WriteString(_m.Model)
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

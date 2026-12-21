@@ -33,6 +33,12 @@ func (Issue) Fields() []ent.Field {
 		field.Text("goal").
 			Optional().
 			Comment("성공 여부 판단 기준"),
+		field.String("provider").
+			Optional().
+			Comment("이 이슈의 작업을 실행할 프로바이더 지정 (비어 있으면 프로젝트 기본값)"),
+		field.String("model").
+			Optional().
+			Comment("이 이슈의 작업을 실행할 모델 지정 (비어 있으면 프로젝트 기본값)"),
 		field.Time("created_at").
 			Default(time.Now).
 			Immutable(),
