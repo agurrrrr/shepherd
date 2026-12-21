@@ -16,6 +16,8 @@
 	//   open_project  → link to /projects/:target_name
 	//   open_issue    → link handled by the page (opens the board's detail)
 	//   open_settings → link to /settings (목자 탭)
+	//   resolve_merge_conflict → link to the conflicted thread's tab on the
+	//     project screen (/projects/:project?thread=:target_id), #22
 	// "확인함" posts the fingerprint to /api/shepherd/attention/ack; the item
 	// disappears until its fingerprint changes (new failure, new round...).
 	//
@@ -155,6 +157,12 @@
 		switch (item.action_kind) {
 			case 'open_project': return `/projects/${encodeURIComponent(item.target_name)}`;
 			case 'open_settings': return '/settings';
+			// merge_conflict (#19/#22): jump to the conversation's tab on the
+			// project screen, where the merge status card offers the actions.
+			case 'resolve_merge_conflict':
+				return item.project && item.target_id
+					? `/projects/${encodeURIComponent(item.project)}?thread=${item.target_id}`
+					: null;
 			default: return null;
 		}
 	}
@@ -275,7 +283,11 @@
 									{/if}
 									{#if linkHref(item)}
 										<a class="btn btn-sm" href={linkHref(item)}>
-											{item.action_kind === 'open_settings' ? $t('attention.openSettings') : $t('attention.openProject')}
+											{item.action_kind === 'open_settings'
+												? $t('attention.openSettings')
+												: item.action_kind === 'resolve_merge_conflict'
+													? $t('attention.openThread')
+													: $t('attention.openProject')}
 											<Icon name="arrow-up-right" size={12} />
 										</a>
 									{/if}

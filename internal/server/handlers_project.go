@@ -126,6 +126,7 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 		"default_provider": p.DefaultProvider,
 		"default_model":    p.DefaultModel,
 		"parallelism":      p.Parallelism,
+		"parallelism_max":  project.MaxParallelism,
 		"worktree_setup":   steps,
 	}
 	if ok, reason := worktree.Supported(c.Context(), p.Path); ok {

@@ -18,6 +18,7 @@
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import ThreadTabs from '$lib/components/ThreadTabs.svelte';
 	import ThreadPane from '$lib/components/ThreadPane.svelte';
+	import MergeStatusPanel from '$lib/components/MergeStatusPanel.svelte';
 	import CommandInput from '$lib/components/CommandInput.svelte';
 	import Pagination from '$lib/components/Pagination.svelte';
 	import GitGraph from '$lib/components/GitGraph.svelte';
@@ -73,6 +74,14 @@
 		.map((t) => ({ ...t, unread: threadEntry(buffers, t.id)?.unread || 0 })));
 	let closedThreadList = $derived(threads.filter((t) => t.status === 'closed'));
 	let activeLines = $derived(threadEntry(buffers, activeThreadId)?.lines || []);
+
+	// Merge status card (#22): opened by clicking a tab's merge badge. It
+	// follows the selected thread — switching tabs closes it, and the
+	// thread_updated refresh keeps its state fresh after a merge action.
+	let mergePanelId = $state(null);
+	let mergePanelThread = $derived(threads.find((t) => t.id === mergePanelId && t.id === activeThreadId
+		&& t.status === 'open' && t.merge_state && t.merge_state !== 'none') || null);
+	let runningCount = $derived(threads.filter((t) => t.running_task_id).length);
 
 	// Sheep pool (#11): the pool decides which sheep can pick up a task, so
 	// the page watches it for the "no sheep for this provider" banner.
@@ -666,6 +675,29 @@
 		return null;
 	}
 
+	// Merge actions (#22). The panel calls these with an action kind; each
+	// returns an error string or null. The server's thread_updated events also
+	// refresh the list, but the reload here keeps the badge fresh even when the
+	// action leaves the state unchanged (e.g. a merge attempt that conflicts
+	// again).
+	async function runThreadMergeAction(id, kind) {
+		const urls = {
+			resolve: `/api/threads/${id}/resolve`,
+			merge: `/api/threads/${id}/merge`,
+			discard: `/api/threads/${id}/discard`
+		};
+		const body = kind === 'discard' ? { confirm: true } : {};
+		const res = await apiPost(urls[kind], body);
+		if (!res?.success) return res?.message || 'Merge action failed';
+		await loadThreads();
+		return null;
+	}
+
+	function openMergePanel(th) {
+		mergePanelId = th.id;
+		selectThread(th.id);
+	}
+
 	function threadLabelText(th) {
 		if (th.title) return th.title;
 		if (th.kind === 'default') return $t('threads.defaultTitle');
@@ -926,6 +958,11 @@
 				</p>
 			</div>
 			<div class="header-status">
+				{#if (project.parallelism ?? 1) >= 2}
+					<span class="parallel-pill mono num" title={$t('project.parallelismPillTitle')}>
+						{$t('project.runningOfParallel', { running: runningCount, max: project.parallelism })}
+					</span>
+				{/if}
 				{#if hasRunningTask && runningSheepName}
 					<div class="sheep-pill" class:working={true}>
 						<span class="sheep-ava" aria-hidden="true">{[...runningSheepName][0]}</span>
@@ -992,7 +1029,15 @@
 					onRename={renameThread}
 					onClose={closeThread}
 					onReopen={reopenThread}
+					onMergeBadge={openMergePanel}
 				/>
+				{#if mergePanelThread}
+					<MergeStatusPanel
+						thread={mergePanelThread}
+						onAction={(kind) => runThreadMergeAction(mergePanelThread.id, kind)}
+						onClose={() => { mergePanelId = null; }}
+					/>
+				{/if}
 				<div class="output-fill" role="tabpanel" id="thread-panel" aria-labelledby={activeThreadId ? `threadtab-${activeThreadId}` : undefined}>
 					<ThreadPane lines={activeLines} magi={effectiveProvider === 'magi'} />
 				</div>
@@ -1498,6 +1543,16 @@
 		gap: 8px;
 		padding: 3px 4px 3px 3px;
 		border-radius: 0;
+		background: var(--well);
+		box-shadow: inset 0 0 0 2px #000;
+	}
+
+	.parallel-pill {
+		display: inline-flex;
+		align-items: center;
+		padding: 3px 8px;
+		font-size: var(--fs-xs);
+		color: var(--text-secondary);
 		background: var(--well);
 		box-shadow: inset 0 0 0 2px #000;
 	}

@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { apiGet, apiPatch, apiPost, apiPut } from '$lib/api.js';
 	import { t } from '$lib/i18n/index.js';
+	import { parallelismOptions, unmergedThreads } from '$lib/mergeActions.js';
 
 	// The sheep rename/candidate UI moved to SheepManager (#11): sheep are no
 	// longer attached to a project, so renaming lives in the sheep pool screen.
@@ -13,6 +14,20 @@
 	let saving = $state(false);
 	let saveMsg = $state('');
 	let parallelism = $state(1);
+
+	// Parallelism (#22): the select holds the pending value, `parallelism` the
+	// saved one. The server owns validation; a refusal (e.g. unmerged
+	// conversations block lowering to 1) shows its reason plus links to the
+	// threads that block it.
+	let parallelSelected = $state(1);
+	let parallelSupported = $state(true);
+	let parallelUnsupportedReason = $state('');
+	let parallelMax = $state(1);
+	let parallelSaving = $state(false);
+	let parallelMsg = $state('');
+	let parallelMsgError = $state(false);
+	let blockingThreads = $state([]);
+	let parallelOptions = $derived(parallelismOptions(parallelMax));
 
 	let steps = $state([]);
 	let savingSetup = $state(false);
@@ -45,6 +60,10 @@
 		}
 		if (projectRes?.data) {
 			parallelism = projectRes.data.parallelism ?? 1;
+			parallelSelected = parallelism;
+			parallelSupported = projectRes.data.parallel_supported !== false;
+			parallelUnsupportedReason = projectRes.data.parallel_unsupported_reason || '';
+			parallelMax = projectRes.data.parallelism_max || 1;
 			const list = projectRes.data.worktree_setup || [];
 			steps = list.map((step) => ({
 				kind: step.kind || 'copy',
@@ -159,6 +178,29 @@
 		setTimeout(() => { pruneMsg = ''; }, 4000);
 	}
 
+	async function saveParallelism() {
+		if (parallelSaving || parallelSelected === parallelism) return;
+		parallelSaving = true;
+		parallelMsg = '';
+		parallelMsgError = false;
+		blockingThreads = [];
+		const res = await apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, {
+			parallelism: parallelSelected
+		});
+		if (res?.success) {
+			parallelism = res.data?.parallelism ?? parallelSelected;
+			parallelSelected = parallelism;
+			parallelMsg = $t('projectSettings.parallelismSaved');
+		} else {
+			parallelMsgError = true;
+			parallelMsg = res?.message || $t('projectSettings.saveFailed', { message: '' });
+			const thRes = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/threads`);
+			if (thRes?.data) blockingThreads = unmergedThreads(thRes.data);
+		}
+		parallelSaving = false;
+		setTimeout(() => { parallelMsg = ''; blockingThreads = []; }, 8000);
+	}
+
 	onMount(loadSettings);
 </script>
 
@@ -166,6 +208,65 @@
 	{#if !loaded}
 		<p class="text-muted">{$t('projectSettings.loading')}</p>
 	{:else}
+		<div class="project-settings-section">
+			<h4><Icon name="layers" size={15} /> {$t('projectSettings.parallelismTitle')}</h4>
+			<p class="hint">{$t('projectSettings.parallelismHint')}</p>
+			{#if !parallelSupported}
+				<p class="parallel-unsupported" role="note">
+					<Icon name="alert-triangle" size={13} />
+					<span>{$t('projectSettings.parallelismUnsupported', { reason: parallelUnsupportedReason })}</span>
+				</p>
+			{/if}
+			<div class="parallel-row">
+				<label class="parallel-label" for="parallelism-select">{$t('projectSettings.parallelismValue')}</label>
+				<select
+					id="parallelism-select"
+					class="input parallel-select"
+					value={parallelSelected}
+					onchange={(e) => { parallelSelected = Number(e.currentTarget.value); }}
+					disabled={!parallelSupported || parallelSaving}
+				>
+					{#each parallelOptions as n}
+						<option value={n}>{n}</option>
+					{/each}
+				</select>
+				<button
+					class="btn btn-primary"
+					onclick={saveParallelism}
+					disabled={!parallelSupported || parallelSaving || parallelSelected === parallelism}
+				>
+					{parallelSaving ? $t('common.saving') : $t('common.save')}
+				</button>
+				{#if parallelMsg}
+					<span class="save-msg" class:error={parallelMsgError} role={parallelMsgError ? 'alert' : 'status'}>{parallelMsg}</span>
+				{/if}
+			</div>
+			{#if blockingThreads.length > 0}
+				<div class="parallel-blockers">
+					<p class="hint">{$t('projectSettings.parallelismBlockedHint')}</p>
+					<ul class="blocker-list">
+						{#each blockingThreads as th (th.id)}
+							<li>
+								<span class="blocker-title">#{th.id} {th.title || th.kind}</span>
+								<span class="badge badge-state">{th.merge_state}</span>
+								{#if th.status === 'open'}
+									<a class="blocker-link" href="/projects/{encodeURIComponent(projectName)}?thread={th.id}">{$t('projectSettings.parallelismOpenThread')}</a>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</div>
+			{/if}
+			{#if parallelSelected >= 2}
+				<ul class="parallel-guidance">
+					<li>{$t('projectSettings.parallelismGuideWorktree')}</li>
+					<li>{$t('projectSettings.parallelismGuideUntracked')}</li>
+					<li>{$t('projectSettings.parallelismGuideVisibility')}</li>
+					<li>{$t('projectSettings.parallelismGuideLimits')}</li>
+				</ul>
+			{/if}
+		</div>
+
 		<div class="project-settings-section">
 			<h4><Icon name="terminal" size={15} /> {$t('projectSettings.worktreeTitle')}</h4>
 			<p class="hint">{$t('projectSettings.worktreeHint')}</p>
@@ -516,6 +617,80 @@
 	.save-msg {
 		font-size: var(--fs-sm);
 		color: var(--text-secondary);
+	}
+	.save-msg.error {
+		color: var(--danger-text);
+	}
+
+	.parallel-unsupported {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: var(--fs-xs);
+		color: var(--warning);
+		margin: 4px 0 10px;
+	}
+
+	.parallel-row {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 10px;
+		margin-bottom: 8px;
+	}
+
+	.parallel-label {
+		font-size: var(--fs-xs);
+		color: var(--text-secondary);
+	}
+
+	.parallel-select {
+		width: 90px;
+	}
+
+	.parallel-blockers {
+		margin: 8px 0;
+		padding: 8px 10px;
+		background: var(--card-2);
+		box-shadow: var(--px-ring);
+	}
+
+	.blocker-list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		font-size: var(--fs-xs);
+	}
+
+	.blocker-list li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+
+	.blocker-title {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.blocker-link {
+		font-size: var(--fs-xs);
+		white-space: nowrap;
+	}
+
+	.parallel-guidance {
+		margin: 8px 0 0;
+		padding-left: 18px;
+		font-size: var(--fs-xs);
+		color: var(--text-secondary);
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
 	}
 
 </style>
