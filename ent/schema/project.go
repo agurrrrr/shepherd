@@ -6,6 +6,8 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
+
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 // Project holds the schema definition for the Project entity.
@@ -45,6 +47,9 @@ func (Project) Fields() []ent.Field {
 			Default(1).
 			Min(1).
 			Comment("프로젝트 병렬 작업 수. 1=모든 작업을 프로젝트 폴더에서 직렬 실행, 2 이상=모든 작업을 대화별 git worktree에서 실행하고 성공하면 프로젝트 폴더로 자동 병합"),
+		field.JSON("worktree_setup", []worktree.SetupStep{}).
+			Optional().
+			Comment("대화 worktree 준비 단계 목록 (copy/link/run). 기본값은 빈 목록"),
 		field.Time("created_at").
 			Default(time.Now).
 			Immutable(),

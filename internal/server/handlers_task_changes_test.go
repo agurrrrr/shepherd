@@ -411,3 +411,79 @@ func TestHandleTaskChangesPatch(t *testing.T) {
 func itoa(id int) string {
 	return strconv.Itoa(id)
 }
+
+func TestHandleTaskChanges_WorktreeDeletedFallsBackToProject(t *testing.T) {
+	withServerTestDB(t)
+	setTaskCheckpointEnabled(t, true)
+	ctx := context.Background()
+	repo := newChangesRepo(t)
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "inside.txt"), []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitOutputAt(t, repo, "add", "sub/inside.txt")
+	gitOutputAt(t, repo, "commit", "-qm", "add sub")
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitOutputAt(t, repo, "worktree", "add", "-q", "-b", "shepherd/thread-1", wt, "HEAD")
+	wtSub := filepath.Join(wt, "sub")
+	start, err := checkpoint.Take(ctx, wtSub, "", "start")
+	if err != nil {
+		t.Fatalf("start snapshot: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wtSub, "inside.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtSub, "added.txt"), []byte("add\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	end, err := checkpoint.Take(ctx, wtSub, "", "end")
+	if err != nil {
+		t.Fatalf("end snapshot: %v", err)
+	}
+	gitOutputAt(t, repo, "worktree", "remove", "--force", wt)
+
+	proj := db.Client().Project.Create().
+		SetName("subproj").SetPath(sub).SetParallelism(2).SaveX(ctx)
+	created := db.Client().Task.Create().
+		SetPrompt("worktree subdir").
+		SetStatus(entTask.StatusCompleted).
+		SetProject(proj).
+		SetCheckpointDir(wtSub).
+		SetCheckpointStart(start.Commit).
+		SetCheckpointEnd(end.Commit).
+		SaveX(ctx)
+
+	app := newTaskChangesApp(t)
+	code, _, body := getTaskChanges(t, app, "/api/tasks/"+itoa(created.ID)+"/changes")
+	if code != http.StatusOK {
+		t.Fatalf("changes status = %d body=%s", code, body)
+	}
+	payload := decodeChanges(t, body)
+	if !payload.Data.Available {
+		t.Fatalf("changes unavailable: %s", payload.Data.Reason)
+	}
+	if payload.Data.Dir != sub {
+		t.Errorf("dir = %q, want project folder %q", payload.Data.Dir, sub)
+	}
+	got := map[string]bool{}
+	for _, f := range payload.Data.Files {
+		got[f.Path] = true
+	}
+	for _, want := range []string{"sub/inside.txt", "sub/added.txt"} {
+		if !got[want] {
+			t.Errorf("files = %+v, want %s with the same prefix as the worktree", payload.Data.Files, want)
+		}
+	}
+	if len(payload.Data.Files) != 2 {
+		t.Errorf("files = %+v, want only the task's 2 changes", payload.Data.Files)
+	}
+
+	code, _, body = getTaskChanges(t, app, "/api/tasks/"+itoa(created.ID)+"/changes/diff?file=sub/inside.txt")
+	if code != http.StatusOK {
+		t.Fatalf("diff status = %d body=%s", code, body)
+	}
+}

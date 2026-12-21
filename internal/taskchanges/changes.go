@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -87,14 +88,15 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 		cs.Reason = ReasonShepherd
 		return cs
 	}
-	cs.Dir = t.CheckpointDir
+	dir := checkpointDir(ctx, t)
+	cs.Dir = dir
 	cs.Start = t.CheckpointStart
 	cs.End = t.CheckpointEnd
 	cs.CheckpointError = t.CheckpointError
 
 	enabled := config.GetBool("task_checkpoint_enabled")
 
-	if t.CheckpointDir == "" {
+	if dir == "" {
 		if enabled {
 			cs.Reason = reasonFromText(t.CheckpointError, t.Status)
 		} else {
@@ -113,7 +115,7 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 		}
 		return cs
 	}
-	if !checkpoint.CommitExists(ctx, t.CheckpointDir, t.CheckpointStart) {
+	if !checkpoint.CommitExists(ctx, dir, t.CheckpointStart) {
 		cs.Reason = ReasonPruned
 		return cs
 	}
@@ -128,7 +130,7 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 			}
 			return cs
 		}
-		snap, err := checkpoint.Take(ctx, t.CheckpointDir, "",
+		snap, err := checkpoint.Take(ctx, dir, "",
 			fmt.Sprintf("shepherd checkpoint task #%d live", t.ID))
 		if err != nil {
 			cs.Reason = reasonFromError(err)
@@ -140,13 +142,13 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 		if t.Status != task.StatusRunning {
 			cs.Warning = i18n.T().Changes.LiveWarning
 		}
-	} else if !checkpoint.CommitExists(ctx, t.CheckpointDir, end) {
+	} else if !checkpoint.CommitExists(ctx, dir, end) {
 		cs.Reason = ReasonPruned
 		return cs
 	}
 	cs.End = end
 
-	changes, err := checkpoint.Changes(ctx, t.CheckpointDir, t.CheckpointStart, end)
+	changes, err := checkpoint.Changes(ctx, dir, t.CheckpointStart, end)
 	if err != nil {
 		cs.Reason = reasonFromError(err)
 		cs.CheckpointError = appendError(cs.CheckpointError, err.Error())
@@ -167,10 +169,10 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 		cs.Deletions += change.Deletions
 	}
 
-	cs.HeadStart = checkpoint.Parent(ctx, t.CheckpointDir, t.CheckpointStart)
-	cs.HeadEnd = checkpoint.Parent(ctx, t.CheckpointDir, end)
+	cs.HeadStart = checkpoint.Parent(ctx, dir, t.CheckpointStart)
+	cs.HeadEnd = checkpoint.Parent(ctx, dir, end)
 	if cs.HeadStart != "" && cs.HeadEnd != "" && cs.HeadStart != cs.HeadEnd {
-		commits, commitErr := checkpoint.CommitsBetween(ctx, t.CheckpointDir, cs.HeadStart, cs.HeadEnd, 50)
+		commits, commitErr := checkpoint.CommitsBetween(ctx, dir, cs.HeadStart, cs.HeadEnd, 50)
 		if commitErr == nil {
 			for _, commit := range commits {
 				cs.Commits = append(cs.Commits, Commit{Hash: commit.Hash, Subject: commit.Subject})
@@ -178,10 +180,35 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 		}
 	}
 
-	cs.FilesModifiedMismatch = mismatchedFiles(ctx, t.CheckpointDir, t.FilesModified, changes)
+	cs.FilesModifiedMismatch = mismatchedFiles(ctx, dir, t.FilesModified, changes)
 	cs.Available = true
 	cs.Reason = ""
 	return cs
+}
+
+// checkpointDir returns the folder to read the task's snapshots from. A
+// worktree task falls back to its project folder when the worktree was removed:
+// snapshot commits and task refs live in the repository's common git dir.
+func checkpointDir(ctx context.Context, t *ent.Task) string {
+	if t.CheckpointDir == "" && t.CheckpointStart == "" && t.CheckpointEnd == "" {
+		return ""
+	}
+	if t.CheckpointDir != "" && dirExists(t.CheckpointDir) {
+		return t.CheckpointDir
+	}
+	proj := t.Edges.Project
+	if proj == nil {
+		proj, _ = t.QueryProject().Only(ctx)
+	}
+	if proj != nil && proj.Path != "" && dirExists(proj.Path) {
+		return proj.Path
+	}
+	return t.CheckpointDir
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // mismatchedFiles returns the reported files that do not appear in the actual

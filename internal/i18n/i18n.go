@@ -227,7 +227,8 @@ type Messages struct {
 		NotFinished             string
 		AlreadyReverted         string
 		NoCheckpoint            string
-		WorktreeNotSupported    string
+		WorktreeMissing         string
+		MergeInProgress         string
 		SnapshotPruned          string
 		SaveResultFailedFmt     string // "되돌리기 결과를 저장하지 못했습니다: %v"
 		NotReverted             string
@@ -588,7 +589,8 @@ var ko = &Messages{
 		NotFinished             string
 		AlreadyReverted         string
 		NoCheckpoint            string
-		WorktreeNotSupported    string
+		WorktreeMissing         string
+		MergeInProgress         string
 		SnapshotPruned          string
 		SaveResultFailedFmt     string
 		NotReverted             string
@@ -616,7 +618,8 @@ var ko = &Messages{
 		NotFinished:             "작업이 완료·실패·중단 상태일 때만 되돌릴 수 있습니다",
 		AlreadyReverted:         "이미 되돌린 작업입니다. 되돌리기 취소를 먼저 실행하세요",
 		NoCheckpoint:            "체크포인트가 없어 되돌릴 수 없습니다",
-		WorktreeNotSupported:    "worktree에서 실행된 작업은 아직 되돌릴 수 없습니다",
+		WorktreeMissing:         "worktree가 이미 삭제되어 되돌릴 변경이 없습니다",
+		MergeInProgress:         "프로젝트 폴더로 병합이 진행 중입니다. 병합이 끝난 뒤에 되돌려 주세요",
 		SnapshotPruned:          "체크포인트 스냅샷을 찾을 수 없습니다",
 		SaveResultFailedFmt:     "되돌리기 결과를 저장하지 못했습니다: %v",
 		NotReverted:             "되돌린 작업이 아닙니다",
@@ -990,7 +993,8 @@ var en = &Messages{
 		NotFinished             string
 		AlreadyReverted         string
 		NoCheckpoint            string
-		WorktreeNotSupported    string
+		WorktreeMissing         string
+		MergeInProgress         string
 		SnapshotPruned          string
 		SaveResultFailedFmt     string
 		NotReverted             string
@@ -1018,7 +1022,8 @@ var en = &Messages{
 		NotFinished:             "only completed, failed, or stopped tasks can be reverted",
 		AlreadyReverted:         "already reverted; run undo first",
 		NoCheckpoint:            "no checkpoint, cannot revert",
-		WorktreeNotSupported:    "revert is not supported for tasks that ran in a worktree yet",
+		WorktreeMissing:         "the worktree was removed; there is nothing to revert",
+		MergeInProgress:         "a merge into the project folder is in progress; revert after it finishes",
 		SnapshotPruned:          "checkpoint snapshot not found",
 		SaveResultFailedFmt:     "failed to save revert result: %v",
 		NotReverted:             "task was not reverted",

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"os"
 	"time"
 
 	entTask "github.com/agurrrrr/shepherd/ent/task"
@@ -74,6 +73,7 @@ func PruneTaskCheckpoints(ctx context.Context, retentionDays int) (int, error) {
 			entTask.FieldCompletedAt,
 			entTask.FieldRevertedAt,
 		).
+		WithProject().
 		All(ctx)
 	if err != nil {
 		return 0, err
@@ -84,11 +84,25 @@ func PruneTaskCheckpoints(ctx context.Context, retentionDays int) (int, error) {
 		reverted  time.Time
 	}
 	byID := make(map[int]taskAge, len(rows))
-	dirs := make(map[string]struct{})
+	dirs := make(map[string]string)
 	for _, t := range rows {
 		byID[t.ID] = taskAge{completed: t.CompletedAt, reverted: t.RevertedAt}
-		if t.CheckpointDir != "" {
-			dirs[t.CheckpointDir] = struct{}{}
+		candidates := []string{t.CheckpointDir}
+		if t.Edges.Project != nil {
+			candidates = append(candidates, t.Edges.Project.Path)
+		}
+		for _, dir := range candidates {
+			usable := usableGitDir(ctx, dir)
+			if usable == "" {
+				continue
+			}
+			common, err := checkpoint.CommonGitDir(ctx, usable)
+			if err != nil {
+				continue
+			}
+			if _, ok := dirs[common]; !ok {
+				dirs[common] = usable
+			}
 		}
 	}
 
@@ -96,16 +110,7 @@ func PruneTaskCheckpoints(ctx context.Context, retentionDays int) (int, error) {
 	total := 0
 	var errs []error
 
-	for dir := range dirs {
-		info, statErr := os.Stat(dir)
-		if statErr != nil || !info.IsDir() {
-			continue
-		}
-		// Not a git repository (or unreadable): nothing we can prune here.
-		if _, _, probeErr := checkpoint.Probe(ctx, dir); probeErr != nil {
-			continue
-		}
-
+	for _, dir := range dirs {
 		refs, listErr := checkpoint.ListTaskRefs(ctx, dir)
 		if listErr != nil {
 			errs = append(errs, listErr)

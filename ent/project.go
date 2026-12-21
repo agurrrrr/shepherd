@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/agurrrrr/shepherd/ent/project"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 // Project is the model entity for the Project schema.
@@ -36,6 +37,8 @@ type Project struct {
 	Hidden bool `json:"hidden,omitempty"`
 	// 프로젝트 병렬 작업 수. 1=모든 작업을 프로젝트 폴더에서 직렬 실행, 2 이상=모든 작업을 대화별 git worktree에서 실행하고 성공하면 프로젝트 폴더로 자동 병합
 	Parallelism int `json:"parallelism,omitempty"`
+	// 대화 worktree 준비 단계 목록 (copy/link/run). 기본값은 빈 목록
+	WorktreeSetup []worktree.SetupStep `json:"worktree_setup,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// UpdatedAt holds the value of the "updated_at" field.
@@ -135,7 +138,7 @@ func (*Project) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case project.FieldMcpServers:
+		case project.FieldMcpServers, project.FieldWorktreeSetup:
 			values[i] = new([]byte)
 		case project.FieldHidden:
 			values[i] = new(sql.NullBool)
@@ -221,6 +224,14 @@ func (_m *Project) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field parallelism", values[i])
 			} else if value.Valid {
 				_m.Parallelism = int(value.Int64)
+			}
+		case project.FieldWorktreeSetup:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field worktree_setup", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.WorktreeSetup); err != nil {
+					return fmt.Errorf("unmarshal field worktree_setup: %w", err)
+				}
 			}
 		case project.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -331,6 +342,9 @@ func (_m *Project) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("parallelism=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Parallelism))
+	builder.WriteString(", ")
+	builder.WriteString("worktree_setup=")
+	builder.WriteString(fmt.Sprintf("%v", _m.WorktreeSetup))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

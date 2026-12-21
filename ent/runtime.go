@@ -112,11 +112,11 @@ func init() {
 	// project.ParallelismValidator is a validator for the "parallelism" field. It is called by the builders before save.
 	project.ParallelismValidator = projectDescParallelism.Validators[0].(func(int) error)
 	// projectDescCreatedAt is the schema descriptor for created_at field.
-	projectDescCreatedAt := projectFields[9].Descriptor()
+	projectDescCreatedAt := projectFields[10].Descriptor()
 	// project.DefaultCreatedAt holds the default value on creation for the created_at field.
 	project.DefaultCreatedAt = projectDescCreatedAt.Default.(func() time.Time)
 	// projectDescUpdatedAt is the schema descriptor for updated_at field.
-	projectDescUpdatedAt := projectFields[10].Descriptor()
+	projectDescUpdatedAt := projectFields[11].Descriptor()
 	// project.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	project.DefaultUpdatedAt = projectDescUpdatedAt.Default.(func() time.Time)
 	// project.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
@@ -300,7 +300,7 @@ func init() {
 	// task.DefaultHandoffDepth holds the default value on creation for the handoff_depth field.
 	task.DefaultHandoffDepth = taskDescHandoffDepth.Default.(int)
 	// taskDescCreatedAt is the schema descriptor for created_at field.
-	taskDescCreatedAt := taskFields[23].Descriptor()
+	taskDescCreatedAt := taskFields[26].Descriptor()
 	// task.DefaultCreatedAt holds the default value on creation for the created_at field.
 	task.DefaultCreatedAt = taskDescCreatedAt.Default.(func() time.Time)
 	threadFields := schema.Thread{}.Fields()

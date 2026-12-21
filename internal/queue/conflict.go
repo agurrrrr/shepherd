@@ -165,6 +165,8 @@ func MergeThreadWorktree(ctx context.Context, threadID int) error {
 	}
 
 	project := th.Edges.Project
+	release := beginProjectMerge(project.Path)
+	defer release()
 	res, err := projectWorktreeManager(project.Path).Merge(ctx, worktree.MergeSpec{
 		ProjectDir: project.Path,
 		Key:        threadWorktreeKey(threadID),
@@ -172,7 +174,7 @@ func MergeThreadWorktree(ctx context.Context, threadID int) error {
 	if err != nil {
 		return fmt.Errorf("merge thread worktree: %w", err)
 	}
-	recordMergeResult(threadID, res)
+	recordMergeResult(ctx, project.Path, threadID, 0, res)
 	return nil
 }
 

@@ -9,6 +9,7 @@ import (
 	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/wiki"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 // AddResult holds the result of adding a project.
@@ -188,6 +189,27 @@ func UpdateDefaults(name string, provider, model *string) error {
 // merge step and local providers saturate; 8 keeps the worst case bounded
 // while leaving headroom for typical multi-sheep setups (#18).
 const MaxParallelism = 8
+
+// SetWorktreeSetup writes the project's worktree preparation steps. The
+// caller validates the steps (the REST handler answers 400); this only writes
+// the column.
+func SetWorktreeSetup(name string, steps []worktree.SetupStep) error {
+	ctx := context.Background()
+	if steps == nil {
+		steps = []worktree.SetupStep{}
+	}
+	n, err := db.Client().Project.Update().
+		Where(entProject.Name(name)).
+		SetWorktreeSetup(steps).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to update project: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("project '%s' not found", name)
+	}
+	return nil
+}
 
 // SetParallelism writes the project's parallelism. The caller validates the
 // range and the git-repository requirement (the REST handler answers 400);

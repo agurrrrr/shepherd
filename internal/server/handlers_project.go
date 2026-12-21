@@ -113,6 +113,10 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusNotFound, err.Error())
 	}
 
+	steps := p.WorktreeSetup
+	if steps == nil {
+		steps = []worktree.SetupStep{}
+	}
 	result := map[string]interface{}{
 		"name":             p.Name,
 		"path":             p.Path,
@@ -121,6 +125,7 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 		"default_provider": p.DefaultProvider,
 		"default_model":    p.DefaultModel,
 		"parallelism":      p.Parallelism,
+		"worktree_setup":   steps,
 	}
 	if ok, reason := worktree.Supported(c.Context(), p.Path); ok {
 		result["parallel_supported"] = true
@@ -143,25 +148,41 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 // PATCH /api/projects/:name
 //
 // Body: any of {"hidden": bool, "default_provider": "...", "default_model":
-// "...", "parallelism": int}. An empty default_provider or default_model
-// clears the field so the project follows the global setting. parallelism
-// 2 or more needs the project folder to be a git repository, and lowering it
-// to 1 needs every thread to have merged its changes. At least one field must
-// be present.
+// "...", "parallelism": int, "worktree_setup": [steps]}. An empty
+// default_provider or default_model clears the field so the project follows
+// the global setting. parallelism 2 or more needs the project folder to be a
+// git repository, and lowering it to 1 needs every thread to have merged its
+// changes. worktree_setup steps are validated here: relative paths that stay
+// inside the project folder, kind-specific fields and the step limit. At least
+// one field must be present.
 func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 	name := paramDecoded(c, "name")
 
 	var body struct {
-		Hidden          *bool   `json:"hidden"`
-		DefaultProvider *string `json:"default_provider"`
-		DefaultModel    *string `json:"default_model"`
-		Parallelism     *int    `json:"parallelism"`
+		Hidden          *bool                 `json:"hidden"`
+		DefaultProvider *string               `json:"default_provider"`
+		DefaultModel    *string               `json:"default_model"`
+		Parallelism     *int                  `json:"parallelism"`
+		WorktreeSetup   *[]worktree.SetupStep `json:"worktree_setup"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid request body")
 	}
-	if body.Hidden == nil && body.DefaultProvider == nil && body.DefaultModel == nil && body.Parallelism == nil {
+	if body.Hidden == nil && body.DefaultProvider == nil && body.DefaultModel == nil && body.Parallelism == nil && body.WorktreeSetup == nil {
 		return fail(c, fiber.StatusBadRequest, "nothing to update")
+	}
+
+	if body.WorktreeSetup != nil {
+		p, err := project.Get(name)
+		if err != nil {
+			return fail(c, fiber.StatusNotFound, err.Error())
+		}
+		if err := worktree.ValidateSetupSteps(*body.WorktreeSetup, p.Path); err != nil {
+			return fail(c, fiber.StatusBadRequest, err.Error())
+		}
+		if err := project.SetWorktreeSetup(name, *body.WorktreeSetup); err != nil {
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
 	}
 
 	if body.Parallelism != nil {
@@ -196,11 +217,16 @@ func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, err.Error())
 	}
+	steps := p.WorktreeSetup
+	if steps == nil {
+		steps = []worktree.SetupStep{}
+	}
 	return success(c, map[string]interface{}{
 		"name":             name,
 		"default_provider": p.DefaultProvider,
 		"default_model":    p.DefaultModel,
 		"parallelism":      p.Parallelism,
+		"worktree_setup":   steps,
 	})
 }
 
