@@ -97,6 +97,7 @@ func AddWithResult(name, path, description string) *AddResult {
 }
 
 // autoAssignSheep finds an available sheep or creates a new one and assigns it to the project.
+// The project's default_provider follows the attached sheep, as in AssignSheep.
 // Returns (sheep, created, nameSource, nameFallbackReason, error). nameSource is
 // non-empty only when the LLM naming switch (#638) was on; with the switch off
 // the flow is byte-for-byte the pre-#638 behavior.
@@ -112,7 +113,7 @@ func autoAssignSheep(ctx context.Context, client *ent.Client, p *ent.Project) (*
 
 	if err == nil {
 		// Found unassigned sheep - assign it
-		_, err = p.Update().SetSheep(idleSheep).Save(ctx)
+		_, err = p.Update().SetSheep(idleSheep).SetDefaultProvider(string(idleSheep.Provider)).Save(ctx)
 		if err != nil {
 			return nil, false, "", "", fmt.Errorf("failed to assign sheep: %w", err)
 		}
@@ -185,7 +186,7 @@ func autoAssignSheep(ctx context.Context, client *ent.Client, p *ent.Project) (*
 	}
 
 	// Assign new sheep to project
-	_, err = p.Update().SetSheep(newSheep).Save(ctx)
+	_, err = p.Update().SetSheep(newSheep).SetDefaultProvider(string(newSheep.Provider)).Save(ctx)
 	if err != nil {
 		return nil, false, "", "", fmt.Errorf("failed to assign sheep: %w", err)
 	}
@@ -347,6 +348,9 @@ func SetHidden(name string, hidden bool) error {
 
 // AssignSheep assigns a sheep to a project.
 // If the sheep is already assigned to another project, returns an error.
+// The project's default_provider becomes the sheep's provider: the processor
+// assigns project tasks by default_provider, and the project screen
+// still shows a project's provider through its attached sheep.
 func AssignSheep(projectName, sheepName string) error {
 	if names.IsReserved(sheepName) {
 		return fmt.Errorf("'%s' is reserved and cannot be assigned to projects", sheepName)
@@ -387,7 +391,7 @@ func AssignSheep(projectName, sheepName string) error {
 		return fmt.Errorf("sheep '%s' already assigned to project '%s'", sheepName, s.Edges.Project.Name)
 	}
 
-	_, err = p.Update().SetSheep(s).Save(ctx)
+	_, err = p.Update().SetSheep(s).SetDefaultProvider(string(s.Provider)).Save(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to assign sheep: %w", err)
 	}

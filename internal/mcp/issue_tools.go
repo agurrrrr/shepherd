@@ -109,7 +109,7 @@ func getIssueToolsList() []Tool {
 				Properties: map[string]Property{
 					"project_name": {Type: "string", Description: "Project name"},
 					"id":           {Type: "number", Description: "Issue ID"},
-					"sheep_name":   {Type: "string", Description: "Sheep name (default: project-assigned sheep)"},
+					"sheep_name":   {Type: "string", Description: "Sheep name to pin the tasks to (default: the queue assigns an idle sheep)"},
 					"model":        {Type: "string", Description: "Optional per-task model override"},
 					"watch":        {Type: "boolean", Description: "Set shepherd_watch on every enqueued issue (cascaded children included). Auto-on when the caller is a shepherd (manager-sheep) task."},
 				},
@@ -343,15 +343,19 @@ func handleIssueExecute(args map[string]interface{}) (string, error) {
 	if watch {
 		watchNote = " shepherd_watch=true (작업 종료 시 목자가 검토합니다)."
 	}
+	assignee := res.SheepName
+	if assignee == "" {
+		assignee = "자동 배정"
+	}
 	if len(res.TaskIDs) > 1 {
 		return fmt.Sprintf(
 			"이슈 #%d 수행: 미완료 하위 포함 %d개 작업을 큐에 적재했습니다 (이슈 %v → task %v; 양: %s). 마지막이 상위 이슈. processor가 폴링으로 픽업합니다.%s",
-			res.IssueID, len(res.TaskIDs), res.IssueIDs, res.TaskIDs, res.SheepName, watchNote), nil
+			res.IssueID, len(res.TaskIDs), res.IssueIDs, res.TaskIDs, assignee, watchNote), nil
 	}
 	// 계약: 큐 적재 + status→in_progress 부수효과 + 중복 적재 가능 (#7797)
 	return fmt.Sprintf(
 		"이슈 #%d를 작업 #%d로 큐에 적재했습니다 (양: %s). 이슈 상태 → in_progress. processor가 폴링으로 픽업합니다. 이미 진행 중인 작업이 있으면 중복 적재될 수 있습니다.%s",
-		res.IssueID, res.TaskID, res.SheepName, watchNote), nil
+		res.IssueID, res.TaskID, assignee, watchNote), nil
 }
 
 // callerIsShepherdTask reports whether taskID belongs to a task running on the

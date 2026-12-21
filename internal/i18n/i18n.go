@@ -173,6 +173,7 @@ type Messages struct {
 		BacklogMessageFmt       string // 가장 오래된 작업 #%d가 %s 넘게 대기를 기다립니다.
 		BacklogDrainingFmt      string // 담당 양 %s이(가) 지금 #%d를 실행 중이므로...
 		BacklogDrainingStartFmt string // " 실행 시작 시각은 %s입니다."
+		BacklogProjectRunFmt    string // 이 프로젝트의 작업 #%d가 실행 중이므로... (프로젝트당 한 번에 하나)
 		BacklogSheepIdleFmt     string // 담당 양 %s은(는) 지금 대기 상태(idle)이므로...
 		BacklogDeadzoneFmt      string // 목자 배정 shepherd_kind 빈 pending %d개 ...
 		ReviewLimitTitleFmt     string // "이슈 #%d가 검토 회차 상한에 닿았습니다"
@@ -475,6 +476,7 @@ var ko = &Messages{
 		BacklogMessageFmt       string
 		BacklogDrainingFmt      string
 		BacklogDrainingStartFmt string
+		BacklogProjectRunFmt    string
 		BacklogSheepIdleFmt     string
 		BacklogDeadzoneFmt      string
 		ReviewLimitTitleFmt     string
@@ -503,6 +505,7 @@ var ko = &Messages{
 		BacklogMessageFmt:       "가장 오래된 작업 #%d가 %s 넘게 대기를 기다립니다.",
 		BacklogDrainingFmt:      " 담당 양 %s이(가) 지금 #%d를 실행 중이므로, 이 pending은 직렬 큐에서 순서를 기다리는 것일 수 있습니다.",
 		BacklogDrainingStartFmt: " 실행 시작 시각은 %s입니다.",
+		BacklogProjectRunFmt:    " 이 프로젝트의 작업 #%d가 지금 실행 중입니다. 프로젝트마다 작업은 한 번에 하나씩 실행되므로, 이 pending은 순서를 기다리는 것일 수 있습니다.",
 		BacklogSheepIdleFmt:     " 담당 양 %s은(는) 지금 대기 상태(idle)이므로 실제 정체일 가능성이 있습니다.",
 		BacklogDeadzoneFmt:      " 같은 프로젝트에 목자(shepherd) 양에게 배정되었고 shepherd_kind이 빈 pending이 %d개 있습니다. #629 수정이 배포되기 전의 데몬에서는 이런 작업이 실행되지 않고 고착됩니다.",
 		ReviewLimitTitleFmt:     "이슈 #%d가 검토 회차 상한에 닿았습니다",
@@ -860,6 +863,7 @@ var en = &Messages{
 		BacklogMessageFmt       string
 		BacklogDrainingFmt      string
 		BacklogDrainingStartFmt string
+		BacklogProjectRunFmt    string
 		BacklogSheepIdleFmt     string
 		BacklogDeadzoneFmt      string
 		ReviewLimitTitleFmt     string
@@ -888,6 +892,7 @@ var en = &Messages{
 		BacklogMessageFmt:       "The oldest task #%d has been waiting in pending for over %s.",
 		BacklogDrainingFmt:      " Assigned sheep %s is running task #%d now, so this pending may just be waiting its turn in the serial queue.",
 		BacklogDrainingStartFmt: " Its run started at %s.",
+		BacklogProjectRunFmt:    " Task #%d of this project is running now. A project runs one task at a time, so this pending may just be waiting its turn.",
 		BacklogSheepIdleFmt:     " Assigned sheep %s is idle now, so this may be a real stall.",
 		BacklogDeadzoneFmt:      " The same project has %d pending task(s) assigned to the shepherd sheep with an empty shepherd_kind. Daemons before the #629 fix never run those and they stay stuck.",
 		ReviewLimitTitleFmt:     "Issue #%d reached the review-round cap",

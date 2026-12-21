@@ -432,7 +432,15 @@ func TestCreateFollowUpTask_PersistsModelAndPriority(t *testing.T) {
 		SetName("hamzzi").
 		SaveX(ctx)
 
-	got, err := CreateFollowUpTask("continue the work", s.ID, p.ID, 2, "qwen-coder", "")
+	parent := client.Task.Create().
+		SetPrompt("the work").
+		SetStatus(task.StatusRunning).
+		SetSheepID(s.ID).
+		SetProjectID(p.ID).
+		SetHandoffDepth(1).
+		SaveX(ctx)
+
+	got, err := CreateFollowUpTask(parent.ID, "continue the work", "qwen-coder", "")
 	if err != nil {
 		t.Fatalf("CreateFollowUpTask: %v", err)
 	}
@@ -453,6 +461,15 @@ func TestCreateFollowUpTask_PersistsModelAndPriority(t *testing.T) {
 	if reloaded.Model != "qwen-coder" {
 		t.Errorf("persisted model = %q, want qwen-coder", reloaded.Model)
 	}
+
+	// The follow-up stays in the parent's project but is not pinned to the
+	// parent's sheep: the processor assigns an idle sheep.
+	if pid := client.Task.QueryProject(reloaded).OnlyIDX(ctx); pid != p.ID {
+		t.Errorf("follow-up project = %d, want %d", pid, p.ID)
+	}
+	if n := client.Task.QuerySheep(reloaded).CountX(ctx); n != 0 {
+		t.Errorf("follow-up must not be pinned to the parent's sheep")
+	}
 }
 
 func TestCreateFollowUpTask_EmptyModelLeftUnset(t *testing.T) {
@@ -463,7 +480,13 @@ func TestCreateFollowUpTask_EmptyModelLeftUnset(t *testing.T) {
 		SetName("hamzzi").
 		SaveX(ctx)
 
-	got, err := CreateFollowUpTask("continue", s.ID, 0, 1, "", "")
+	parent := client.Task.Create().
+		SetPrompt("work").
+		SetStatus(task.StatusRunning).
+		SetSheepID(s.ID).
+		SaveX(ctx)
+
+	got, err := CreateFollowUpTask(parent.ID, "continue", "", "")
 	if err != nil {
 		t.Fatalf("CreateFollowUpTask: %v", err)
 	}
@@ -495,7 +518,14 @@ func TestCreateFollowUpTask_PersistsProviderOverride(t *testing.T) {
 		SetName("hamzzi").
 		SaveX(ctx)
 
-	got, err := CreateFollowUpTask("continue on grok", s.ID, p.ID, 1, "grok-4.5", "grok")
+	parent := client.Task.Create().
+		SetPrompt("work").
+		SetStatus(task.StatusRunning).
+		SetSheepID(s.ID).
+		SetProjectID(p.ID).
+		SaveX(ctx)
+
+	got, err := CreateFollowUpTask(parent.ID, "continue on grok", "grok-4.5", "grok")
 	if err != nil {
 		t.Fatalf("CreateFollowUpTask: %v", err)
 	}

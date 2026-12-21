@@ -407,7 +407,7 @@ func TestDispatchShepherdDoesNotAffectOrdinarySheep(t *testing.T) {
 }
 
 // Global ceiling: a running task already at max_concurrent_tasks blocks the
-// shepherd dispatch too (counted in totalRunning via CountRunningByGroup).
+// shepherd dispatch too (counted in totalRunning via loadRunning).
 func TestDispatchShepherdRespectsGlobalCeiling(t *testing.T) {
 	client, _ := shepherdDispatchTestEnv(t)
 

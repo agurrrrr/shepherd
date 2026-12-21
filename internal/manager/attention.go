@@ -461,7 +461,8 @@ func attentionPendingBacklogs(ctx context.Context, scope []*ent.Project, now tim
 	// same.
 	rows, err := raw.QueryContext(ctx,
 		`SELECT t.project_tasks, t.id, t.created_at, agg.pending_count,
-		        s.name, run.id, run.started_at, IFNULL(dead.deadzone_count, 0)
+		        s.name, run.id, run.started_at, IFNULL(dead.deadzone_count, 0),
+		        prun.id, prun.started_at
 		   FROM tasks t
 		   JOIN (SELECT project_tasks, MIN(id) AS oldest_id, COUNT(*) AS pending_count
 		           FROM tasks
@@ -484,7 +485,14 @@ func attentionPendingBacklogs(ctx context.Context, scope []*ent.Project, now tim
 		               WHERE d.status = 'pending'
 		                 AND (d.shepherd_kind IS NULL OR d.shepherd_kind = '')
 		               GROUP BY d.project_tasks) dead
-		     ON dead.pid = agg.project_tasks`,
+		     ON dead.pid = agg.project_tasks
+		   LEFT JOIN (SELECT p.project_tasks AS pid, MIN(p.id) AS rid
+		                FROM tasks p
+		               WHERE p.status = 'running'
+		               GROUP BY p.project_tasks) pr
+		     ON pr.pid = agg.project_tasks
+		   LEFT JOIN tasks prun
+		     ON prun.id = pr.rid`,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("pending_backlog query: %w", err)
@@ -504,8 +512,11 @@ func attentionPendingBacklogs(ctx context.Context, scope []*ent.Project, now tim
 		var runningID sql.NullInt64
 		var runningStartedRaw sql.NullString
 		var deadzoneCount int
+		var projectRunID sql.NullInt64
+		var projectRunStartedRaw sql.NullString
 		if err := rows.Scan(&projectID, &oldestTaskID, &oldestRaw, &count,
-			&sheepName, &runningID, &runningStartedRaw, &deadzoneCount); err != nil {
+			&sheepName, &runningID, &runningStartedRaw, &deadzoneCount,
+			&projectRunID, &projectRunStartedRaw); err != nil {
 			return nil, fmt.Errorf("pending_backlog scan: %w", err)
 		}
 		name := scopeNames[projectID]
@@ -533,25 +544,33 @@ func attentionPendingBacklogs(ctx context.Context, scope []*ent.Project, now tim
 
 		if sheepName.Valid {
 			item.Detail["assigned_sheep"] = sheepName.String
-			if runningID.Valid {
-				// Serial-wait evidence: name the live running task the queue
-				// is lined up behind, whatever else this item reports.
-				item.Detail["draining_behind_task"] = int(runningID.Int64)
-				msg := fmt.Sprintf(i18n.T().Attention.BacklogDrainingFmt,
-					sheepName.String, runningID.Int64)
-				if st, ok2 := parseStoredTime(runningStartedRaw.String); ok2 {
-					item.Detail["draining_started_at"] = st.Format(time.RFC3339)
-					msg += fmt.Sprintf(i18n.T().Attention.BacklogDrainingStartFmt, st.Format("2006-01-02 15:04"))
-				}
-				item.Message += msg
-				if deadzoneCount == 0 {
-					// Pure serial-wait shape — nothing in the project looks
-					// dispatch-stuck — so the alarm is worth less than a
-					// real (assigned sheep idle) backlog.
-					item.Severity = 2
-				}
-			} else {
-				item.Message += fmt.Sprintf(i18n.T().Attention.BacklogSheepIdleFmt, sheepName.String)
+		}
+		// Serial-wait evidence: name the live running task the queue is lined
+		// up behind, whatever else this item reports. The project gate
+		// holds every pending of a project behind its running task; a task
+		// pinned to a sheep also waits for that sheep's running task.
+		drainID, drainStartedRaw, drainMsg := runningID, runningStartedRaw, ""
+		switch {
+		case sheepName.Valid && runningID.Valid:
+			drainMsg = fmt.Sprintf(i18n.T().Attention.BacklogDrainingFmt, sheepName.String, runningID.Int64)
+		case projectRunID.Valid:
+			drainID, drainStartedRaw = projectRunID, projectRunStartedRaw
+			drainMsg = fmt.Sprintf(i18n.T().Attention.BacklogProjectRunFmt, projectRunID.Int64)
+		case sheepName.Valid:
+			item.Message += fmt.Sprintf(i18n.T().Attention.BacklogSheepIdleFmt, sheepName.String)
+		}
+		if drainMsg != "" {
+			item.Detail["draining_behind_task"] = int(drainID.Int64)
+			if st, ok2 := parseStoredTime(drainStartedRaw.String); ok2 {
+				item.Detail["draining_started_at"] = st.Format(time.RFC3339)
+				drainMsg += fmt.Sprintf(i18n.T().Attention.BacklogDrainingStartFmt, st.Format("2006-01-02 15:04"))
+			}
+			item.Message += drainMsg
+			if deadzoneCount == 0 {
+				// Pure serial-wait shape — nothing in the project looks
+				// dispatch-stuck — so the alarm is worth less than a
+				// real (assigned sheep idle) backlog.
+				item.Severity = 2
 			}
 		}
 		if deadzoneCount > 0 {

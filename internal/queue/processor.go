@@ -10,8 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	enttask "github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/internal/assign"
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -251,10 +253,7 @@ func (p *Processor) stopTasksStoppedElsewhere() {
 // runtime "auto" provider currently routes to Claude, so it folds into Claude's
 // group. An empty effective model yields a provider-only key (e.g. "opencode").
 func groupKey(provider, model string) string {
-	p := provider
-	if p == "auto" {
-		p = "claude"
-	}
+	p := canonicalProvider(provider)
 	model = strings.TrimSpace(model)
 	if model == "" {
 		switch p {
@@ -287,6 +286,15 @@ func groupKey(provider, model string) string {
 	return p + "/" + model
 }
 
+// canonicalProvider folds the runtime alias "auto" into "claude", the provider
+// it runs on, so auto and claude sheep, requirements and groups match.
+func canonicalProvider(provider string) string {
+	if provider == "auto" {
+		return "claude"
+	}
+	return provider
+}
+
 // groupConcurrencyLimit resolves the configured concurrency limit for a group.
 // It prefers an exact provider/model key, then falls back to the provider-only
 // key (which is what the settings UI configures today). 0 means no group limit.
@@ -297,26 +305,31 @@ func groupConcurrencyLimit(limits map[string]int, groupKey, provider string) int
 	if v, ok := limits[groupKey]; ok {
 		return v
 	}
-	p := provider
-	if p == "auto" {
-		p = "claude"
-	}
-	if v, ok := limits[p]; ok {
+	if v, ok := limits[canonicalProvider(provider)]; ok {
 		return v
 	}
 	return 0
 }
 
-// checkAndExecutePendingTasks checks for idle sheep with pending tasks and executes them.
+// checkAndExecutePendingTasks starts pending tasks on idle sheep. It walks
+// the pending tasks in dispatch order and, for each one, picks an idle sheep
+// that fits the provider and model the task resolves to (internal/assign).
 //
-// Two concurrency gates apply, and a task must pass BOTH to dispatch:
-//  1. Global ceiling   — max_concurrent_tasks across all running tasks.
-//  2. Per-group limit  — concurrency_limits[<provider+model group>], so e.g.
+// A task starts only when all of these hold:
+//   - Project gate     — its project has no running task, counting tasks
+//     claimed in this or an earlier tick that have not started yet. Projects
+//     run one task at a time.
+//   - Provider enabled — otherwise the task fails with the reason.
+//   - A fitting sheep  — when no sheep of the provider exists at all, the task
+//     fails with a reason that names the provider to create a sheep for. When
+//     such sheep exist but are busy (or the pinned sheep is busy) it waits.
+//   - Global ceiling   — max_concurrent_tasks across all running tasks.
+//   - Per-group limit  — concurrency_limits[<provider+model group>], so e.g.
 //     local opencode can run sequentially (GPU protection) while cloud claude
 //     stays unlimited, without one starving the other.
 //
-// Concurrent ProcessPendingNow + ticker calls are serialized via p.mu so two
-// loops cannot both read the same sheep as idle before either claims it.
+// Concurrent ProcessPendingNow + ticker calls are serialized via dispatchMu so
+// two loops cannot both read the same sheep as idle before either claims it.
 func (p *Processor) checkAndExecutePendingTasks() {
 	// Serialize dispatch loops. ProcessPendingNow runs this in a goroutine and
 	// the ticker also calls it — without a lock both can pass the idle check
@@ -327,15 +340,13 @@ func (p *Processor) checkAndExecutePendingTasks() {
 	maxConcurrent := config.GetInt("max_concurrent_tasks")
 	groupLimits := config.GetConcurrencyLimits()
 
-	// Snapshot running tasks already grouped by their (provider+model) key, so
-	// per-model OpenCode systems are counted independently. One query per tick
-	// feeds both gates.
-	groupRunning, err := CountRunningByGroup()
+	// One query per tick feeds the project gate and both concurrency gates.
+	running, err := loadRunning()
 	if err != nil {
 		return
 	}
 	totalRunning := 0
-	for _, n := range groupRunning {
+	for _, n := range running.byGroup {
 		totalRunning += n
 	}
 
@@ -344,20 +355,147 @@ func (p *Processor) checkAndExecutePendingTasks() {
 		return
 	}
 
-	// Query all sheep
 	sheepList, err := worker.List()
 	if err != nil {
 		return
 	}
+	pool := p.buildSheepPool(sheepList)
+
+	pending, err := ListPendingProjectTasks()
+	if err != nil {
+		return
+	}
+	// A task claimed in an earlier tick stays pending until its goroutine
+	// calls StartTask. Its project is busy already.
+	for _, t := range pending {
+		if s := t.Edges.Sheep; s != nil {
+			if id, _, ok := worker.GetRunningTaskID(s.Name); ok && id == t.ID {
+				running.projects[t.Edges.Project.ID] = true
+			}
+		}
+	}
 
 	dispatched := 0
 	dispatchedByGroup := make(map[string]int)
-	for _, s := range sheepList {
-		// Auto-heal sticky error: if the sheep is in error with no live
-		// in-memory task, return it to idle so pending work can resume.
-		// Legacy non-interactive Execute used to leave StatusError forever
-		// and starve the project queue (#7630 / #7633). The circuit breaker
-		// (consecutive_failures) remains the only durable pause gate.
+	lastSheep := make(map[int]string)
+	for _, t := range pending {
+		proj := t.Edges.Project
+		if running.projects[proj.ID] {
+			continue
+		}
+
+		req := taskRequirement(t)
+		if !config.IsProviderEnabled(req.Provider) {
+			p.failUndispatchable(t, fmt.Sprintf("provider '%s' is disabled in settings", req.Provider))
+			continue
+		}
+
+		var choice assign.Choice
+		if pinned := t.Edges.Sheep; pinned != nil {
+			// A pinned sheep runs its task on req even when req names another
+			// provider: v0.4.5 rate-limit handoff follow-ups (#675) are pinned
+			// to the original sheep with the target provider in
+			// provider_override. Pick only waits for that sheep to be idle.
+			own := assign.Requirement{Provider: canonicalProvider(string(pinned.Provider))}
+			choice = assign.Pick(own, pool.idle, pool.all, assign.Hint{Pinned: pinned.Name})
+			choice.Provider, choice.Model = req.Provider, req.Model
+		} else {
+			last, ok := lastSheep[proj.ID]
+			if !ok {
+				last = LastProjectSheep(proj.ID)
+				lastSheep[proj.ID] = last
+			}
+			choice = assign.Pick(req, pool.idle, pool.all, assign.Hint{Last: last})
+		}
+		switch choice.Reason {
+		case "":
+		case assign.NoSheepForProvider:
+			p.failUndispatchable(t, noSheepReason(req))
+			continue
+		default: // AllBusy, PinnedBusy, PinnedMissing: wait for a sheep.
+			continue
+		}
+
+		// Gate 1: global ceiling (accounts for in-loop dispatches).
+		if maxConcurrent > 0 && totalRunning+dispatched >= maxConcurrent {
+			break
+		}
+
+		// Gate 2: per-group limit, keyed by the provider and model this task
+		// runs on. Saturating one group only skips that group; tasks of other
+		// groups may still dispatch this tick.
+		gKey := groupKey(choice.Provider, choice.Model)
+		if limit := groupConcurrencyLimit(groupLimits, gKey, choice.Provider); limit > 0 {
+			if running.byGroup[gKey]+dispatchedByGroup[gKey] >= limit {
+				continue
+			}
+		}
+
+		// Claim in-memory + DB before launching the goroutine so a concurrent
+		// dispatch loop cannot also select this sheep.
+		if !worker.ClaimDispatch(choice.Sheep, t.ID) {
+			continue
+		}
+		if err := worker.UpdateStatus(choice.Sheep, sheep.StatusWorking); err != nil {
+			worker.ReleaseDispatch(choice.Sheep, t.ID)
+			log.Printf("[processor] failed to claim sheep %s: %v", choice.Sheep, err)
+			continue
+		}
+		model := ""
+		if choice.Model != t.Model {
+			model = choice.Model
+		}
+		if ok, err := AssignTask(t.ID, pool.ids[choice.Sheep], model); !ok {
+			if err != nil {
+				log.Printf("[processor] %v", err)
+			}
+			worker.ReleaseDispatch(choice.Sheep, t.ID)
+			_ = worker.UpdateStatus(choice.Sheep, sheep.StatusIdle)
+			continue
+		}
+		pool.take(choice.Sheep)
+		running.projects[proj.ID] = true
+
+		go p.executeTask(choice.Sheep, proj.Name, proj.Path, t.ID, t.Prompt)
+		dispatched++
+		dispatchedByGroup[gKey]++
+	}
+
+	// Shepherd (목자) dispatch (#594). worker.List() excludes the manager sheep
+	// (internal/worker/worker.go), and ListPendingProjectTasks leaves manager
+	// work out, so the manager needs its own pass. It is NOT folded into the
+	// loop: that would make the manager show up on the dashboard sheep cards.
+	// The same gates apply as for ordinary sheep, and the in-loop dispatch
+	// counts are carried over so both paths share one global ceiling.
+	p.dispatchShepherd(maxConcurrent, groupLimits, running.byGroup, totalRunning, dispatched, dispatchedByGroup)
+}
+
+// sheepPool is the dispatcher's view of the ordinary sheep for one tick.
+type sheepPool struct {
+	all  []assign.Sheep
+	idle []assign.Sheep
+	ids  map[string]int
+}
+
+// take removes a sheep that was just claimed from the idle list.
+func (sp *sheepPool) take(name string) {
+	for i, s := range sp.idle {
+		if s.Name == name {
+			sp.idle = append(sp.idle[:i], sp.idle[i+1:]...)
+			return
+		}
+	}
+}
+
+// buildSheepPool builds the candidate lists for assign.Pick. A sheep is idle when
+// its status is idle, this process holds no live task for it, and its circuit
+// breaker has not tripped. A sheep stuck in error with no live task is first
+// returned to idle so pending work can resume: legacy non-interactive Execute
+// used to leave StatusError forever and starve the queue (#7630 / #7633). The
+// circuit breaker (consecutive_failures) remains the only durable pause gate.
+func (p *Processor) buildSheepPool(list []*ent.Sheep) sheepPool {
+	pool := sheepPool{ids: make(map[string]int, len(list))}
+	for _, s := range list {
 		if shouldAutoHealError(s.Status, worker.IsTaskRunning(s.Name)) {
 			if err := worker.UpdateStatus(s.Name, sheep.StatusIdle); err == nil {
 				s.Status = sheep.StatusIdle
@@ -370,104 +508,73 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			}
 		}
 
-		// Only process sheep in idle status
-		if s.Status != sheep.StatusIdle {
-			continue
+		candidate := assign.Sheep{
+			Name:      s.Name,
+			Provider:  canonicalProvider(string(s.Provider)),
+			Model:     s.Model,
+			IdleSince: s.UpdatedAt,
 		}
+		pool.all = append(pool.all, candidate)
+		pool.ids[s.Name] = s.ID
 
 		// Defence against double-dispatch: even if the DB shows this sheep
 		// idle (e.g. an external process reset its status), skip it when we
 		// already hold a live in-memory task for it. Without this, a second
 		// process would spawn on the same sheep, clobbering the first's
 		// process handle and mixing output streams.
-		if worker.IsTaskRunning(s.Name) {
+		if s.Status != sheep.StatusIdle || worker.IsTaskRunning(s.Name) {
 			continue
 		}
-
-		// Skip sheep without assigned project
-		if s.Edges.Project == nil {
-			continue
-		}
-
-		// Circuit breaker: skip sheep with too many consecutive failures
 		if s.ConsecutiveFailures >= CircuitBreakerThreshold {
 			continue
 		}
-
-		// Check if the sheep has pending tasks
-		task, err := GetPendingTaskBySheep(s.ID)
-		if err != nil || task == nil {
-			continue
-		}
-
-		// Gate 0: provider must be enabled in settings. A disabled provider
-		// blocks execution; fail the task with a clear reason so it surfaces
-		// instead of sitting pending forever (the project UI also hides
-		// disabled providers, so this mainly catches MCP/queued/retry paths).
-		// A rate-limit handoff follow-up (#675) runs on its provider_override
-		// instead of the sheep's column, so the gate checks the effective
-		// provider.
-		effectiveProvider := string(s.Provider)
-		if task.ProviderOverride != "" {
-			effectiveProvider = task.ProviderOverride
-		}
-		if !config.IsProviderEnabled(effectiveProvider) {
-			reason := fmt.Sprintf("provider '%s' is disabled in settings", effectiveProvider)
-			_ = FailTask(task.ID, reason)
-			if p.OnTaskFail != nil {
-				p.OnTaskFail(task.ID, s.Name, s.Edges.Project.Name, reason)
-			}
-			continue
-		}
-
-		// Gate 1: global ceiling (accounts for in-loop dispatches).
-		if maxConcurrent > 0 && totalRunning+dispatched >= maxConcurrent {
-			break
-		}
-
-		// Gate 2: per-group limit, keyed by this task's effective (provider+model)
-		// group. Saturating one group only skips that group; other groups' sheep
-		// may still dispatch this tick. The provider part follows the task's
-		// provider_override when present (#675), so a handoff follow-up counts
-		// against its target provider's group, not the sheep's own.
-		gKey := groupKey(effectiveProvider, task.Model)
-		if limit := groupConcurrencyLimit(groupLimits, gKey, effectiveProvider); limit > 0 {
-			if groupRunning[gKey]+dispatchedByGroup[gKey] >= limit {
-				continue
-			}
-		}
-
-		// Use project name from task (MCP-specified project takes priority)
-		projectName := s.Edges.Project.Name
-		if task.Edges.Project != nil {
-			projectName = task.Edges.Project.Name
-		}
-
-		// Claim in-memory + DB before launching the goroutine so a concurrent
-		// dispatch loop cannot also select this sheep.
-		if !worker.ClaimDispatch(s.Name, task.ID) {
-			continue
-		}
-		if err := worker.UpdateStatus(s.Name, sheep.StatusWorking); err != nil {
-			worker.ReleaseDispatch(s.Name, task.ID)
-			log.Printf("[processor] failed to claim sheep %s: %v", s.Name, err)
-			continue
-		}
-
-		// Execute task (in goroutine). The checkpoint uses the sheep's assigned
-		// project path because that is the directory ExecuteInteractive runs in.
-		go p.executeTask(s.Name, projectName, s.Edges.Project.Path, task.ID, task.Prompt)
-		dispatched++
-		dispatchedByGroup[gKey]++
+		pool.idle = append(pool.idle, candidate)
 	}
+	return pool
+}
 
-	// Shepherd (목자) dispatch (#594). worker.List() excludes the manager sheep
-	// (internal/worker/worker.go), and the loop above also skips project-less
-	// sheep, so the manager needs its own pass. It is NOT folded into the loop:
-	// that would make the manager show up on the dashboard sheep cards.
-	// The same gates apply as for ordinary sheep, and the in-loop dispatch
-	// counts are carried over so both paths share one global ceiling.
-	p.dispatchShepherd(maxConcurrent, groupLimits, groupRunning, totalRunning, dispatched, dispatchedByGroup)
+// failUndispatchable fails a pending task that no sheep can run, so it shows
+// up with the reason instead of sitting pending forever.
+func (p *Processor) failUndispatchable(t *ent.Task, reason string) {
+	_ = FailTask(t.ID, reason)
+	if p.OnTaskFail != nil {
+		sheepName := ""
+		if t.Edges.Sheep != nil {
+			sheepName = t.Edges.Sheep.Name
+		}
+		p.OnTaskFail(t.ID, sheepName, t.Edges.Project.Name, reason)
+	}
+}
+
+// taskRequirement resolves the provider and model a pending task runs on. A
+// task pinned to a sheep runs on that sheep's provider and model unless the
+// task row sets its own; issue and project preferences only steer the choice
+// among unpinned sheep. Order otherwise: task, issue, project, then the global
+// default_provider.
+func taskRequirement(t *ent.Task) assign.Requirement {
+	src := assign.Sources{Task: assign.Pref{Provider: t.ProviderOverride, Model: t.Model}}
+	if s := t.Edges.Sheep; s != nil {
+		src.Global = assign.Pref{Provider: string(s.Provider), Model: s.Model}
+	} else {
+		src.Global = assign.Pref{Provider: config.GetString("default_provider")}
+		if i := t.Edges.Issue; i != nil {
+			src.Issue = assign.Pref{Provider: i.Provider, Model: i.Model}
+		}
+		if pr := t.Edges.Project; pr != nil {
+			src.Project = assign.Pref{Provider: pr.DefaultProvider, Model: pr.DefaultModel}
+		}
+	}
+	req := assign.Resolve(src)
+	req.Provider = canonicalProvider(req.Provider)
+	return req
+}
+
+// noSheepReason is the failure reason when no sheep can run req.
+func noSheepReason(req assign.Requirement) string {
+	if req.Model != "" {
+		return fmt.Sprintf("no sheep for provider '%s' and model '%s': create a sheep with provider '%s' and model '%s' (or no model)", req.Provider, req.Model, req.Provider, req.Model)
+	}
+	return fmt.Sprintf("no sheep for provider '%s': create a sheep with provider '%s'", req.Provider, req.Provider)
 }
 
 // dispatchShepherd dispatches one pending manager (목자) task to the manager

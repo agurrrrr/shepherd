@@ -628,15 +628,13 @@ func DefaultInteractiveOptions(onOutput OutputHandler, onInput InputHandler) Int
 
 // selectWorkDir decides which directory ExecuteInteractive runs in (#594).
 //
-//   - Sheep with an assigned project: always the project path. opts.WorkDir is
-//     ignored, so ordinary sheep runs keep their current behavior exactly.
+//   - Runs with a project (the queue task's project, or the sheep's own for
+//     runs outside the queue; see runProject): always the project path.
+//     opts.WorkDir is ignored.
 //   - Manager sheep (목자) without a project and with opts.WorkDir set: the
 //     working directory the queue dispatcher passed. Shepherd tasks have no
 //     project row by design (see the #592 design note: no fake project), so
-//     WorkDir carries workspace_path. Project-linked manager tasks (#629 —
-//     issue_execute, POST /api/tasks with an explicit project) also arrive
-//     here: the manager sheep row itself has no project edge, so WorkDir
-//     carries that task's project path instead.
+//     WorkDir carries workspace_path.
 //   - Everything else (including the wiki auto-ingest callback in
 //     cmd/shepherd/main.go and the YouTrack import, which call
 //     ExecuteInteractive(names.ManagerName, ...) WITHOUT opts.WorkDir): keep
@@ -657,13 +655,67 @@ func selectWorkDir(sheepName string, hasProject bool, projectPath string, opts I
 	return "", fmt.Errorf("no project assigned to '%s'", sheepName)
 }
 
-// projectPathOrEmpty returns the loaded project edge's path, or "" when the
-// sheep has no project. Safe after a WithProject() eager load.
-func projectPathOrEmpty(s *ent.Sheep) string {
-	if s.Edges.Project == nil {
+// runProject returns the project a run works in: the queue task's project
+// when the run belongs to a task that has one, otherwise the sheep's own
+// assigned project (prompt previews and runs outside the queue). Nil when
+// there is neither, as for shepherd (목자) tasks.
+func runProject(sheepName string, taskID int) *ent.Project {
+	ctx := context.Background()
+	client := db.Client()
+	if taskID > 0 {
+		if p, err := client.Task.Query().Where(task.ID(taskID)).QueryProject().Only(ctx); err == nil {
+			return p
+		}
+	}
+	p, err := client.Sheep.Query().Where(sheep.Name(sheepName)).QueryProject().Only(ctx)
+	if err != nil {
+		return nil
+	}
+	return p
+}
+
+// sessionToResume returns the sheep's stored provider session when this run
+// may resume it, or "" for a fresh session. session_reuse off turns resuming
+// off. FreshSession (#594) forces a new session for shepherd review/patrol
+// tasks. A provider override also forces a fresh session: no provider can
+// resume another provider's session, so the sheep's stored SessionID belongs
+// to its own provider and must not leak into the handoff run (#675). A queue
+// task in another project than the sheep's previous task starts fresh too.
+func sessionToResume(s *ent.Sheep, proj *ent.Project, opts InteractiveOptions) string {
+	if !config.GetBool("session_reuse") || opts.FreshSession || opts.Provider != "" {
 		return ""
 	}
-	return s.Edges.Project.Path
+	if opts.TaskID > 0 && projectChangedSinceLastTask(s.ID, opts.TaskID, proj) {
+		return ""
+	}
+	return s.SessionID
+}
+
+// projectChangedSinceLastTask reports whether the sheep's previous task ran in
+// a different project than proj. The sheep's stored provider session belongs
+// to that previous project, so resuming it here would carry another project's
+// conversation. A sheep with no previous task has nothing to compare.
+func projectChangedSinceLastTask(sheepID, taskID int, proj *ent.Project) bool {
+	prev, err := db.Client().Task.Query().
+		Where(
+			task.HasSheepWith(sheep.ID(sheepID)),
+			task.IDNEQ(taskID),
+			task.StartedAtNotNil(),
+		).
+		WithProject(func(q *ent.ProjectQuery) { q.Select(entProject.FieldID) }).
+		Order(ent.Desc(task.FieldStartedAt), ent.Desc(task.FieldID)).
+		First(context.Background())
+	if err != nil {
+		return false
+	}
+	prevID, curID := 0, 0
+	if prev.Edges.Project != nil {
+		prevID = prev.Edges.Project.ID
+	}
+	if proj != nil {
+		curID = proj.ID
+	}
+	return prevID != curID
 }
 
 // ExecuteInteractive runs AI agent (Claude Code or Local LLM) in interactive mode.
@@ -675,16 +727,20 @@ func ExecuteInteractive(sheepName, prompt string, opts InteractiveOptions) (*Exe
 	// Look up the sheep
 	s, err := client.Sheep.Query().
 		Where(sheep.Name(sheepName)).
-		WithProject().
 		Only(bgCtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query sheep: %w", err)
 	}
 
-	// Work directory. Ordinary sheep run in their assigned project's path.
-	// The manager (목자) has no project row by design, so shepherd queue
-	// tasks pass the configured workspace_path through opts.WorkDir (#594).
-	workDir, err := selectWorkDir(sheepName, s.Edges.Project != nil, projectPathOrEmpty(s), opts)
+	// Work directory. Queue tasks run in their task's project path. The
+	// manager (목자) has no project row by design, so shepherd queue tasks
+	// pass the configured workspace_path through opts.WorkDir (#594).
+	proj := runProject(sheepName, opts.TaskID)
+	projectPath := ""
+	if proj != nil {
+		projectPath = proj.Path
+	}
+	workDir, err := selectWorkDir(sheepName, proj != nil, projectPath, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -733,15 +789,7 @@ func ExecuteInteractive(sheepName, prompt string, opts InteractiveOptions) (*Exe
 		opts.OnOutput(fmt.Sprintf("%s %s\n", emoji, s.Name))
 	}
 
-	// Check session reuse config. FreshSession (#594) forces a new session for
-	// shepherd review/patrol tasks even when session_reuse is enabled. A
-	// provider override also forces a fresh session: no provider can resume
-	// another provider's session, so the sheep's stored SessionID belongs to
-	// its own provider and must not leak into the handoff run (#675).
-	sessionID := s.SessionID
-	if !config.GetBool("session_reuse") || opts.FreshSession || opts.Provider != "" {
-		sessionID = ""
-	}
+	sessionID := sessionToResume(s, proj, opts)
 
 	switch effectiveProvider {
 	case sheep.ProviderOpencode:
@@ -1441,7 +1489,7 @@ func PreviewSystemPrompt(sheepName string) map[string]string {
 		"codex":       buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_codex", 0),
 		"antigravity": buildPromptWithContextUsing(sheepName, "<USER_PROMPT>", "custom_prompt_antigravity", 0),
 		"embedded":    BuildSystemPromptForEmbedded(sheepName, workdir, "", 0),
-		"magi":        BuildSystemPromptForMagi(sheepName, workdir, ""),
+		"magi":        BuildSystemPromptForMagi(sheepName, workdir, "", 0),
 	}
 }
 
@@ -1485,7 +1533,7 @@ For web tasks, use browser tools instead of WebFetch.
 
 	if config.GetBool("include_task_history") {
 		if sheepName != "" {
-			if ctx := getRecentTaskContext(sheepName); ctx != "" {
+			if ctx := getRecentTaskContext(sheepName, taskID); ctx != "" {
 				sb.WriteString(ctx)
 				sb.WriteString("\n")
 			}
@@ -1493,14 +1541,14 @@ For web tasks, use browser tools instead of WebFetch.
 	}
 
 	if sheepName != "" {
-		if skillsText := skillsSummaryFor(sheepName); skillsText != "" {
+		if skillsText := skillsSummaryFor(sheepName, taskID); skillsText != "" {
 			sb.WriteString(skillsText)
 			sb.WriteString("\n")
 		}
 	}
 
 	if sheepName != "" {
-		if wikiText := getProjectWikiContext(sheepName, prompt); wikiText != "" {
+		if wikiText := getProjectWikiContext(sheepName, prompt, taskID); wikiText != "" {
 			sb.WriteString(wikiText)
 			sb.WriteString("\n")
 		}
@@ -1566,7 +1614,7 @@ func buildSystemContext(sheepName, prompt string, taskID int) string {
 
 	if config.GetBool("include_task_history") {
 		if sheepName != "" {
-			if ctx := getRecentTaskContext(sheepName); ctx != "" {
+			if ctx := getRecentTaskContext(sheepName, taskID); ctx != "" {
 				sb.WriteString(ctx)
 				sb.WriteString("\n")
 			}
@@ -1575,14 +1623,14 @@ func buildSystemContext(sheepName, prompt string, taskID int) string {
 
 	// Inject project skills (summary only - use skill_load MCP tool for full content)
 	if sheepName != "" {
-		if skillsText := skillsSummaryFor(sheepName); skillsText != "" {
+		if skillsText := skillsSummaryFor(sheepName, taskID); skillsText != "" {
 			sb.WriteString(skillsText)
 			sb.WriteString("\n")
 		}
 	}
 
 	if sheepName != "" {
-		if wikiText := getProjectWikiContext(sheepName, prompt); wikiText != "" {
+		if wikiText := getProjectWikiContext(sheepName, prompt, taskID); wikiText != "" {
 			sb.WriteString(wikiText)
 			sb.WriteString("\n")
 		}
@@ -1634,7 +1682,7 @@ func buildPromptWithContextUsing(sheepName, prompt, customPromptKey string, task
 	// Add recent task context
 	if config.GetBool("include_task_history") {
 		if sheepName != "" {
-			if ctx := getRecentTaskContext(sheepName); ctx != "" {
+			if ctx := getRecentTaskContext(sheepName, taskID); ctx != "" {
 				sb.WriteString(ctx)
 				sb.WriteString("\n")
 			}
@@ -1643,14 +1691,14 @@ func buildPromptWithContextUsing(sheepName, prompt, customPromptKey string, task
 
 	// Inject project skills (summary only - use skill_load MCP tool for full content)
 	if sheepName != "" {
-		if skillsText := skillsSummaryFor(sheepName); skillsText != "" {
+		if skillsText := skillsSummaryFor(sheepName, taskID); skillsText != "" {
 			sb.WriteString(skillsText)
 			sb.WriteString("\n")
 		}
 	}
 
 	if sheepName != "" {
-		if wikiText := getProjectWikiContext(sheepName, prompt); wikiText != "" {
+		if wikiText := getProjectWikiContext(sheepName, prompt, taskID); wikiText != "" {
 			sb.WriteString(wikiText)
 			sb.WriteString("\n")
 		}
@@ -1682,26 +1730,18 @@ Only query when needed. If the summary above is sufficient, start working immedi
 	return sb.String()
 }
 
-// getRecentTaskContext returns recent task history as context string.
-func getRecentTaskContext(sheepName string) string {
+// getRecentTaskContext returns the recent task history of the run's project
+// as context string.
+func getRecentTaskContext(sheepName string, taskID int) string {
 	ctx := context.Background()
 	client := db.Client()
 
-	// Look up the sheep
-	s, err := client.Sheep.Query().
-		Where(sheep.Name(sheepName)).
-		WithProject().
-		Only(ctx)
-	if err != nil {
-		return ""
-	}
-
 	// Query last 3 completed/failed tasks for the project
 	var tasks []*ent.Task
-	if s.Edges.Project != nil {
+	if proj := runProject(sheepName, taskID); proj != nil {
 		tasks, _ = client.Task.Query().
 			Where(
-				task.HasProjectWith(entProject.ID(s.Edges.Project.ID)),
+				task.HasProjectWith(entProject.ID(proj.ID)),
 				task.StatusIn(task.StatusCompleted, task.StatusFailed),
 			).
 			Order(ent.Desc(task.FieldCompletedAt)).
@@ -1780,11 +1820,16 @@ func buildSheepMemorySection(sheepName string) string {
 	return sb.String()
 }
 
-// getProjectSkillsSummary returns a compact skill list (name + description only).
-// Full content can be retrieved via MCP skill_load tool if needed.
-func getProjectSkillsSummary(sheepName string) string {
-	skills := getSkillsForSheep(sheepName)
-	if len(skills) == 0 {
+// getProjectSkillsSummary returns a compact skill list (name + description
+// only) of the run's project. Full content can be retrieved via MCP skill_load
+// tool if needed.
+func getProjectSkillsSummary(sheepName string, taskID int) string {
+	proj := runProject(sheepName, taskID)
+	if proj == nil {
+		return ""
+	}
+	skills, err := skill.GetEnabledSkillsForProject(proj.Name)
+	if err != nil || len(skills) == 0 {
 		return ""
 	}
 
@@ -1798,26 +1843,6 @@ func getProjectSkillsSummary(sheepName string) string {
 		sb.WriteString(fmt.Sprintf("- %s: %s\n", sk.Name, desc))
 	}
 	return sb.String()
-}
-
-// getSkillsForSheep returns enabled skills for the sheep's project.
-func getSkillsForSheep(sheepName string) []*ent.Skill {
-	bgCtx := context.Background()
-	client := db.Client()
-
-	s, err := client.Sheep.Query().
-		Where(sheep.Name(sheepName)).
-		WithProject().
-		Only(bgCtx)
-	if err != nil || s.Edges.Project == nil {
-		return nil
-	}
-
-	skills, err := skill.GetEnabledSkillsForProject(s.Edges.Project.Name)
-	if err != nil || len(skills) == 0 {
-		return nil
-	}
-	return skills
 }
 
 // truncateStr truncates a string to maxLen runes.
@@ -1898,11 +1923,11 @@ func wikiPageScore(page *ent.WikiPage, keywords []string) int {
 	return score
 }
 
-// getProjectWikiContext returns a formatted wiki context block for the sheep's
+// getProjectWikiContext returns a formatted wiki context block for the run's
 // project. It always includes the page index and a read+write guide (both via
 // MCP: wiki_read_page / wiki_create / wiki_edit), and inlines up to N relevant
 // pages selected by keyword matching against the prompt.
-func getProjectWikiContext(sheepName, prompt string) string {
+func getProjectWikiContext(sheepName, prompt string, taskID int) string {
 	if sheepName == "" {
 		return ""
 	}
@@ -1910,18 +1935,12 @@ func getProjectWikiContext(sheepName, prompt string) string {
 		return ""
 	}
 
-	bgCtx := context.Background()
-	client := db.Client()
-
-	s, err := client.Sheep.Query().
-		Where(sheep.Name(sheepName)).
-		WithProject().
-		Only(bgCtx)
-	if err != nil || s.Edges.Project == nil {
+	proj := runProject(sheepName, taskID)
+	if proj == nil {
 		return ""
 	}
 
-	projectName := s.Edges.Project.Name
+	projectName := proj.Name
 	pages, err := wiki.ListPages(projectName)
 	if err != nil || len(pages) == 0 {
 		return ""

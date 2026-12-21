@@ -445,11 +445,15 @@ Examples:
 			})
 			return
 		}
+		assignee := result.SheepName
+		if assignee == "" {
+			assignee = "assigned at dispatch"
+		}
 		if len(result.TaskIDs) > 1 {
 			fmt.Printf("Enqueued %d tasks (issues %v → tasks %v); primary issue #%d → task #%d (sheep: %s)\n",
-				len(result.TaskIDs), result.IssueIDs, result.TaskIDs, result.IssueID, result.TaskID, result.SheepName)
+				len(result.TaskIDs), result.IssueIDs, result.TaskIDs, result.IssueID, result.TaskID, assignee)
 		} else {
-			fmt.Printf("Enqueued task #%d for issue #%d (sheep: %s)\n", result.TaskID, result.IssueID, result.SheepName)
+			fmt.Printf("Enqueued task #%d for issue #%d (sheep: %s)\n", result.TaskID, result.IssueID, assignee)
 		}
 		fmt.Println("Issue status set to in_progress. Task will run via the queue processor.")
 	},
@@ -483,7 +487,7 @@ func initIssueCmd() {
 
 	issueDeleteCmd.Flags().BoolVarP(&issueDeleteYes, "yes", "y", false, "Confirm deletion (required)")
 
-	issueExecuteCmd.Flags().StringVarP(&issueExecSheep, "sheep", "s", "", "Sheep name (default: project-assigned sheep)")
+	issueExecuteCmd.Flags().StringVarP(&issueExecSheep, "sheep", "s", "", "Sheep name to pin the tasks to (default: the queue assigns an idle sheep)")
 	issueExecuteCmd.Flags().StringVar(&issueExecModel, "model", "", "Optional model override for the task")
 
 	issueCmd.AddCommand(issueCreateCmd)
