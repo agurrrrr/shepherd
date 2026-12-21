@@ -23,6 +23,7 @@ import (
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/envutil"
@@ -83,6 +84,9 @@ type InteractiveOptions struct {
 	// project row by design. Ignored for sheep that have a project — the
 	// project path always wins — so ordinary sheep runs are unaffected.
 	WorkDir string
+	// ThreadID is the thread whose provider session this run resumes and
+	// records (see sessionToResume). Zero: a fresh session nobody resumes.
+	ThreadID int
 	// FreshSession forces a new provider session even when session_reuse is
 	// enabled (#594). Shepherd review/patrol tasks set it: their prompts carry
 	// all needed context, and resuming would grow the context with every
@@ -680,48 +684,72 @@ func runProject(sheepName string, taskID int) *ent.Project {
 	return t.Edges.Project
 }
 
-// sessionToResume returns the sheep's stored provider session when this run
-// may resume it, or "" for a fresh session. session_reuse off turns resuming
-// off. FreshSession (#594) forces a new session for shepherd review/patrol
-// tasks. A provider override also forces a fresh session: no provider can
-// resume another provider's session, so the sheep's stored SessionID belongs
-// to its own provider and must not leak into the handoff run (#675). A queue
-// task in another project than the sheep's previous task starts fresh too.
-func sessionToResume(s *ent.Sheep, proj *ent.Project, opts InteractiveOptions) string {
-	if !config.GetBool("session_reuse") || opts.FreshSession || opts.Provider != "" {
-		return ""
+// runThread loads the thread of opts.ThreadID, or nil for runs without one.
+func runThread(threadID int) *ent.Thread {
+	if threadID <= 0 {
+		return nil
 	}
-	if opts.TaskID > 0 && projectChangedSinceLastTask(s.ID, opts.TaskID, proj) {
-		return ""
+	th, err := db.Client().Thread.Get(context.Background(), threadID)
+	if err != nil {
+		log.Printf("[worker] thread #%d: %v; the run starts a fresh session", threadID, err)
+		return nil
 	}
-	return s.SessionID
+	return th
 }
 
-// projectChangedSinceLastTask reports whether the sheep's previous task ran in
-// a different project than proj. The sheep's stored provider session belongs
-// to that previous project, so resuming it here would carry another project's
-// conversation. A sheep with no previous task has nothing to compare.
-func projectChangedSinceLastTask(sheepID, taskID int, proj *ent.Project) bool {
-	prev, err := db.Client().Task.Query().
+// sessionToResume returns the thread's stored provider session when this run
+// may resume it, or "" for a fresh session. A run without a thread starts
+// fresh, and so does every run when session_reuse is off. FreshSession (#594)
+// forces a new session for shepherd review/patrol tasks. The stored session
+// must come from the provider this run uses — no provider can resume another
+// provider's session — and from the same working directory
+// (docs/parallel-worktrees.md A: a thread whose directory changed starts a
+// new session).
+func sessionToResume(th *ent.Thread, provider sheep.Provider, workDir string, opts InteractiveOptions) string {
+	if th == nil || !config.GetBool("session_reuse") || opts.FreshSession {
+		return ""
+	}
+	if th.SessionProvider != string(provider) || th.SessionDir != workDir {
+		return ""
+	}
+	return th.SessionID
+}
+
+// saveThreadSession records the session a run ended with on its thread, so
+// the thread's next task resumes it, whichever sheep runs it. A session that
+// the provider no longer knows is cleared instead, so the next task does not
+// retry the same invalid --resume. Nothing is written while another task of
+// the thread is running: after a stop+restart that task owns the thread's
+// session.
+func saveThreadSession(th *ent.Thread, taskID int, provider sheep.Provider, workDir, resumed string, result *ExecuteResult, execErr error) {
+	if th == nil {
+		return
+	}
+	ctx := context.Background()
+	update := db.Client().Thread.Update().
 		Where(
-			task.HasSheepWith(sheep.ID(sheepID)),
-			task.IDNEQ(taskID),
-			task.StartedAtNotNil(),
-		).
-		WithProject(func(q *ent.ProjectQuery) { q.Select(entProject.FieldID) }).
-		Order(ent.Desc(task.FieldStartedAt), ent.Desc(task.FieldID)).
-		First(context.Background())
-	if err != nil {
-		return false
+			thread.ID(th.ID),
+			thread.Not(thread.HasTasksWith(task.StatusEQ(task.StatusRunning), task.IDNEQ(taskID))),
+		)
+	switch {
+	case execErr != nil && resumed != "" && isStaleSessionError(execErr.Error()):
+		// Use Clear (NULL) not Set("") — empty string and NULL diverge for
+		// WHERE session_id IS NULL queries (#7646 review).
+		update = update.Where(thread.SessionID(resumed)).
+			ClearSessionID().
+			ClearSessionProvider().
+			ClearSessionDir()
+	case result != nil && result.SessionID != "":
+		update = update.
+			SetSessionID(result.SessionID).
+			SetSessionProvider(string(provider)).
+			SetSessionDir(workDir)
+	default:
+		return
 	}
-	prevID, curID := 0, 0
-	if prev.Edges.Project != nil {
-		prevID = prev.Edges.Project.ID
+	if _, err := update.Save(ctx); err != nil {
+		log.Printf("[worker] failed to save session of thread #%d: %v", th.ID, err)
 	}
-	if proj != nil {
-		curID = proj.ID
-	}
-	return prevID != curID
 }
 
 // ExecuteInteractive runs AI agent (Claude Code or Local LLM) in interactive mode.
@@ -795,7 +823,8 @@ func ExecuteInteractive(sheepName, prompt string, opts InteractiveOptions) (*Exe
 		opts.OnOutput(fmt.Sprintf("%s %s\n", emoji, s.Name))
 	}
 
-	sessionID := sessionToResume(s, proj, opts)
+	th := runThread(opts.ThreadID)
+	sessionID := sessionToResume(th, effectiveProvider, workDir, opts)
 
 	switch effectiveProvider {
 	case sheep.ProviderOpencode:
@@ -841,28 +870,13 @@ func ExecuteInteractive(sheepName, prompt string, opts InteractiveOptions) (*Exe
 	// Restore status — use ID, since the sheep may have been renamed during execution.
 	// Skip this when another task is already running for this sheep: that means our
 	// run was stopped and a new task took over (stop+restart race). Flipping the
-	// sheep back to idle / overwriting the session would clobber the live task.
+	// sheep back to idle would clobber the live task.
 	if !IsTaskRunning(sheepName) {
-		updateQuery := client.Sheep.UpdateOneID(s.ID).
-			SetStatus(sheep.StatusIdle)
-
-		// If Claude can't find the session, clear the stale session ID so the
-		// next task won't retry with the same invalid --resume flag.
-		// Use ClearSessionID (NULL) not SetSessionID("") — empty string and NULL
-		// diverge for WHERE session_id IS NULL queries (#7646 review).
-		if execErr != nil && isStaleSessionError(execErr.Error()) && opts.Provider == "" {
-			updateQuery = updateQuery.ClearSessionID()
-		} else if result != nil && result.SessionID != "" && opts.Provider == "" {
-			// Persist the session only for the sheep's own provider. A
-			// handoff run's session belongs to the override provider and would
-			// poison the next ordinary task's --resume (#675).
-			updateQuery = updateQuery.SetSessionID(result.SessionID)
-		}
-
-		if _, err := updateQuery.Save(bgCtx); err != nil {
+		if _, err := client.Sheep.UpdateOneID(s.ID).SetStatus(sheep.StatusIdle).Save(bgCtx); err != nil {
 			log.Printf("[worker] failed to restore sheep %s status after execute: %v", sheepName, err)
 		}
 	}
+	saveThreadSession(th, opts.TaskID, effectiveProvider, workDir, sessionID, result, execErr)
 
 	// User cancelled
 	if ctx.Err() == context.Canceled {

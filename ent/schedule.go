@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/schedule"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // Schedule is the model entity for the Schedule schema.
@@ -49,9 +50,11 @@ type Schedule struct {
 type ScheduleEdges struct {
 	// Project holds the value of the project edge.
 	Project *Project `json:"project,omitempty"`
+	// 스케줄의 대화 (스케줄이 만든 작업이 이 대화에 속한다)
+	Thread *Thread `json:"thread,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [1]bool
+	loadedTypes [2]bool
 }
 
 // ProjectOrErr returns the Project value or an error if the edge
@@ -63,6 +66,17 @@ func (e ScheduleEdges) ProjectOrErr() (*Project, error) {
 		return nil, &NotFoundError{label: project.Label}
 	}
 	return nil, &NotLoadedError{edge: "project"}
+}
+
+// ThreadOrErr returns the Thread value or an error if the edge
+// was not loaded in eager-loading, or loaded but was not found.
+func (e ScheduleEdges) ThreadOrErr() (*Thread, error) {
+	if e.Thread != nil {
+		return e.Thread, nil
+	} else if e.loadedTypes[1] {
+		return nil, &NotFoundError{label: thread.Label}
+	}
+	return nil, &NotLoadedError{edge: "thread"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -186,6 +200,11 @@ func (_m *Schedule) Value(name string) (ent.Value, error) {
 // QueryProject queries the "project" edge of the Schedule entity.
 func (_m *Schedule) QueryProject() *ProjectQuery {
 	return NewScheduleClient(_m.config).QueryProject(_m)
+}
+
+// QueryThread queries the "thread" edge of the Schedule entity.
+func (_m *Schedule) QueryThread() *ThreadQuery {
+	return NewScheduleClient(_m.config).QueryThread(_m)
 }
 
 // Update returns a builder for updating this Schedule.

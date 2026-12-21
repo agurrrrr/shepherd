@@ -24,6 +24,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/shepherdrequest"
 	"github.com/agurrrrr/shepherd/ent/skill"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/agurrrrr/shepherd/ent/wikipageversion"
 )
@@ -98,6 +99,7 @@ func checkColumn(t, c string) error {
 			shepherdrequest.Table: shepherdrequest.ValidColumn,
 			skill.Table:           skill.ValidColumn,
 			task.Table:            task.ValidColumn,
+			thread.Table:          thread.ValidColumn,
 			wikipage.Table:        wikipage.ValidColumn,
 			wikipageversion.Table: wikipageversion.ValidColumn,
 		})

@@ -14,6 +14,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/predicate"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/schedule"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // ScheduleUpdate is the builder for updating Schedule entities.
@@ -189,6 +190,25 @@ func (_u *ScheduleUpdate) SetProject(v *Project) *ScheduleUpdate {
 	return _u.SetProjectID(v.ID)
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by ID.
+func (_u *ScheduleUpdate) SetThreadID(id int) *ScheduleUpdate {
+	_u.mutation.SetThreadID(id)
+	return _u
+}
+
+// SetNillableThreadID sets the "thread" edge to the Thread entity by ID if the given value is not nil.
+func (_u *ScheduleUpdate) SetNillableThreadID(id *int) *ScheduleUpdate {
+	if id != nil {
+		_u = _u.SetThreadID(*id)
+	}
+	return _u
+}
+
+// SetThread sets the "thread" edge to the Thread entity.
+func (_u *ScheduleUpdate) SetThread(v *Thread) *ScheduleUpdate {
+	return _u.SetThreadID(v.ID)
+}
+
 // Mutation returns the ScheduleMutation object of the builder.
 func (_u *ScheduleUpdate) Mutation() *ScheduleMutation {
 	return _u.mutation
@@ -197,6 +217,12 @@ func (_u *ScheduleUpdate) Mutation() *ScheduleMutation {
 // ClearProject clears the "project" edge to the Project entity.
 func (_u *ScheduleUpdate) ClearProject() *ScheduleUpdate {
 	_u.mutation.ClearProject()
+	return _u
+}
+
+// ClearThread clears the "thread" edge to the Thread entity.
+func (_u *ScheduleUpdate) ClearThread() *ScheduleUpdate {
+	_u.mutation.ClearThread()
 	return _u
 }
 
@@ -335,6 +361,35 @@ func (_u *ScheduleUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(project.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.ThreadCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   schedule.ThreadTable,
+			Columns: []string{schedule.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.ThreadIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   schedule.ThreadTable,
+			Columns: []string{schedule.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {
@@ -522,6 +577,25 @@ func (_u *ScheduleUpdateOne) SetProject(v *Project) *ScheduleUpdateOne {
 	return _u.SetProjectID(v.ID)
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by ID.
+func (_u *ScheduleUpdateOne) SetThreadID(id int) *ScheduleUpdateOne {
+	_u.mutation.SetThreadID(id)
+	return _u
+}
+
+// SetNillableThreadID sets the "thread" edge to the Thread entity by ID if the given value is not nil.
+func (_u *ScheduleUpdateOne) SetNillableThreadID(id *int) *ScheduleUpdateOne {
+	if id != nil {
+		_u = _u.SetThreadID(*id)
+	}
+	return _u
+}
+
+// SetThread sets the "thread" edge to the Thread entity.
+func (_u *ScheduleUpdateOne) SetThread(v *Thread) *ScheduleUpdateOne {
+	return _u.SetThreadID(v.ID)
+}
+
 // Mutation returns the ScheduleMutation object of the builder.
 func (_u *ScheduleUpdateOne) Mutation() *ScheduleMutation {
 	return _u.mutation
@@ -530,6 +604,12 @@ func (_u *ScheduleUpdateOne) Mutation() *ScheduleMutation {
 // ClearProject clears the "project" edge to the Project entity.
 func (_u *ScheduleUpdateOne) ClearProject() *ScheduleUpdateOne {
 	_u.mutation.ClearProject()
+	return _u
+}
+
+// ClearThread clears the "thread" edge to the Thread entity.
+func (_u *ScheduleUpdateOne) ClearThread() *ScheduleUpdateOne {
+	_u.mutation.ClearThread()
 	return _u
 }
 
@@ -698,6 +778,35 @@ func (_u *ScheduleUpdateOne) sqlSave(ctx context.Context) (_node *Schedule, err 
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(project.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.ThreadCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   schedule.ThreadTable,
+			Columns: []string{schedule.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.ThreadIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   schedule.ThreadTable,
+			Columns: []string{schedule.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

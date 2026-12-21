@@ -16,6 +16,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/predicate"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // IssueQuery is the builder for querying Issue entities.
@@ -27,6 +28,7 @@ type IssueQuery struct {
 	predicates   []predicate.Issue
 	withProject  *ProjectQuery
 	withTasks    *TaskQuery
+	withThread   *ThreadQuery
 	withParent   *IssueQuery
 	withChildren *IssueQuery
 	withFKs      bool
@@ -103,6 +105,28 @@ func (_q *IssueQuery) QueryTasks() *TaskQuery {
 			sqlgraph.From(issue.Table, issue.FieldID, selector),
 			sqlgraph.To(task.Table, task.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, issue.TasksTable, issue.TasksColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryThread chains the current query on the "thread" edge.
+func (_q *IssueQuery) QueryThread() *ThreadQuery {
+	query := (&ThreadClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(issue.Table, issue.FieldID, selector),
+			sqlgraph.To(thread.Table, thread.FieldID),
+			sqlgraph.Edge(sqlgraph.O2O, false, issue.ThreadTable, issue.ThreadColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -348,6 +372,7 @@ func (_q *IssueQuery) Clone() *IssueQuery {
 		predicates:   append([]predicate.Issue{}, _q.predicates...),
 		withProject:  _q.withProject.Clone(),
 		withTasks:    _q.withTasks.Clone(),
+		withThread:   _q.withThread.Clone(),
 		withParent:   _q.withParent.Clone(),
 		withChildren: _q.withChildren.Clone(),
 		// clone intermediate query.
@@ -375,6 +400,17 @@ func (_q *IssueQuery) WithTasks(opts ...func(*TaskQuery)) *IssueQuery {
 		opt(query)
 	}
 	_q.withTasks = query
+	return _q
+}
+
+// WithThread tells the query-builder to eager-load the nodes that are connected to
+// the "thread" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *IssueQuery) WithThread(opts ...func(*ThreadQuery)) *IssueQuery {
+	query := (&ThreadClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withThread = query
 	return _q
 }
 
@@ -479,9 +515,10 @@ func (_q *IssueQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Issue,
 		nodes       = []*Issue{}
 		withFKs     = _q.withFKs
 		_spec       = _q.querySpec()
-		loadedTypes = [4]bool{
+		loadedTypes = [5]bool{
 			_q.withProject != nil,
 			_q.withTasks != nil,
+			_q.withThread != nil,
 			_q.withParent != nil,
 			_q.withChildren != nil,
 		}
@@ -520,6 +557,12 @@ func (_q *IssueQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Issue,
 		if err := _q.loadTasks(ctx, query, nodes,
 			func(n *Issue) { n.Edges.Tasks = []*Task{} },
 			func(n *Issue, e *Task) { n.Edges.Tasks = append(n.Edges.Tasks, e) }); err != nil {
+			return nil, err
+		}
+	}
+	if query := _q.withThread; query != nil {
+		if err := _q.loadThread(ctx, query, nodes, nil,
+			func(n *Issue, e *Thread) { n.Edges.Thread = e }); err != nil {
 			return nil, err
 		}
 	}
@@ -597,6 +640,34 @@ func (_q *IssueQuery) loadTasks(ctx context.Context, query *TaskQuery, nodes []*
 		node, ok := nodeids[*fk]
 		if !ok {
 			return fmt.Errorf(`unexpected referenced foreign-key "issue_tasks" returned %v for node %v`, *fk, n.ID)
+		}
+		assign(node, n)
+	}
+	return nil
+}
+func (_q *IssueQuery) loadThread(ctx context.Context, query *ThreadQuery, nodes []*Issue, init func(*Issue), assign func(*Issue, *Thread)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[int]*Issue)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+	}
+	query.withFKs = true
+	query.Where(predicate.Thread(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(issue.ThreadColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.issue_thread
+		if fk == nil {
+			return fmt.Errorf(`foreign-key "issue_thread" is nil for node %v`, n.ID)
+		}
+		node, ok := nodeids[*fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "issue_thread" returned %v for node %v`, *fk, n.ID)
 		}
 		assign(node, n)
 	}

@@ -84,6 +84,9 @@ func (Issue) Edges() []ent.Edge {
 			Required(),
 		edge.To("tasks", Task.Type).
 			Comment("이슈로 수행된 Task 목록"),
+		edge.To("thread", Thread.Type).
+			Unique().
+			Comment("이슈의 대화 (이슈의 모든 작업이 이 대화에 속한다)"),
 		// Self-referential parent/children for epic → sub-issue hierarchy.
 		edge.To("children", Issue.Type).
 			From("parent").

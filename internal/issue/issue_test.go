@@ -562,7 +562,7 @@ func TestConcurrentEnqueueLosesUniqueRace(t *testing.T) {
 
 	// Unlinked queue work is never covered by the index.
 	for i := 0; i < 3; i++ {
-		if _, err := queue.CreateTask("plain queue work", sh.ID, proj.ID); err != nil {
+		if _, err := queue.CreateTask("plain queue work", sh.ID, proj.ID, queue.ThreadSel{}); err != nil {
 			t.Fatalf("unlinked task %d: %v", i, err)
 		}
 	}

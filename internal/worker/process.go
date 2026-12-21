@@ -11,6 +11,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -40,7 +41,8 @@ func DefaultExecuteOptions() ExecuteOptions {
 
 // ResetOptions controls optional side-effects of Reset.
 type ResetOptions struct {
-	// ClearSession clears the sheep's session_id so the next run starts fresh.
+	// ClearSession clears the session of the thread the sheep's latest task
+	// ran in, so that thread's next run starts fresh.
 	ClearSession bool
 	// ResetCircuit zeroes consecutive_failures (untrips the circuit breaker).
 	ResetCircuit bool
@@ -154,11 +156,13 @@ func Reset(sheepName string, opts ResetOptions) (*ResetResult, error) {
 		return result, nil
 	}
 
-	update := client.Sheep.UpdateOneID(s.ID).SetStatus(sheep.StatusIdle)
 	if opts.ClearSession {
-		update = update.ClearSessionID()
+		if err := clearLastThreadSession(ctx, client, s.ID); err != nil {
+			return nil, err
+		}
 		result.ClearedSession = true
 	}
+	update := client.Sheep.UpdateOneID(s.ID).SetStatus(sheep.StatusIdle)
 	if opts.ResetCircuit {
 		update = update.SetConsecutiveFailures(0)
 		result.ResetCircuitFailures = true
@@ -230,4 +234,28 @@ func RecoverStuckSheep() (int, error) {
 	}
 
 	return count, nil
+}
+
+// clearLastThreadSession clears the session of the thread the sheep's most
+// recent task ran in: that is the session the sheep last resumed or produced.
+func clearLastThreadSession(ctx context.Context, client *ent.Client, sheepID int) error {
+	last, err := client.Task.Query().
+		Where(task.HasSheepWith(sheep.ID(sheepID)), task.HasThread()).
+		Order(ent.Desc(task.FieldID)).
+		FirstID(ctx)
+	if ent.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to find the latest task of the sheep: %w", err)
+	}
+	if _, err := client.Thread.Update().
+		Where(thread.HasTasksWith(task.ID(last))).
+		ClearSessionID().
+		ClearSessionProvider().
+		ClearSessionDir().
+		Save(ctx); err != nil {
+		return fmt.Errorf("failed to clear thread session: %w", err)
+	}
+	return nil
 }

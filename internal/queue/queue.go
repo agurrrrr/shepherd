@@ -16,6 +16,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -137,14 +138,21 @@ func notifyTaskFinished(taskID int) {
 // CreateTask creates a new task with pending status. sheepID 0 leaves the
 // task unassigned: the processor picks an idle sheep for it at dispatch.
 // A non-zero sheepID pins the task to that sheep, which alone may run it.
-func CreateTask(prompt string, sheepID, projectID int) (*ent.Task, error) {
+// sel picks the thread the task joins (resolveThread); a thread that is
+// closed or in another project fails with ErrInvalidThread.
+func CreateTask(prompt string, sheepID, projectID int, sel ThreadSel) (*ent.Task, error) {
 	ctx := context.Background()
 	client := db.Client()
 
+	threadID, err := resolveThread(ctx, client, taskThread{ProjectID: projectID, ThreadSel: sel})
+	if err != nil {
+		return nil, err
+	}
 	create := client.Task.Create().
 		SetPrompt(prompt).
 		SetStatus(task.StatusPending).
-		SetProjectID(projectID)
+		SetProjectID(projectID).
+		SetThreadID(threadID)
 	if sheepID > 0 {
 		create = create.SetSheepID(sheepID)
 	}
@@ -172,10 +180,15 @@ func CreateTaskForIssue(prompt string, sheepID, projectID, issueID int) (*ent.Ta
 	ctx := context.Background()
 	client := db.Client()
 
+	threadID, err := resolveThread(ctx, client, taskThread{ProjectID: projectID, IssueID: issueID})
+	if err != nil {
+		return nil, err
+	}
 	create := client.Task.Create().
 		SetPrompt(prompt).
 		SetStatus(task.StatusPending).
-		SetIssueID(issueID)
+		SetIssueID(issueID).
+		SetThreadID(threadID)
 	if sheepID > 0 {
 		create = create.SetSheepID(sheepID)
 	}
@@ -279,11 +292,17 @@ func CreateFollowUpTask(parentID int, prompt, model, provider string) (*ent.Task
 		Where(task.ID(parentID)).
 		WithSheep().
 		WithProject().
+		WithIssue().
+		WithThread().
 		Only(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load parent task #%d: %w", parentID, err)
 	}
 
+	threadID, err := resolveThread(ctx, client, inheritedThread(parent))
+	if err != nil {
+		return nil, err
+	}
 	create := client.Task.Create().
 		SetPrompt(prompt).
 		SetStatus(task.StatusPending).
@@ -291,6 +310,9 @@ func CreateFollowUpTask(parentID int, prompt, model, provider string) (*ent.Task
 		SetHandoffDepth(parent.HandoffDepth + 1)
 	if parent.Edges.Project != nil {
 		create = create.SetProjectID(parent.Edges.Project.ID)
+	}
+	if threadID > 0 {
+		create = create.SetThreadID(threadID)
 	}
 	if parent.Edges.Sheep != nil && names.IsManager(parent.Edges.Sheep.Name) {
 		create = create.SetSheepID(parent.Edges.Sheep.ID)
@@ -311,10 +333,11 @@ func CreateFollowUpTask(parentID int, prompt, model, provider string) (*ent.Task
 }
 
 // CreateRetryTask enqueues a fresh copy of a failed or stopped task. orig must
-// be loaded with its sheep, project and issue edges (GetTask does that). The
-// copy keeps the prompt, project, issue link, priority, shepherd kind, and the
-// task-level provider and model, but not the sheep: the processor assigns an
-// idle sheep again. Tasks of the manager (목자) stay pinned to it.
+// be loaded with its sheep, project, issue and thread edges (GetTask does
+// that). The copy keeps the prompt, project, issue link, thread, priority,
+// shepherd kind, and the task-level provider and model, but not the sheep: the
+// processor assigns an idle sheep again. Tasks of the manager (목자) stay
+// pinned to it.
 //
 // The issue link is set in the same INSERT, so a copy for an issue that already
 // has a pending or running task fails with ErrDuplicateActiveTask (#627).
@@ -322,10 +345,17 @@ func CreateRetryTask(orig *ent.Task) (*ent.Task, error) {
 	ctx := context.Background()
 	client := db.Client()
 
+	threadID, err := resolveThread(ctx, client, inheritedThread(orig))
+	if err != nil {
+		return nil, err
+	}
 	create := client.Task.Create().
 		SetPrompt(orig.Prompt).
 		SetStatus(task.StatusPending).
 		SetPriority(orig.Priority)
+	if threadID > 0 {
+		create = create.SetThreadID(threadID)
+	}
 	if orig.Model != "" {
 		create = create.SetModel(orig.Model)
 	}
@@ -365,6 +395,7 @@ func GetTask(id int) (*ent.Task, error) {
 		WithSheep().
 		WithProject().
 		WithIssue().
+		WithThread().
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -617,6 +648,7 @@ func ListPendingTasks() ([]*ent.Task, error) {
 		WithSheep().
 		WithProject().
 		WithIssue().
+		WithThread(func(q *ent.ThreadQuery) { q.Select(thread.FieldID) }).
 		Order(ent.Desc(task.FieldPriority), ent.Asc(task.FieldCreatedAt), ent.Asc(task.FieldID)).
 		All(ctx)
 	if err != nil {
@@ -643,25 +675,6 @@ func AssignTask(taskID, sheepID int, model string) (bool, error) {
 		return false, fmt.Errorf("failed to assign task #%d: %w", taskID, err)
 	}
 	return n > 0, nil
-}
-
-// LastProjectSheep returns the name of the sheep that started the most recent
-// task of the project, or "" when no task of the project has run yet.
-func LastProjectSheep(projectID int) string {
-	ctx := context.Background()
-	t, err := db.Client().Task.Query().
-		Where(
-			task.HasProjectWith(project.ID(projectID)),
-			task.StartedAtNotNil(),
-			task.HasSheep(),
-		).
-		WithSheep(func(q *ent.SheepQuery) { q.Select(sheep.FieldName) }).
-		Order(ent.Desc(task.FieldStartedAt), ent.Desc(task.FieldID)).
-		First(ctx)
-	if err != nil || t.Edges.Sheep == nil {
-		return ""
-	}
-	return t.Edges.Sheep.Name
 }
 
 // CountPendingTasksByProject returns the number of pending tasks of a project.
@@ -1109,6 +1122,27 @@ type runningLoad struct {
 	byGroup map[string]int
 	// projects holds the IDs of projects that have a running task.
 	projects map[int]bool
+	// threads holds the IDs of threads that have a running task.
+	threads map[int]bool
+}
+
+// busy reports whether t has to wait: its project or its thread already runs
+// a task.
+func (l runningLoad) busy(t *ent.Task) bool {
+	if t.Edges.Project != nil && l.projects[t.Edges.Project.ID] {
+		return true
+	}
+	return t.Edges.Thread != nil && l.threads[t.Edges.Thread.ID]
+}
+
+// occupy marks the project and thread of t busy.
+func (l runningLoad) occupy(t *ent.Task) {
+	if t.Edges.Project != nil {
+		l.projects[t.Edges.Project.ID] = true
+	}
+	if t.Edges.Thread != nil {
+		l.threads[t.Edges.Thread.ID] = true
+	}
 }
 
 // loadRunning reads the running tasks for the dispatcher's gates. A task's
@@ -1125,16 +1159,15 @@ func loadRunning() (runningLoad, error) {
 		Where(task.StatusEQ(task.StatusRunning)).
 		WithSheep().
 		WithProject(func(q *ent.ProjectQuery) { q.Select(project.FieldID) }).
+		WithThread(func(q *ent.ThreadQuery) { q.Select(thread.FieldID) }).
 		All(ctx)
 	if err != nil {
 		return runningLoad{}, fmt.Errorf("failed to read running tasks: %w", err)
 	}
 
-	load := runningLoad{byGroup: make(map[string]int), projects: make(map[int]bool)}
+	load := runningLoad{byGroup: make(map[string]int), projects: make(map[int]bool), threads: make(map[int]bool)}
 	for _, t := range tasks {
-		if t.Edges.Project != nil {
-			load.projects[t.Edges.Project.ID] = true
-		}
+		load.occupy(t)
 		if t.Edges.Sheep == nil {
 			continue
 		}

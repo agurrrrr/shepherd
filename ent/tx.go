@@ -36,6 +36,8 @@ type Tx struct {
 	Skill *SkillClient
 	// Task is the client for interacting with the Task builders.
 	Task *TaskClient
+	// Thread is the client for interacting with the Thread builders.
+	Thread *ThreadClient
 	// WikiPage is the client for interacting with the WikiPage builders.
 	WikiPage *WikiPageClient
 	// WikiPageVersion is the client for interacting with the WikiPageVersion builders.
@@ -183,6 +185,7 @@ func (tx *Tx) init() {
 	tx.ShepherdRequest = NewShepherdRequestClient(tx.config)
 	tx.Skill = NewSkillClient(tx.config)
 	tx.Task = NewTaskClient(tx.config)
+	tx.Thread = NewThreadClient(tx.config)
 	tx.WikiPage = NewWikiPageClient(tx.config)
 	tx.WikiPageVersion = NewWikiPageVersionClient(tx.config)
 }

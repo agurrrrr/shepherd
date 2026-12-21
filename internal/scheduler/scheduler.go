@@ -111,7 +111,7 @@ func (s *Scheduler) triggerSchedule(ctx context.Context, client *ent.Client, sch
 
 	// Create task. The processor assigns an idle sheep for it.
 	prompt := "[스케줄: " + sched.Name + "] " + sched.Prompt
-	task, err := queue.CreateTask(prompt, 0, proj.ID)
+	task, err := queue.CreateTask(prompt, 0, proj.ID, queue.ThreadSel{ScheduleID: sched.ID})
 	if err != nil {
 		log.Printf("[scheduler] failed to create task for schedule '%s': %v", sched.Name, err)
 		return
@@ -218,7 +218,7 @@ func RunNow(scheduleID int) (*ent.Task, error) {
 	}
 
 	prompt := "[스케줄: " + sched.Name + "] " + sched.Prompt
-	task, err := queue.CreateTask(prompt, 0, proj.ID)
+	task, err := queue.CreateTask(prompt, 0, proj.ID, queue.ThreadSel{ScheduleID: sched.ID})
 	if err != nil {
 		return nil, err
 	}

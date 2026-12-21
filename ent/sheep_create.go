@@ -42,20 +42,6 @@ func (_c *SheepCreate) SetNillableStatus(v *sheep.Status) *SheepCreate {
 	return _c
 }
 
-// SetSessionID sets the "session_id" field.
-func (_c *SheepCreate) SetSessionID(v string) *SheepCreate {
-	_c.mutation.SetSessionID(v)
-	return _c
-}
-
-// SetNillableSessionID sets the "session_id" field if the given value is not nil.
-func (_c *SheepCreate) SetNillableSessionID(v *string) *SheepCreate {
-	if v != nil {
-		_c.SetSessionID(*v)
-	}
-	return _c
-}
-
 // SetProvider sets the "provider" field.
 func (_c *SheepCreate) SetProvider(v sheep.Provider) *SheepCreate {
 	_c.mutation.SetProvider(v)
@@ -285,10 +271,6 @@ func (_c *SheepCreate) createSpec() (*Sheep, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(sheep.FieldStatus, field.TypeEnum, value)
 		_node.Status = value
-	}
-	if value, ok := _c.mutation.SessionID(); ok {
-		_spec.SetField(sheep.FieldSessionID, field.TypeString, value)
-		_node.SessionID = value
 	}
 	if value, ok := _c.mutation.Provider(); ok {
 		_spec.SetField(sheep.FieldProvider, field.TypeEnum, value)

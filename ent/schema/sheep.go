@@ -24,9 +24,6 @@ func (Sheep) Fields() []ent.Field {
 			Values("idle", "working", "error").
 			Default("idle").
 			Comment("양 상태"),
-		field.String("session_id").
-			Optional().
-			Comment("Claude Code 세션 ID"),
 		field.Enum("provider").
 			Values("claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi", "auto").
 			Default("claude").

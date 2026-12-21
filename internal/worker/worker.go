@@ -321,8 +321,8 @@ func Rename(oldName, newName string) error {
 	return nil
 }
 
-// UpdateProvider updates the provider of a sheep.
-// Also clears the session ID since different providers have different session systems.
+// UpdateProvider updates the provider of a sheep. Thread sessions stay: a
+// thread resumes its session only on the provider that created it.
 func UpdateProvider(name string, provider string) error {
 	ctx := context.Background()
 	client := db.Client()
@@ -332,12 +332,9 @@ func UpdateProvider(name string, provider string) error {
 		return fmt.Errorf("'%s' is not a valid provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)", provider)
 	}
 
-	// Clear session ID when changing provider (different providers use different session systems).
-	// Use ClearSessionID (NULL) not SetSessionID("") — keep empty vs NULL consistent (#7646).
 	count, err := client.Sheep.Update().
 		Where(sheep.Name(name)).
 		SetProvider(sheep.Provider(provider)).
-		ClearSessionID().
 		Save(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to update sheep provider: %w", err)

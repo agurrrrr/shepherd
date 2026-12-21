@@ -14,6 +14,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // Task is the model entity for the Task schema.
@@ -75,6 +76,7 @@ type Task struct {
 	issue_tasks   *int
 	project_tasks *int
 	sheep_tasks   *int
+	thread_tasks  *int
 	selectValues  sql.SelectValues
 }
 
@@ -86,9 +88,11 @@ type TaskEdges struct {
 	Project *Project `json:"project,omitempty"`
 	// Issue holds the value of the issue edge.
 	Issue *Issue `json:"issue,omitempty"`
+	// Thread holds the value of the thread edge.
+	Thread *Thread `json:"thread,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [3]bool
+	loadedTypes [4]bool
 }
 
 // SheepOrErr returns the Sheep value or an error if the edge
@@ -124,6 +128,17 @@ func (e TaskEdges) IssueOrErr() (*Issue, error) {
 	return nil, &NotLoadedError{edge: "issue"}
 }
 
+// ThreadOrErr returns the Thread value or an error if the edge
+// was not loaded in eager-loading, or loaded but was not found.
+func (e TaskEdges) ThreadOrErr() (*Thread, error) {
+	if e.Thread != nil {
+		return e.Thread, nil
+	} else if e.loadedTypes[3] {
+		return nil, &NotFoundError{label: thread.Label}
+	}
+	return nil, &NotLoadedError{edge: "thread"}
+}
+
 // scanValues returns the types for scanning values from sql.Rows.
 func (*Task) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
@@ -144,6 +159,8 @@ func (*Task) scanValues(columns []string) ([]any, error) {
 		case task.ForeignKeys[1]: // project_tasks
 			values[i] = new(sql.NullInt64)
 		case task.ForeignKeys[2]: // sheep_tasks
+			values[i] = new(sql.NullInt64)
+		case task.ForeignKeys[3]: // thread_tasks
 			values[i] = new(sql.NullInt64)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -335,6 +352,13 @@ func (_m *Task) assignValues(columns []string, values []any) error {
 				_m.sheep_tasks = new(int)
 				*_m.sheep_tasks = int(value.Int64)
 			}
+		case task.ForeignKeys[3]:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for edge-field thread_tasks", value)
+			} else if value.Valid {
+				_m.thread_tasks = new(int)
+				*_m.thread_tasks = int(value.Int64)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -361,6 +385,11 @@ func (_m *Task) QueryProject() *ProjectQuery {
 // QueryIssue queries the "issue" edge of the Task entity.
 func (_m *Task) QueryIssue() *IssueQuery {
 	return NewTaskClient(_m.config).QueryIssue(_m)
+}
+
+// QueryThread queries the "thread" edge of the Task entity.
+func (_m *Task) QueryThread() *ThreadQuery {
+	return NewTaskClient(_m.config).QueryThread(_m)
 }
 
 // Update returns a builder for updating this Task.

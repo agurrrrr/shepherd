@@ -149,7 +149,6 @@ var (
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "name", Type: field.TypeString, Unique: true},
 		{Name: "status", Type: field.TypeEnum, Enums: []string{"idle", "working", "error"}, Default: "idle"},
-		{Name: "session_id", Type: field.TypeString, Nullable: true},
 		{Name: "provider", Type: field.TypeEnum, Enums: []string{"claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi", "auto"}, Default: "claude"},
 		{Name: "model", Type: field.TypeString, Nullable: true},
 		{Name: "consecutive_failures", Type: field.TypeInt, Default: 0},
@@ -308,6 +307,7 @@ var (
 		{Name: "issue_tasks", Type: field.TypeInt, Nullable: true},
 		{Name: "project_tasks", Type: field.TypeInt, Nullable: true},
 		{Name: "sheep_tasks", Type: field.TypeInt, Nullable: true},
+		{Name: "thread_tasks", Type: field.TypeInt, Nullable: true},
 	}
 	// TasksTable holds the schema information for the "tasks" table.
 	TasksTable = &schema.Table{
@@ -331,6 +331,12 @@ var (
 				Symbol:     "tasks_sheep_tasks",
 				Columns:    []*schema.Column{TasksColumns[27]},
 				RefColumns: []*schema.Column{SheepColumns[0]},
+				OnDelete:   schema.SetNull,
+			},
+			{
+				Symbol:     "tasks_threads_tasks",
+				Columns:    []*schema.Column{TasksColumns[28]},
+				RefColumns: []*schema.Column{ThreadsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 		},
@@ -366,9 +372,14 @@ var (
 				Columns: []*schema.Column{TasksColumns[25]},
 			},
 			{
+				Name:    "task_by_thread",
+				Unique:  false,
+				Columns: []*schema.Column{TasksColumns[28]},
+			},
+			{
 				Name:    "task_dashboard",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[24], TasksColumns[4], TasksColumns[6], TasksColumns[10], TasksColumns[11], TasksColumns[12], TasksColumns[16], TasksColumns[17], TasksColumns[26], TasksColumns[27], TasksColumns[25]},
+				Columns: []*schema.Column{TasksColumns[24], TasksColumns[4], TasksColumns[6], TasksColumns[10], TasksColumns[11], TasksColumns[12], TasksColumns[16], TasksColumns[17], TasksColumns[26], TasksColumns[27], TasksColumns[25], TasksColumns[28]},
 			},
 			{
 				Name:    "task_issue_tasks",
@@ -376,6 +387,73 @@ var (
 				Columns: []*schema.Column{TasksColumns[25]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "status IN ('pending', 'running')",
+				},
+			},
+		},
+	}
+	// ThreadsColumns holds the columns for the "threads" table.
+	ThreadsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "title", Type: field.TypeString, Default: ""},
+		{Name: "kind", Type: field.TypeEnum, Enums: []string{"default", "issue", "schedule", "chat", "shepherd"}},
+		{Name: "status", Type: field.TypeEnum, Enums: []string{"open", "closed"}, Default: "open"},
+		{Name: "session_id", Type: field.TypeString, Nullable: true},
+		{Name: "session_provider", Type: field.TypeString, Nullable: true},
+		{Name: "session_dir", Type: field.TypeString, Nullable: true},
+		{Name: "merge_state", Type: field.TypeEnum, Enums: []string{"none", "pending", "merged", "conflict"}, Default: "none"},
+		{Name: "merge_detail", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+		{Name: "closed_at", Type: field.TypeTime, Nullable: true},
+		{Name: "issue_thread", Type: field.TypeInt, Unique: true, Nullable: true},
+		{Name: "project_threads", Type: field.TypeInt, Nullable: true},
+		{Name: "schedule_thread", Type: field.TypeInt, Unique: true, Nullable: true},
+	}
+	// ThreadsTable holds the schema information for the "threads" table.
+	ThreadsTable = &schema.Table{
+		Name:       "threads",
+		Columns:    ThreadsColumns,
+		PrimaryKey: []*schema.Column{ThreadsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "threads_issues_thread",
+				Columns:    []*schema.Column{ThreadsColumns[12]},
+				RefColumns: []*schema.Column{IssuesColumns[0]},
+				OnDelete:   schema.SetNull,
+			},
+			{
+				Symbol:     "threads_projects_threads",
+				Columns:    []*schema.Column{ThreadsColumns[13]},
+				RefColumns: []*schema.Column{ProjectsColumns[0]},
+				OnDelete:   schema.SetNull,
+			},
+			{
+				Symbol:     "threads_schedules_thread",
+				Columns:    []*schema.Column{ThreadsColumns[14]},
+				RefColumns: []*schema.Column{SchedulesColumns[0]},
+				OnDelete:   schema.SetNull,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "thread_by_project",
+				Unique:  false,
+				Columns: []*schema.Column{ThreadsColumns[13]},
+			},
+			{
+				Name:    "thread_default_per_project",
+				Unique:  true,
+				Columns: []*schema.Column{ThreadsColumns[13]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "kind = 'default'",
+				},
+			},
+			{
+				Name:    "thread_single_shepherd",
+				Unique:  true,
+				Columns: []*schema.Column{ThreadsColumns[2]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "kind = 'shepherd'",
 				},
 			},
 		},
@@ -453,6 +531,7 @@ var (
 		ShepherdRequestsTable,
 		SkillsTable,
 		TasksTable,
+		ThreadsTable,
 		WikiPagesTable,
 		WikiPageVersionsTable,
 	}
@@ -467,6 +546,10 @@ func init() {
 	TasksTable.ForeignKeys[0].RefTable = IssuesTable
 	TasksTable.ForeignKeys[1].RefTable = ProjectsTable
 	TasksTable.ForeignKeys[2].RefTable = SheepTable
+	TasksTable.ForeignKeys[3].RefTable = ThreadsTable
+	ThreadsTable.ForeignKeys[0].RefTable = IssuesTable
+	ThreadsTable.ForeignKeys[1].RefTable = ProjectsTable
+	ThreadsTable.ForeignKeys[2].RefTable = SchedulesTable
 	WikiPagesTable.ForeignKeys[0].RefTable = ProjectsTable
 	WikiPageVersionsTable.ForeignKeys[0].RefTable = ProjectsTable
 }

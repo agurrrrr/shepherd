@@ -11,6 +11,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/agurrrrr/shepherd/ent/issue"
 	"github.com/agurrrrr/shepherd/ent/project"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // Issue is the model entity for the Issue schema.
@@ -63,13 +64,15 @@ type IssueEdges struct {
 	Project *Project `json:"project,omitempty"`
 	// 이슈로 수행된 Task 목록
 	Tasks []*Task `json:"tasks,omitempty"`
+	// 이슈의 대화 (이슈의 모든 작업이 이 대화에 속한다)
+	Thread *Thread `json:"thread,omitempty"`
 	// 상위 이슈 (없으면 루트)
 	Parent *Issue `json:"parent,omitempty"`
 	// Children holds the value of the children edge.
 	Children []*Issue `json:"children,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [4]bool
+	loadedTypes [5]bool
 }
 
 // ProjectOrErr returns the Project value or an error if the edge
@@ -92,12 +95,23 @@ func (e IssueEdges) TasksOrErr() ([]*Task, error) {
 	return nil, &NotLoadedError{edge: "tasks"}
 }
 
+// ThreadOrErr returns the Thread value or an error if the edge
+// was not loaded in eager-loading, or loaded but was not found.
+func (e IssueEdges) ThreadOrErr() (*Thread, error) {
+	if e.Thread != nil {
+		return e.Thread, nil
+	} else if e.loadedTypes[2] {
+		return nil, &NotFoundError{label: thread.Label}
+	}
+	return nil, &NotLoadedError{edge: "thread"}
+}
+
 // ParentOrErr returns the Parent value or an error if the edge
 // was not loaded in eager-loading, or loaded but was not found.
 func (e IssueEdges) ParentOrErr() (*Issue, error) {
 	if e.Parent != nil {
 		return e.Parent, nil
-	} else if e.loadedTypes[2] {
+	} else if e.loadedTypes[3] {
 		return nil, &NotFoundError{label: issue.Label}
 	}
 	return nil, &NotLoadedError{edge: "parent"}
@@ -106,7 +120,7 @@ func (e IssueEdges) ParentOrErr() (*Issue, error) {
 // ChildrenOrErr returns the Children value or an error if the edge
 // was not loaded in eager-loading.
 func (e IssueEdges) ChildrenOrErr() ([]*Issue, error) {
-	if e.loadedTypes[3] {
+	if e.loadedTypes[4] {
 		return e.Children, nil
 	}
 	return nil, &NotLoadedError{edge: "children"}
@@ -276,6 +290,11 @@ func (_m *Issue) QueryProject() *ProjectQuery {
 // QueryTasks queries the "tasks" edge of the Issue entity.
 func (_m *Issue) QueryTasks() *TaskQuery {
 	return NewIssueClient(_m.config).QueryTasks(_m)
+}
+
+// QueryThread queries the "thread" edge of the Issue entity.
+func (_m *Issue) QueryThread() *ThreadQuery {
+	return NewIssueClient(_m.config).QueryThread(_m)
 }
 
 // QueryParent queries the "parent" edge of the Issue entity.

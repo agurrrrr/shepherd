@@ -127,12 +127,13 @@ func (Task) Indexes() []ent.Index {
 		index.Edges("project").StorageKey("task_by_project"),
 		index.Edges("sheep").StorageKey("task_by_sheep"),
 		index.Edges("issue").StorageKey("task_by_issue"),
+		index.Edges("thread").StorageKey("task_by_thread"),
 		// Covers dashboardTasks (internal/server) so the year-wide scan never
-		// touches the table. Ent adds all three FK columns to that SELECT.
+		// touches the table. Ent adds every FK column to that SELECT.
 		index.Fields(
 			"created_at", "status", "model", "cost_usd", "prompt_tokens",
 			"completion_tokens", "started_at", "completed_at",
-		).Edges("project", "sheep", "issue").StorageKey("task_dashboard"),
+		).Edges("project", "sheep", "issue", "thread").StorageKey("task_dashboard"),
 		index.Edges("issue").
 			Unique().
 			Annotations(entsql.IndexWhere("status IN ('pending', 'running')")),
@@ -149,6 +150,9 @@ func (Task) Edges() []ent.Edge {
 			Ref("tasks").
 			Unique(),
 		edge.From("issue", Issue.Type).
+			Ref("tasks").
+			Unique(),
+		edge.From("thread", Thread.Type).
 			Ref("tasks").
 			Unique(),
 	}

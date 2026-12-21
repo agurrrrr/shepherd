@@ -58,5 +58,8 @@ func (Schedule) Edges() []ent.Edge {
 			Ref("schedules").
 			Unique().
 			Required(),
+		edge.To("thread", Thread.Type).
+			Unique().
+			Comment("스케줄의 대화 (스케줄이 만든 작업이 이 대화에 속한다)"),
 	}
 }

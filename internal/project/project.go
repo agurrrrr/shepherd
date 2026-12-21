@@ -6,6 +6,7 @@ import (
 
 	"github.com/agurrrrr/shepherd/ent"
 	entProject "github.com/agurrrrr/shepherd/ent/project"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/wiki"
 )
@@ -78,11 +79,22 @@ func Remove(name string) error {
 		return fmt.Errorf("failed to query project: %w", err)
 	}
 
-	if err := client.Project.DeleteOne(p).Exec(ctx); err != nil {
+	// The project's threads go with it; their tasks keep their history
+	// without a thread. One transaction, so a project the database refuses to
+	// delete keeps its threads.
+	tx, err := client.Tx(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to start transaction: %w", err)
+	}
+	if _, err := tx.Thread.Delete().Where(entThread.HasProjectWith(entProject.ID(p.ID))).Exec(ctx); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed to delete project threads: %w", err)
+	}
+	if err := tx.Project.DeleteOne(p).Exec(ctx); err != nil {
+		_ = tx.Rollback()
 		return fmt.Errorf("failed to delete project: %w", err)
 	}
-
-	return nil
+	return tx.Commit()
 }
 
 // List returns all projects.

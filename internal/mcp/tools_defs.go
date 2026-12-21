@@ -7,13 +7,14 @@ func ListCoreToolDefs() []Tool {
 	core := []Tool{
 		{
 			Name:        "task_start",
-			Description: "작업을 큐에 추가합니다. 추가된 작업은 조건에 맞는 양이 쉬고 있으면 자동으로 실행됩니다. 같은 프로젝트의 작업은 한 번에 하나씩 실행됩니다.",
+			Description: "작업을 큐에 추가합니다. 추가된 작업은 조건에 맞는 양이 쉬고 있으면 자동으로 실행됩니다. 같은 프로젝트의 작업은 한 번에 하나씩 실행됩니다. 작업은 대화(thread) 하나에 속하고, 같은 대화의 작업은 앞 작업의 세션을 이어 씁니다.",
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]Property{
 					"sheep_name":   {Type: "string", Description: "양 이름 (지정하면 그 양만 실행. 생략하면 프로젝트·이슈의 프로바이더에 맞는 쉬는 양을 자동 배정)"},
 					"project_name": {Type: "string", Description: "프로젝트 이름"},
 					"prompt":       {Type: "string", Description: "작업 내용 (Claude에게 전달할 프롬프트)"},
+					"thread_id":    {Type: "number", Description: "대화 ID (지정하면 그 대화에 넣어 그 대화의 세션을 이어 씀. 생략하면 프로젝트의 기본 대화)"},
 				},
 				Required: []string{"project_name", "prompt"},
 			},

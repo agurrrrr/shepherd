@@ -13,6 +13,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/issue"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // IssueCreate is the builder for creating a Issue entity.
@@ -264,6 +265,25 @@ func (_c *IssueCreate) AddTasks(v ...*Task) *IssueCreate {
 	return _c.AddTaskIDs(ids...)
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by ID.
+func (_c *IssueCreate) SetThreadID(id int) *IssueCreate {
+	_c.mutation.SetThreadID(id)
+	return _c
+}
+
+// SetNillableThreadID sets the "thread" edge to the Thread entity by ID if the given value is not nil.
+func (_c *IssueCreate) SetNillableThreadID(id *int) *IssueCreate {
+	if id != nil {
+		_c = _c.SetThreadID(*id)
+	}
+	return _c
+}
+
+// SetThread sets the "thread" edge to the Thread entity.
+func (_c *IssueCreate) SetThread(v *Thread) *IssueCreate {
+	return _c.SetThreadID(v.ID)
+}
+
 // SetParent sets the "parent" edge to the Issue entity.
 func (_c *IssueCreate) SetParent(v *Issue) *IssueCreate {
 	return _c.SetParentID(v.ID)
@@ -498,6 +518,22 @@ func (_c *IssueCreate) createSpec() (*Issue, *sqlgraph.CreateSpec) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(task.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.ThreadIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   issue.ThreadTable,
+			Columns: []string{issue.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

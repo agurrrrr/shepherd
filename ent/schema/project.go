@@ -59,5 +59,6 @@ func (Project) Edges() []ent.Edge {
 		edge.To("wiki_pages", WikiPage.Type),
 		edge.To("wiki_versions", WikiPageVersion.Type),
 		edge.To("issues", Issue.Type),
+		edge.To("threads", Thread.Type),
 	}
 }

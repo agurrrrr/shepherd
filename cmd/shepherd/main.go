@@ -427,7 +427,8 @@ tasks (owner_pid==0 or dead PID) are marked failed so they stop eating
 concurrency slots. Use this instead of UPDATE sheep SET status='idle' ...
 
 Optional flags:
-  --clear-session   clear session_id (next run starts a fresh conversation)
+  --clear-session   clear the session of the thread the sheep ran last
+                    (that thread's next run starts a fresh conversation)
   --reset-circuit   zero consecutive_failures (untrip circuit breaker)`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -1137,10 +1138,12 @@ var queueCmd = &cobra.Command{
 	Short: "Manage task queue",
 }
 
+var queueAddThread int
+
 var queueAddCmd = &cobra.Command{
 	Use:   "add <project> <prompt>",
 	Short: "Add a task to the queue",
-	Long:  "Adds a task to the queue of the specified project. The processor assigns an idle sheep and executes it automatically.",
+	Long:  "Adds a task to the queue of the specified project. The processor assigns an idle sheep and executes it automatically.\nThe task joins the project's default thread unless --thread names another thread of the project (see `shepherd thread list`).",
 	Args:  cobra.MinimumNArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		projectName := args[0]
@@ -1154,7 +1157,7 @@ var queueAddCmd = &cobra.Command{
 		}
 
 		// Create task
-		t, err := queue.CreateTask(prompt, 0, proj.ID)
+		t, err := queue.CreateTask(prompt, 0, proj.ID, queue.ThreadSel{ThreadID: queueAddThread})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to create task: %v\n", err)
 			os.Exit(1)
@@ -1199,6 +1202,47 @@ var queueListCmd = &cobra.Command{
 				prompt = prompt[:50] + "..."
 			}
 			fmt.Printf("  #%d [%s → %s] %s\n", t.ID, sheepName, projectName, prompt)
+		}
+	},
+}
+
+var threadCmd = &cobra.Command{
+	Use:   "thread",
+	Short: "Inspect the conversations (threads) of a project",
+}
+
+var threadListCmd = &cobra.Command{
+	Use:   "list <project>",
+	Short: "List the threads of a project",
+	Args:  cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		proj, err := project.Get(args[0])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to find project: %v\n", err)
+			os.Exit(1)
+		}
+		threads, err := queue.ListThreads(context.Background(), db.Client(), proj.ID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to list threads: %v\n", err)
+			os.Exit(1)
+		}
+		if len(threads) == 0 {
+			fmt.Println("No threads.")
+			return
+		}
+		fmt.Printf("%-6s %-9s %-7s %-8s %-19s %-16s %-7s %s\n", "ID", "KIND", "STATUS", "MERGE", "LAST ACTIVITY", "RUNNING", "PENDING", "TITLE")
+		for _, t := range threads {
+			kind := string(t.Thread.Kind)
+			if t.IssueID > 0 {
+				kind = fmt.Sprintf("issue#%d", t.IssueID)
+			}
+			running := "-"
+			if t.RunningTaskID > 0 {
+				running = fmt.Sprintf("#%d %s", t.RunningTaskID, t.RunningSheep)
+			}
+			fmt.Printf("%-6d %-9s %-7s %-8s %-19s %-16s %-7d %s\n",
+				t.Thread.ID, kind, t.Thread.Status, t.Thread.MergeState,
+				t.LastActivity.Format("2006-01-02 15:04:05"), running, t.PendingCount, t.Thread.Title)
 		}
 	},
 }
@@ -4008,12 +4052,16 @@ func init() {
 	rootCmd.AddCommand(taskCmd)
 
 	// Register queue command
+	queueAddCmd.Flags().IntVar(&queueAddThread, "thread", 0, "Thread ID to add the task to (default: the project's default thread)")
 	queueCmd.AddCommand(queueAddCmd)
 	queueCmd.AddCommand(queueListCmd)
 	queueCmd.AddCommand(queueCancelCmd)
 	queueCmd.AddCommand(queueClearCmd)
 	queueCmd.AddCommand(queueImportIssuesCmd)
 	rootCmd.AddCommand(queueCmd)
+
+	threadCmd.AddCommand(threadListCmd)
+	rootCmd.AddCommand(threadCmd)
 
 	// Register issue command (create|list|show|update|delete|execute)
 	initIssueCmd()
@@ -4068,7 +4116,7 @@ func init() {
 	rootCmd.AddCommand(recoverCmd)
 
 	// Register sheep command group (reset, …)
-	sheepResetCmd.Flags().BoolVar(&sheepResetClearSession, "clear-session", false, "Clear session_id so the next run starts fresh")
+	sheepResetCmd.Flags().BoolVar(&sheepResetClearSession, "clear-session", false, "Clear the session of the thread the sheep ran last")
 	sheepResetCmd.Flags().BoolVar(&sheepResetCircuit, "reset-circuit", false, "Reset consecutive_failures (untrip circuit breaker)")
 	sheepCmd.AddCommand(sheepResetCmd)
 	rootCmd.AddCommand(sheepCmd)

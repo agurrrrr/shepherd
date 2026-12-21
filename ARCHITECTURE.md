@@ -51,14 +51,15 @@
    └── MCP:   task_start tool call
 
 2. Task is queued
+   ├── A project task joins one thread (conversation) of its project; see Threads
    └── Queue Processor takes pending tasks by priority, then age, and for
        each task:
        ├── Resolve provider and model (task → issue → project default →
        │   global default, first set wins; internal/assign)
        ├── Pick an idle sheep of that provider (internal/assign; prefers the
-       │   sheep that ran the project's previous task)
-       └── start at most one task per project, respecting max_concurrent_tasks
-           and concurrency_limits
+       │   sheep that ran the previous task of the task's thread)
+       └── start at most one task per project and per thread, respecting
+           max_concurrent_tasks and concurrency_limits
 
 3. Worker executes
    ├── Claude Code CLI: claude --print --resume <session_id> -p <prompt>
@@ -68,7 +69,7 @@
 4. Results recorded
    ├── Task status: running → completed/failed
    ├── Summary, modified files, error (if any)
-   └── Session ID preserved for conversation continuity
+   └── Session ID stored on the task's thread for conversation continuity
 ```
 
 ### Assignment Rules (`internal/assign`)
@@ -127,7 +128,8 @@ cmd/shepherd/
 
 ent/
 └── schema/              # Database entities
-    ├── sheep.go         # id, name, status, session_id, provider, model
+    ├── sheep.go         # id, name, status, provider, model
+    ├── thread.go        # id, title, kind, status, session (id, provider, dir), merge_state, project_id
     ├── project.go       # id, name, path, description, default_provider, default_model
     ├── task.go          # id, prompt, status, summary, files_modified, error
     ├── skill.go         # id, name, content, tags, project_id (nullable)
@@ -240,6 +242,16 @@ web/                     # Svelte SPA (JavaScript only, no TypeScript)
 - **Known limits**: changes made by other processes during a task are included in its snapshot, because the snapshot is the whole working tree. If the daemon dies mid-task there is no end snapshot, and the recovered task records `checkpoint_error` instead of a silent partial diff. Export/import carries checkpoint metadata but not the refs, so a restore elsewhere has no diff history.
 - **Task deletion**: `queue.DeleteTask` deletes checkpoint refs before removing the row. The failure is logged and does not block deletion.
 
+## Threads
+
+A thread is one conversation of a project (`ent/schema/thread.go`). Every project task belongs to exactly one thread; shepherd tasks have none.
+
+- **Which thread**: `internal/queue/thread.go` decides it when the task is created, the same way for every path (API, MCP, CLI, issues, schedules, retries). An explicit `thread_id` joins that thread and is refused when the thread is closed or in another project. An issue task joins the issue's thread, a schedule task the schedule's thread, any other task the project's default thread; each is created on first use. Retries, retry-from and handoff follow-ups stay in the original task's thread.
+- **One task at a time**: the queue processor skips a pending task while its thread (or, for now, its project) runs a task. It prefers the sheep that ran the thread's previous task.
+- **Session**: the provider session lives on the thread, not on the sheep. A run resumes it when `session_reuse` is on, the run is not forced fresh, and the session was made by the same provider in the same working directory (`docs/parallel-worktrees.md` A); otherwise it starts fresh. When the run ends, its session replaces the thread's. The shepherd's commands keep their session in the one project-less `shepherd` thread; review and patrol runs always start fresh.
+- **Closing**: chat and schedule threads can be closed when no task is pending or running; default, issue and shepherd threads stay open. A schedule's next run reopens its thread.
+- **Upgrade**: on startup `db.MigrateThreads` gives every project a default thread, every issue with tasks its thread, and links existing tasks. The default thread takes over the session of the sheep that ran the project's latest task, unless that sheep worked in another project afterwards, so the conversation continues after the upgrade. It runs in one transaction and repeats without effect.
+
 ## Worktrees
 
 `internal/worktree` gives each conversation (thread) one git worktree below a caller-supplied `Manager.Root`. It imports `internal/checkpoint` and the standard library only, never `ent`, `queue`, or `server`.
@@ -259,6 +271,10 @@ Sheep pool               # Sheep are not tied to projects; tasks pick idle sheep
 Project 1:N Task         # A project has many tasks
 Sheep 1:N Task           # A sheep executes many tasks (one at a time)
 Project 1:N Schedule     # A project has many schedules
+Project 1:N Thread       # A project has many conversations (threads)
+Thread 1:N Task          # Every project task belongs to one thread
+Issue 0:1 Thread         # An issue's tasks share one thread
+Schedule 0:1 Thread      # A schedule's tasks share one thread
 Project 0:N Skill        # A project can have project-scoped skills
 (global) 0:N Skill       # Skills with no project_id are global
 ```
@@ -276,7 +292,8 @@ Project 0:N Skill        # A project can have project-scoped skills
 | Direct embedded endpoint | CLI `shepherd "..."` runs the agent in cwd via `/api/embedded/run`, bypassing manager/sheep/queue |
 | Rod for browser | Chromium DevTools Protocol, no external browser driver |
 | Config-based auth | Single-user tool; no need for user table in DB |
-| Sheep pool, per-task assignment | Provider and model are chosen per task (task → issue → project → global); sheep stay reusable across projects, and a sheep keeps its session while its tasks stay in one project |
+| Sheep pool, per-task assignment | Provider and model are chosen per task (task → issue → project → global); sheep stay reusable across projects |
+| Sessions on threads | A conversation continues whichever sheep runs its next task. Browser sessions and sheep memory stay per sheep: a sheep runs one task at a time, so nothing shares them concurrently |
 
 ## Multi-Provider Architecture
 
