@@ -149,8 +149,8 @@ type Processor struct {
 	dispatchMu sync.Mutex
 
 	// shepherdWorkspaceWarned records the last workspace-validation failure
-	// logged by dispatchShepherd, so a misconfigured workspace logs once on
-	// the transition instead of every tick. Guarded by dispatchMu.
+	// logged for a project-less manager task, so a misconfigured workspace logs
+	// once on the transition instead of every tick. Guarded by dispatchMu.
 	shepherdWorkspaceWarned string
 
 	// Callbacks: called on task start/complete/fail/stop
@@ -318,11 +318,16 @@ func groupConcurrencyLimit(limits map[string]int, groupKey, provider string) int
 // A task starts only when all of these hold:
 //   - Project gate     — its project has no running task, counting tasks
 //     claimed in this or an earlier tick that have not started yet. Projects
-//     run one task at a time.
+//     run one task at a time; a manager task without a project skips this gate.
 //   - Provider enabled — otherwise the task fails with the reason.
 //   - A fitting sheep  — when no sheep of the provider exists at all, the task
 //     fails with a reason that names the provider to create a sheep for. When
 //     such sheep exist but are busy (or the pinned sheep is busy) it waits.
+//     Manager tasks are pinned to the manager sheep, which is never a
+//     candidate for unpinned tasks.
+//   - Work directory   — the project path when the task has a project;
+//     otherwise the validated workspace_path for a manager task, and the task
+//     waits (with a transition-only warning) until that workspace is usable.
 //   - Global ceiling   — max_concurrent_tasks across all running tasks.
 //   - Per-group limit  — concurrency_limits[<provider+model group>], so e.g.
 //     local opencode can run sequentially (GPU protection) while cloud claude
@@ -361,14 +366,14 @@ func (p *Processor) checkAndExecutePendingTasks() {
 	}
 	pool := p.buildSheepPool(sheepList)
 
-	pending, err := ListPendingProjectTasks()
+	pending, err := ListPendingTasks()
 	if err != nil {
 		return
 	}
 	// A task claimed in an earlier tick stays pending until its goroutine
 	// calls StartTask. Its project is busy already.
 	for _, t := range pending {
-		if s := t.Edges.Sheep; s != nil {
+		if s := t.Edges.Sheep; s != nil && t.Edges.Project != nil {
 			if id, _, ok := worker.GetRunningTaskID(s.Name); ok && id == t.ID {
 				running.projects[t.Edges.Project.ID] = true
 			}
@@ -380,7 +385,7 @@ func (p *Processor) checkAndExecutePendingTasks() {
 	lastSheep := make(map[int]string)
 	for _, t := range pending {
 		proj := t.Edges.Project
-		if running.projects[proj.ID] {
+		if proj != nil && running.projects[proj.ID] {
 			continue
 		}
 
@@ -397,7 +402,8 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			// to the original sheep with the target provider in
 			// provider_override. Pick only waits for that sheep to be idle.
 			own := assign.Requirement{Provider: canonicalProvider(string(pinned.Provider))}
-			choice = assign.Pick(own, pool.idle, pool.all, assign.Hint{Pinned: pinned.Name})
+			idle, all := pool.pinnedCandidates(pinned.Name)
+			choice = assign.Pick(own, idle, all, assign.Hint{Pinned: pinned.Name})
 			choice.Provider, choice.Model = req.Provider, req.Model
 		} else {
 			last, ok := lastSheep[proj.ID]
@@ -414,6 +420,19 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			continue
 		default: // AllBusy, PinnedBusy, PinnedMissing: wait for a sheep.
 			continue
+		}
+
+		workDir := ""
+		projectName := ""
+		if proj != nil {
+			workDir = proj.Path
+			projectName = proj.Name
+		} else {
+			workspace, reason := p.shepherdWorkspace()
+			if reason != "" {
+				continue
+			}
+			workDir = workspace
 		}
 
 		// Gate 1: global ceiling (accounts for in-loop dispatches).
@@ -454,37 +473,51 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			continue
 		}
 		pool.take(choice.Sheep)
-		running.projects[proj.ID] = true
+		if proj != nil {
+			running.projects[proj.ID] = true
+		}
 
-		go p.executeTask(choice.Sheep, proj.Name, proj.Path, t.ID, t.Prompt)
+		go p.executeTask(choice.Sheep, projectName, workDir, t.ID, t.Prompt)
 		dispatched++
 		dispatchedByGroup[gKey]++
 	}
-
-	// Shepherd (목자) dispatch (#594). worker.List() excludes the manager sheep
-	// (internal/worker/worker.go), and ListPendingProjectTasks leaves manager
-	// work out, so the manager needs its own pass. It is NOT folded into the
-	// loop: that would make the manager show up on the dashboard sheep cards.
-	// The same gates apply as for ordinary sheep, and the in-loop dispatch
-	// counts are carried over so both paths share one global ceiling.
-	p.dispatchShepherd(maxConcurrent, groupLimits, running.byGroup, totalRunning, dispatched, dispatchedByGroup)
 }
 
-// sheepPool is the dispatcher's view of the ordinary sheep for one tick.
+// sheepPool is the dispatcher's view of the sheep for one tick. The manager
+// sheep is kept apart so it can run tasks pinned to it without becoming a
+// candidate for unpinned tasks.
 type sheepPool struct {
-	all  []assign.Sheep
-	idle []assign.Sheep
-	ids  map[string]int
+	all         []assign.Sheep
+	idle        []assign.Sheep
+	managerAll  []assign.Sheep
+	managerIdle []assign.Sheep
+	ids         map[string]int
+}
+
+// pinnedCandidates returns the idle and all lists for a pinned sheep's Pick.
+func (sp *sheepPool) pinnedCandidates(name string) (idle, all []assign.Sheep) {
+	if names.IsManager(name) {
+		return sp.managerIdle, sp.managerAll
+	}
+	return sp.idle, sp.all
 }
 
 // take removes a sheep that was just claimed from the idle list.
 func (sp *sheepPool) take(name string) {
-	for i, s := range sp.idle {
+	if names.IsManager(name) {
+		sp.managerIdle = removeSheep(sp.managerIdle, name)
+		return
+	}
+	sp.idle = removeSheep(sp.idle, name)
+}
+
+func removeSheep(list []assign.Sheep, name string) []assign.Sheep {
+	for i, s := range list {
 		if s.Name == name {
-			sp.idle = append(sp.idle[:i], sp.idle[i+1:]...)
-			return
+			return append(list[:i], list[i+1:]...)
 		}
 	}
+	return list
 }
 
 // buildSheepPool builds the candidate lists for assign.Pick. A sheep is idle when
@@ -494,43 +527,58 @@ func (sp *sheepPool) take(name string) {
 // used to leave StatusError forever and starve the queue (#7630 / #7633). The
 // circuit breaker (consecutive_failures) remains the only durable pause gate.
 func (p *Processor) buildSheepPool(list []*ent.Sheep) sheepPool {
-	pool := sheepPool{ids: make(map[string]int, len(list))}
+	pool := sheepPool{ids: make(map[string]int, len(list)+1)}
 	for _, s := range list {
-		if shouldAutoHealError(s.Status, worker.IsTaskRunning(s.Name)) {
-			if err := worker.UpdateStatus(s.Name, sheep.StatusIdle); err == nil {
-				s.Status = sheep.StatusIdle
-				if p.OnStatusChange != nil {
-					p.OnStatusChange(s.Name, "idle")
-				}
-				log.Printf("[processor] auto-healed sheep %s from error → idle", s.Name)
-			} else {
-				log.Printf("[processor] auto-heal sheep %s failed: %v", s.Name, err)
-			}
-		}
-
-		candidate := assign.Sheep{
-			Name:      s.Name,
-			Provider:  canonicalProvider(string(s.Provider)),
-			Model:     s.Model,
-			IdleSince: s.UpdatedAt,
-		}
+		candidate, idle := p.sheepCandidate(s)
 		pool.all = append(pool.all, candidate)
 		pool.ids[s.Name] = s.ID
+		if idle {
+			pool.idle = append(pool.idle, candidate)
+		}
+	}
 
-		// Defence against double-dispatch: even if the DB shows this sheep
-		// idle (e.g. an external process reset its status), skip it when we
-		// already hold a live in-memory task for it. Without this, a second
-		// process would spawn on the same sheep, clobbering the first's
-		// process handle and mixing output streams.
-		if s.Status != sheep.StatusIdle || worker.IsTaskRunning(s.Name) {
-			continue
+	// worker.List() excludes the manager, so fetch it separately: manager
+	// tasks are pinned to it, but it must never be an unpinned candidate.
+	if mgr, err := worker.Get(names.ManagerName); err == nil {
+		candidate, idle := p.sheepCandidate(mgr)
+		pool.managerAll = append(pool.managerAll, candidate)
+		pool.ids[mgr.Name] = mgr.ID
+		if idle {
+			pool.managerIdle = append(pool.managerIdle, candidate)
 		}
-		if s.ConsecutiveFailures >= CircuitBreakerThreshold {
-			continue
-		}
-		pool.idle = append(pool.idle, candidate)
 	}
 	return pool
+}
+
+func (p *Processor) sheepCandidate(s *ent.Sheep) (assign.Sheep, bool) {
+	if shouldAutoHealError(s.Status, worker.IsTaskRunning(s.Name)) {
+		if err := worker.UpdateStatus(s.Name, sheep.StatusIdle); err == nil {
+			s.Status = sheep.StatusIdle
+			if p.OnStatusChange != nil {
+				p.OnStatusChange(s.Name, "idle")
+			}
+			log.Printf("[processor] auto-healed sheep %s from error → idle", s.Name)
+		} else {
+			log.Printf("[processor] auto-heal sheep %s failed: %v", s.Name, err)
+		}
+	}
+
+	candidate := assign.Sheep{
+		Name:      s.Name,
+		Provider:  canonicalProvider(string(s.Provider)),
+		Model:     s.Model,
+		IdleSince: s.UpdatedAt,
+	}
+
+	// Defence against double-dispatch: even if the DB shows this sheep
+	// idle (e.g. an external process reset its status), skip it when we
+	// already hold a live in-memory task for it. Without this, a second
+	// process would spawn on the same sheep, clobbering the first's
+	// process handle and mixing output streams.
+	idle := s.Status == sheep.StatusIdle &&
+		!worker.IsTaskRunning(s.Name) &&
+		s.ConsecutiveFailures < CircuitBreakerThreshold
+	return candidate, idle
 }
 
 // failUndispatchable fails a pending task that no sheep can run, so it shows
@@ -542,7 +590,11 @@ func (p *Processor) failUndispatchable(t *ent.Task, reason string) {
 		if t.Edges.Sheep != nil {
 			sheepName = t.Edges.Sheep.Name
 		}
-		p.OnTaskFail(t.ID, sheepName, t.Edges.Project.Name, reason)
+		projectName := ""
+		if t.Edges.Project != nil {
+			projectName = t.Edges.Project.Name
+		}
+		p.OnTaskFail(t.ID, sheepName, projectName, reason)
 	}
 }
 
@@ -575,121 +627,6 @@ func noSheepReason(req assign.Requirement) string {
 		return fmt.Sprintf("no sheep for provider '%s' and model '%s': create a sheep with provider '%s' and model '%s' (or no model)", req.Provider, req.Model, req.Provider, req.Model)
 	}
 	return fmt.Sprintf("no sheep for provider '%s': create a sheep with provider '%s'", req.Provider, req.Provider)
-}
-
-// dispatchShepherd dispatches one pending manager (목자) task to the manager
-// sheep (#594). The manager has no project row by design, so the configured
-// workspace_path is its working directory. When the workspace is unset or not
-// a directory the task stays pending — shepherd work is user-visible intent,
-// so silently failing it would lose the request. The warning is logged only
-// when the state changes so a misconfigured daemon does not spam the log every
-// tick.
-//
-// Fields guarded by dispatchMu: shepherdWorkspaceWarned (checkAndExecutePending
-// Tasks holds the lock for the whole tick, including this call).
-func (p *Processor) dispatchShepherd(maxConcurrent int, groupLimits map[string]int, groupRunning map[string]int, totalRunning int, dispatched int, dispatchedByGroup map[string]int) {
-	// worker.Get (unlike worker.List) includes the manager. No manager row
-	// means no shepherd tasks can exist yet — skip without creating one.
-	mgr, err := worker.Get(names.ManagerName)
-	if err != nil {
-		return
-	}
-
-	// Auto-heal sticky error, same as the ordinary path: a manager stuck in
-	// error with no live in-memory task returns to idle so pending shepherd
-	// work can resume. The circuit breaker below remains the durable pause gate.
-	if shouldAutoHealError(mgr.Status, worker.IsTaskRunning(names.ManagerName)) {
-		if err := worker.UpdateStatus(names.ManagerName, sheep.StatusIdle); err == nil {
-			mgr.Status = sheep.StatusIdle
-			if p.OnStatusChange != nil {
-				p.OnStatusChange(names.ManagerName, "idle")
-			}
-			log.Printf("[processor] auto-healed manager sheep from error → idle")
-		} else {
-			log.Printf("[processor] auto-heal manager sheep failed: %v", err)
-		}
-	}
-
-	if mgr.Status != sheep.StatusIdle {
-		return
-	}
-	// Double-dispatch defence, same as the ordinary path.
-	if worker.IsTaskRunning(names.ManagerName) {
-		return
-	}
-	if mgr.ConsecutiveFailures >= CircuitBreakerThreshold {
-		return
-	}
-
-	task, err := GetPendingShepherdTaskBySheep(mgr.ID)
-	if err != nil || task == nil {
-		return
-	}
-
-	// Gate 0: provider must be enabled. Fail the task with a clear reason
-	// (same contract as the ordinary path) so it surfaces instead of sitting
-	// pending forever.
-	if !config.IsProviderEnabled(string(mgr.Provider)) {
-		reason := fmt.Sprintf("provider '%s' is disabled in settings", string(mgr.Provider))
-		_ = FailTask(task.ID, reason)
-		if p.OnTaskFail != nil {
-			p.OnTaskFail(task.ID, names.ManagerName, "", reason)
-		}
-		return
-	}
-
-	// Work directory. Two shapes reach here (#629):
-	//   - kind-marked shepherd tasks (command/review/patrol) have no project
-	//     row by design, so the configured workspace_path is their working
-	//     directory. Unset or missing → leave the task pending for the next
-	//     tick: shepherd work is user-visible intent, so failing it silently
-	//     would lose the request.
-	//   - project-linked manager tasks (issue_execute, POST /api/tasks with an
-	//     explicit project, retry copies) run in that project's path — the
-	//     same directory an ordinary sheep would use for the same work. They
-	//     must not depend on workspace_path: the issue asked for a task to run
-	//     against its project, and that is exactly what the link records.
-	workDir := ""
-	projectName := ""
-	if task.Edges.Project != nil {
-		workDir = task.Edges.Project.Path
-		projectName = task.Edges.Project.Name
-	} else {
-		workspace, wsErr := p.shepherdWorkspace()
-		if wsErr != "" {
-			return
-		}
-		workDir = workspace
-	}
-
-	// Gate 1: global ceiling (includes tasks dispatched earlier this tick).
-	if maxConcurrent > 0 && totalRunning+dispatched >= maxConcurrent {
-		return
-	}
-
-	// Gate 2: per-group limit.
-	gKey := groupKey(string(mgr.Provider), task.Model)
-	if limit := groupConcurrencyLimit(groupLimits, gKey, string(mgr.Provider)); limit > 0 {
-		if groupRunning[gKey]+dispatchedByGroup[gKey] >= limit {
-			return
-		}
-	}
-
-	if !worker.ClaimDispatch(names.ManagerName, task.ID) {
-		return
-	}
-	if err := worker.UpdateStatus(names.ManagerName, sheep.StatusWorking); err != nil {
-		worker.ReleaseDispatch(names.ManagerName, task.ID)
-		log.Printf("[processor] failed to claim manager sheep: %v", err)
-		return
-	}
-
-	// projectName is empty for kind-marked shepherd tasks: there is no project
-	// row. The SSE hub, Discord notifier, and web push all tolerate an empty
-	// project (Discord renders "-", push titles omit it). Project-linked
-	// manager tasks (#629) carry their real project name instead.
-	go p.executeTask(names.ManagerName, projectName, workDir, task.ID, task.Prompt)
-	dispatchedByGroup[gKey]++
 }
 
 // shepherdWorkspace returns the validated workspace_path for shepherd tasks.
