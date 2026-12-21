@@ -419,48 +419,95 @@ func (s *Server) Hub() *SSEHub {
 }
 
 // WireProcessorCallbacks connects queue.Processor callbacks to the SSE Hub.
+// Task- and thread-less events drop the zero ids: task_id and thread_id are
+// omitted when a task has no thread (shepherd review/patrol) and both are
+// omitted on status changes no task caused (error auto-heal). See
+// ARCHITECTURE.md "Realtime Events (SSE)".
 func (s *Server) WireProcessorCallbacks() {
-	s.processor.OnTaskStart = func(taskID int, sheepName, projectName, prompt string) {
-		s.hub.Broadcast(SSEEvent{Type: "task_start", Data: map[string]interface{}{
-			"task_id": taskID, "sheep_name": sheepName,
-			"project_name": projectName, "prompt": prompt,
-		}})
+	s.processor.OnTaskStart = func(ev queue.TaskStartEvent) {
+		s.hub.Broadcast(SSEEvent{Type: "task_start", Data: taskEventData(ev.EventIdentity, map[string]interface{}{
+			"prompt": ev.Prompt,
+		})})
 	}
-	s.processor.OnTaskComplete = func(taskID int, sheepName, projectName, summary string) {
-		s.hub.Broadcast(SSEEvent{Type: "task_complete", Data: map[string]interface{}{
-			"task_id": taskID, "sheep_name": sheepName,
-			"project_name": projectName, "summary": summary,
-		}})
+	s.processor.OnTaskComplete = func(ev queue.TaskCompleteEvent) {
+		s.hub.Broadcast(SSEEvent{Type: "task_complete", Data: taskEventData(ev.EventIdentity, map[string]interface{}{
+			"summary": ev.Summary,
+		})})
 		// Discord + PWA Web Push. Shepherd tasks report as "목자 보고" and
 		// watched-issue completions can be muted (#602) — the decision lives
 		// in manager.AnnounceTaskComplete.
-		go manager.AnnounceTaskComplete(taskID, sheepName, projectName, summary)
+		go manager.AnnounceTaskComplete(ev.TaskID, ev.SheepName, ev.ProjectName, ev.Summary)
 	}
-	s.processor.OnTaskFail = func(taskID int, sheepName, projectName, errMsg string) {
-		s.hub.Broadcast(SSEEvent{Type: "task_fail", Data: map[string]interface{}{
-			"task_id": taskID, "sheep_name": sheepName,
-			"project_name": projectName, "error": errMsg,
-		}})
+	s.processor.OnTaskFail = func(ev queue.TaskFailEvent) {
+		s.hub.Broadcast(SSEEvent{Type: "task_fail", Data: taskEventData(ev.EventIdentity, map[string]interface{}{
+			"error": ev.ErrMsg,
+		})})
 		// Discord + PWA Web Push
-		go s.discord.SendTaskFail(taskID, sheepName, projectName, errMsg)
-		go push.NotifyFail(taskID, sheepName, projectName, errMsg)
+		go s.discord.SendTaskFail(ev.TaskID, ev.SheepName, ev.ProjectName, ev.ErrMsg)
+		go push.NotifyFail(ev.TaskID, ev.SheepName, ev.ProjectName, ev.ErrMsg)
 	}
-	s.processor.OnTaskStop = func(taskID int, sheepName, projectName, reason string) {
-		s.hub.Broadcast(SSEEvent{Type: "task_stop", Data: map[string]interface{}{
-			"task_id": taskID, "sheep_name": sheepName,
-			"project_name": projectName, "reason": reason,
-		}})
+	s.processor.OnTaskStop = func(ev queue.TaskStopEvent) {
+		s.hub.Broadcast(SSEEvent{Type: "task_stop", Data: taskEventData(ev.EventIdentity, map[string]interface{}{
+			"reason": ev.Reason,
+		})})
 	}
-	s.processor.OnOutput = func(sheepName, projectName, text string) {
-		s.hub.Broadcast(SSEEvent{Type: "output", Data: map[string]interface{}{
-			"sheep_name": sheepName, "project_name": projectName, "text": text,
-		}})
+	s.processor.OnOutput = func(ev queue.OutputEvent) {
+		s.hub.Broadcast(SSEEvent{Type: "output", Data: taskEventData(ev.EventIdentity, map[string]interface{}{
+			"text": ev.Text,
+		})})
 	}
-	s.processor.OnStatusChange = func(sheepName, status string) {
-		s.hub.Broadcast(SSEEvent{Type: "status_change", Data: map[string]interface{}{
-			"sheep_name": sheepName, "status": status,
-		}})
+	s.processor.OnStatusChange = func(ev queue.StatusEvent) {
+		s.hub.Broadcast(SSEEvent{Type: "status_change", Data: taskEventData(ev.EventIdentity, map[string]interface{}{
+			"status": ev.Status,
+		})})
 	}
+}
+
+// taskEventData builds one event payload: the fields every event keeps
+// (sheep_name, project_name) plus task_id and thread_id when the event belongs
+// to a task with a thread.
+func taskEventData(id queue.EventIdentity, extra map[string]interface{}) map[string]interface{} {
+	data := map[string]interface{}{
+		"sheep_name":   id.SheepName,
+		"project_name": id.ProjectName,
+	}
+	if id.TaskID > 0 {
+		data["task_id"] = id.TaskID
+		if id.ThreadID > 0 {
+			data["thread_id"] = id.ThreadID
+		}
+	}
+	for k, v := range extra {
+		data[k] = v
+	}
+	return data
+}
+
+// WireThreadEventCallbacks connects queue thread events to the SSE Hub:
+// thread_created when a thread is created, thread_updated when its title or
+// open/closed state changes. See ARCHITECTURE.md "Realtime Events (SSE)".
+func (s *Server) WireThreadEventCallbacks() {
+	queue.SetThreadEventHooks(
+		func(ev queue.ThreadEvent) {
+			s.hub.Broadcast(SSEEvent{Type: "thread_created", Data: threadEventData(ev)})
+		},
+		func(ev queue.ThreadEvent) {
+			s.hub.Broadcast(SSEEvent{Type: "thread_updated", Data: threadEventData(ev)})
+		},
+	)
+}
+
+func threadEventData(ev queue.ThreadEvent) map[string]interface{} {
+	data := map[string]interface{}{
+		"thread_id":    ev.ThreadID,
+		"project_name": ev.ProjectName,
+		"title":        ev.Title,
+		"status":       ev.Status,
+	}
+	if ev.Kind != "" {
+		data["kind"] = ev.Kind
+	}
+	return data
 }
 
 // WireSchedulerCallbacks connects Scheduler callbacks to the SSE Hub.

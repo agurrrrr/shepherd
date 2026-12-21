@@ -20,6 +20,74 @@ import (
 // handlers answer it with 400.
 var ErrInvalidThread = errors.New("invalid thread")
 
+// ThreadEvent describes a thread that was created or changed. It feeds the
+// thread_created and thread_updated SSE events (server.go).
+type ThreadEvent struct {
+	ThreadID    int
+	ProjectName string
+	Title       string
+	Status      string // open | closed
+	Kind        string // set on creation events only
+}
+
+// threadEventHooks are installed by the daemon (server) so SSE subscribers
+// see thread events. CLI processes and tests leave them nil, so thread
+// changes stay silent there.
+var (
+	threadCreatedHook func(ThreadEvent)
+	threadUpdatedHook func(ThreadEvent)
+)
+
+// SetThreadEventHooks installs the thread event hooks. Call with nils to
+// remove them (tests).
+func SetThreadEventHooks(created, updated func(ThreadEvent)) {
+	threadCreatedHook = created
+	threadUpdatedHook = updated
+}
+
+// emitThreadCreated announces a freshly created thread. The project-less
+// shepherd thread is internal and never announced.
+func emitThreadCreated(client *ent.Client, th *ent.Thread) {
+	if threadCreatedHook == nil || th.Kind == thread.KindShepherd {
+		return
+	}
+	projectName := ""
+	if p, err := th.QueryProject().Only(context.Background()); err == nil {
+		projectName = p.Name
+	}
+	threadCreatedHook(ThreadEvent{
+		ThreadID:    th.ID,
+		ProjectName: projectName,
+		Title:       th.Title,
+		Status:      string(th.Status),
+		Kind:        string(th.Kind),
+	})
+}
+
+// NotifyThreadUpdated announces the current state of a thread after a change
+// (title, open/closed). Callers: the thread API handlers and the schedule
+// thread reopen. It is a no-op when no hook is installed, the thread is gone,
+// or the thread is the project-less shepherd thread.
+func NotifyThreadUpdated(ctx context.Context, client *ent.Client, threadID int) {
+	if threadUpdatedHook == nil {
+		return
+	}
+	th, err := client.Thread.Query().Where(thread.ID(threadID)).WithProject().Only(ctx)
+	if err != nil || th.Kind == thread.KindShepherd {
+		return
+	}
+	projectName := ""
+	if th.Edges.Project != nil {
+		projectName = th.Edges.Project.Name
+	}
+	threadUpdatedHook(ThreadEvent{
+		ThreadID:    th.ID,
+		ProjectName: projectName,
+		Title:       th.Title,
+		Status:      string(th.Status),
+	})
+}
+
 // ThreadSel says which thread a new project task joins. The zero value means
 // the project's default thread.
 type ThreadSel struct {
@@ -83,7 +151,7 @@ func checkThread(ctx context.Context, client *ent.Client, threadID, projectID in
 }
 
 func issueThread(ctx context.Context, client *ent.Client, issueID int) (int, error) {
-	return getOrCreateThread(ctx,
+	return getOrCreateThread(ctx, client,
 		func() (*ent.Thread, error) {
 			return client.Thread.Query().Where(thread.HasIssueWith(entIssue.ID(issueID))).Only(ctx)
 		},
@@ -105,7 +173,7 @@ func issueThread(ctx context.Context, client *ent.Client, issueID int) (int, err
 }
 
 func scheduleThread(ctx context.Context, client *ent.Client, scheduleID int) (int, error) {
-	id, err := getOrCreateThread(ctx,
+	id, err := getOrCreateThread(ctx, client,
 		func() (*ent.Thread, error) {
 			return client.Thread.Query().Where(thread.HasScheduleWith(schedule.ID(scheduleID))).Only(ctx)
 		},
@@ -134,13 +202,14 @@ func scheduleThread(ctx context.Context, client *ent.Client, scheduleID int) (in
 		Save(ctx); err != nil {
 		return 0, fmt.Errorf("failed to reopen schedule thread #%d: %w", id, err)
 	}
+	NotifyThreadUpdated(ctx, client, id)
 	return id, nil
 }
 
 // DefaultThread returns the project's default thread, creating it on first
 // use.
 func DefaultThread(ctx context.Context, client *ent.Client, projectID int) (int, error) {
-	return getOrCreateThread(ctx,
+	return getOrCreateThread(ctx, client,
 		func() (*ent.Thread, error) {
 			return client.Thread.Query().
 				Where(thread.KindEQ(thread.KindDefault), thread.HasProjectWith(project.ID(projectID))).
@@ -158,7 +227,7 @@ func DefaultThread(ctx context.Context, client *ent.Client, projectID int) (int,
 // none. Two concurrent callers may both miss; the unique index on the owner
 // (issue, schedule, or the project's default) rejects the second insert, and
 // that caller reads the winner's row.
-func getOrCreateThread(ctx context.Context, find, create func() (*ent.Thread, error)) (int, error) {
+func getOrCreateThread(ctx context.Context, client *ent.Client, find, create func() (*ent.Thread, error)) (int, error) {
 	for attempt := 0; ; attempt++ {
 		th, err := find()
 		if err == nil {
@@ -169,6 +238,7 @@ func getOrCreateThread(ctx context.Context, find, create func() (*ent.Thread, er
 		}
 		th, err = create()
 		if err == nil {
+			emitThreadCreated(client, th)
 			return th.ID, nil
 		}
 		if attempt > 0 || !ent.IsConstraintError(err) {
@@ -179,7 +249,7 @@ func getOrCreateThread(ctx context.Context, find, create func() (*ent.Thread, er
 
 // shepherdThread returns the shepherd's thread, creating it on first use.
 func shepherdThread(ctx context.Context, client *ent.Client) (int, error) {
-	return getOrCreateThread(ctx,
+	return getOrCreateThread(ctx, client,
 		func() (*ent.Thread, error) {
 			return client.Thread.Query().Where(thread.KindEQ(thread.KindShepherd)).Only(ctx)
 		},
@@ -213,6 +283,7 @@ func CreateChatThread(ctx context.Context, client *ent.Client, projectID int, ti
 	if err != nil {
 		return nil, fmt.Errorf("failed to create thread: %w", err)
 	}
+	emitThreadCreated(client, th)
 	return th, nil
 }
 
