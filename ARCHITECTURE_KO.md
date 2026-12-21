@@ -109,6 +109,9 @@ internal/
 │   ├── opencode.go      # OpenCode CLI 래퍼
 │   └── router.go        # 프롬프트 분석 기반 자동 선택 로직
 │
+├── assign/              # 프로바이더·모델 결정과 쉬는 양 고르기 (순수 함수)
+│   └── assign.go        # Resolve, Pick, Requirement, Choice
+│
 ├── browser/             # 브라우저 자동화 (Rod)
 │   ├── manager.go       # 브라우저 생명주기 (실행, 연결, 종료)
 │   ├── session.go       # 양별 세션 관리, 멀티 페이지
