@@ -29,7 +29,6 @@ func (s *Server) handleListSheep(c *fiber.Ctx) error {
 		Status      string            `json:"status"`
 		Provider    string            `json:"provider"`
 		Model       string            `json:"model,omitempty"`
-		Project     string            `json:"project,omitempty"`
 		CurrentTask *sheepCurrentTask `json:"current_task,omitempty"`
 	}
 
@@ -40,9 +39,6 @@ func (s *Server) handleListSheep(c *fiber.Ctx) error {
 			Status:   string(s.Status),
 			Provider: string(s.Provider),
 			Model:    s.Model,
-		}
-		if s.Edges.Project != nil {
-			item.Project = s.Edges.Project.Name
 		}
 		if t := running[s.Name]; t != nil {
 			item.CurrentTask = &sheepCurrentTask{ID: t.ID, Project: projectNameOf(t)}
@@ -117,9 +113,6 @@ func (s *Server) handleGetSheep(c *fiber.Ctx) error {
 		"provider": string(sheep.Provider),
 		"model":    sheep.Model,
 	}
-	if sheep.Edges.Project != nil {
-		result["project"] = sheep.Edges.Project.Name
-	}
 	if running, err := worker.RunningTaskBySheep(); err == nil {
 		if t := running[sheep.Name]; t != nil {
 			result["current_task"] = sheepCurrentTask{ID: t.ID, Project: projectNameOf(t)}
@@ -175,11 +168,12 @@ func (s *Server) handleRenameSheep(c *fiber.Ctx) error {
 		return success(c, map[string]interface{}{"old_name": oldName, "new_name": oldName})
 	}
 
-	// Find the project the renamed sheep serves so every store on the web can
-	// patch its sheep field from one event (sidebar dots key by project name).
+	// Report the project of the task this sheep is running right now, if any.
 	projectName := ""
-	if sh, err := worker.Get(body.Name); err == nil && sh.Edges.Project != nil {
-		projectName = sh.Edges.Project.Name
+	if running, err := worker.RunningTaskBySheep(); err == nil {
+		if t := running[body.Name]; t != nil {
+			projectName = projectNameOf(t)
+		}
 	}
 
 	s.hub.Broadcast(SSEEvent{Type: "sheep_renamed", Data: map[string]interface{}{

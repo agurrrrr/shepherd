@@ -11,7 +11,6 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/agurrrrr/shepherd/ent/project"
-	"github.com/agurrrrr/shepherd/ent/sheep"
 )
 
 // Project is the model entity for the Project schema.
@@ -47,8 +46,6 @@ type Project struct {
 
 // ProjectEdges holds the relations/edges for other nodes in the graph.
 type ProjectEdges struct {
-	// Sheep holds the value of the sheep edge.
-	Sheep *Sheep `json:"sheep,omitempty"`
 	// Tasks holds the value of the tasks edge.
 	Tasks []*Task `json:"tasks,omitempty"`
 	// Schedules holds the value of the schedules edge.
@@ -63,24 +60,13 @@ type ProjectEdges struct {
 	Issues []*Issue `json:"issues,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [7]bool
-}
-
-// SheepOrErr returns the Sheep value or an error if the edge
-// was not loaded in eager-loading, or loaded but was not found.
-func (e ProjectEdges) SheepOrErr() (*Sheep, error) {
-	if e.Sheep != nil {
-		return e.Sheep, nil
-	} else if e.loadedTypes[0] {
-		return nil, &NotFoundError{label: sheep.Label}
-	}
-	return nil, &NotLoadedError{edge: "sheep"}
+	loadedTypes [6]bool
 }
 
 // TasksOrErr returns the Tasks value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProjectEdges) TasksOrErr() ([]*Task, error) {
-	if e.loadedTypes[1] {
+	if e.loadedTypes[0] {
 		return e.Tasks, nil
 	}
 	return nil, &NotLoadedError{edge: "tasks"}
@@ -89,7 +75,7 @@ func (e ProjectEdges) TasksOrErr() ([]*Task, error) {
 // SchedulesOrErr returns the Schedules value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProjectEdges) SchedulesOrErr() ([]*Schedule, error) {
-	if e.loadedTypes[2] {
+	if e.loadedTypes[1] {
 		return e.Schedules, nil
 	}
 	return nil, &NotLoadedError{edge: "schedules"}
@@ -98,7 +84,7 @@ func (e ProjectEdges) SchedulesOrErr() ([]*Schedule, error) {
 // SkillsOrErr returns the Skills value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProjectEdges) SkillsOrErr() ([]*Skill, error) {
-	if e.loadedTypes[3] {
+	if e.loadedTypes[2] {
 		return e.Skills, nil
 	}
 	return nil, &NotLoadedError{edge: "skills"}
@@ -107,7 +93,7 @@ func (e ProjectEdges) SkillsOrErr() ([]*Skill, error) {
 // WikiPagesOrErr returns the WikiPages value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProjectEdges) WikiPagesOrErr() ([]*WikiPage, error) {
-	if e.loadedTypes[4] {
+	if e.loadedTypes[3] {
 		return e.WikiPages, nil
 	}
 	return nil, &NotLoadedError{edge: "wiki_pages"}
@@ -116,7 +102,7 @@ func (e ProjectEdges) WikiPagesOrErr() ([]*WikiPage, error) {
 // WikiVersionsOrErr returns the WikiVersions value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProjectEdges) WikiVersionsOrErr() ([]*WikiPageVersion, error) {
-	if e.loadedTypes[5] {
+	if e.loadedTypes[4] {
 		return e.WikiVersions, nil
 	}
 	return nil, &NotLoadedError{edge: "wiki_versions"}
@@ -125,7 +111,7 @@ func (e ProjectEdges) WikiVersionsOrErr() ([]*WikiPageVersion, error) {
 // IssuesOrErr returns the Issues value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProjectEdges) IssuesOrErr() ([]*Issue, error) {
-	if e.loadedTypes[6] {
+	if e.loadedTypes[5] {
 		return e.Issues, nil
 	}
 	return nil, &NotLoadedError{edge: "issues"}
@@ -240,11 +226,6 @@ func (_m *Project) assignValues(columns []string, values []any) error {
 // This includes values selected through modifiers, order, etc.
 func (_m *Project) Value(name string) (ent.Value, error) {
 	return _m.selectValues.Get(name)
-}
-
-// QuerySheep queries the "sheep" edge of the Project entity.
-func (_m *Project) QuerySheep() *SheepQuery {
-	return NewProjectClient(_m.config).QuerySheep(_m)
 }
 
 // QueryTasks queries the "tasks" edge of the Project entity.

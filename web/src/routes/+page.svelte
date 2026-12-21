@@ -130,21 +130,22 @@
 	}
 
 	// Hidden projects leave the sidebar (+layout.svelte) and they leave the flock
-	// pasture too — a sheep assigned to one is still reachable via /projects and
-	// /sheep, it just does not graze on the dashboard. Sheep with no project stay.
+	// pasture too — a sheep working on one is still reachable via /projects and
+	// /sheep, it just does not graze on the dashboard. Idle sheep stay.
 	// Only the pasture and its legend follow this filter: the Awake tile, the hero
 	// line, the Live section and the monitor keep counting every sheep, so work
 	// running in a hidden project is never silently dropped from view.
 	let hiddenProjects = $derived(
 		new Set(($projects || []).filter((p) => p.hidden).map((p) => p.name))
 	);
+	let projectOf = (s) => s.current_task?.project || '';
 	let flockSheep = $derived(
-		($sheep || []).filter((s) => !s.project || !hiddenProjects.has(s.project))
+		($sheep || []).filter((s) => !projectOf(s) || !hiddenProjects.has(projectOf(s)))
 	);
 	let hiddenSheep = $derived(
-		($sheep || []).filter((s) => s.project && hiddenProjects.has(s.project))
+		($sheep || []).filter((s) => projectOf(s) && hiddenProjects.has(projectOf(s)))
 	);
-	let workingSheep = $derived($sheep.filter(s => s.status === 'working' && s.project));
+	let workingSheep = $derived($sheep.filter(s => s.status === 'working' && projectOf(s)));
 
 	function setActivityProject(name) {
 		activityProject = name;
@@ -212,7 +213,7 @@
 		const p = totals.pending;
 		const awake = w === 0
 			? 'The whole flock is resting.'
-			: `${w} of ${totals.sheep} sheep ${w === 1 ? 'is' : 'are'} awake${workingSheep.length === 1 ? ` on ${workingSheep[0].project}` : ''}.`;
+			: `${w} of ${totals.sheep} sheep ${w === 1 ? 'is' : 'are'} awake${workingSheep.length === 1 ? ` on ${projectOf(workingSheep[0])}` : ''}.`;
 		const queue = p === 0 ? 'Nothing is waiting in the fold.' : `${p} ${p === 1 ? 'task waits' : 'tasks wait'} in the fold.`;
 		return `${awake} ${queue}`;
 	});
@@ -366,7 +367,7 @@
 						<div class="reveal" style="--i: {i}">
 							<SheepCard
 								name={s.name}
-								project={s.project}
+								project={projectOf(s)}
 								status={s.status}
 								provider={s.provider}
 							/>

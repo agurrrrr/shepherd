@@ -100,13 +100,17 @@ type Messages struct {
 	CLIProjectAddFailFmt     string // "Failed to register project: %v"
 	CLIProjectAlreadyFmt     string // "📁 Project '%s' already registered"
 	CLIProjectRegisteredFmt  string // "📁 Project '%s' registered (%s)"
-	CLISheepListFailFmt      string // "Failed to list sheep: %v"
-	CLISheepCreateFailFmt    string // "Failed to create sheep: %v"
-	CLISheepCreatedFmt       string // "🐏 %s created"
-	CLISheepAssignFailFmt    string // "Failed to assign sheep: %v"
-	CLISheepAssignedFmt      string // "🔗 %s assigned to %s"
-	CLISheepNameSourceFmt    string // "   name source: %s\n"
-	CLISheepNameFallbackFmt  string // "   LLM naming fell back: %s\n"
+	CLINoSheepGuide          string // first-run sheep pool guidance
+	CLISpawnCreatedFmt       string // "🐏 %s created (%s)\n"
+	CLISheepCurrentTaskFmt   string // "task #%d (%s)"
+	CLIProjectDefaultsFmt    string // "default=%s"
+	CLILogProviderStatusFmt  string // "Provider: %s, Status: %s\n"
+	CLILogNowFmt             string // "Now: %s\n"
+	CLILogNowNone            string // "Now: -\n"
+	CLIHistorySheepFmt       string // "Sheep: %s [%s]\n"
+	CLIHistoryNowFmt         string // "Now: %s %s\n"
+	MCPStatusSheepTaskFmt    string // " - task #%d %s" / " - 작업 #%d %s"
+	MCPStatusProjectFmt      string // "  %s: %s (default provider: %s, recent/running sheep: %s)\n"
 	CLIInitReady             string // "✅ Ready! You can now request tasks:"
 	CLIInitExample           string // "   shepherd \"your task here\""
 	CLIConfigInitFailFmt     string // "Failed to initialize config: %v"
@@ -124,6 +128,7 @@ type Messages struct {
 
 	// CLI flag descriptions
 	CLIFlagSheepName      string // "Specify sheep name"
+	CLIFlagSheepModel     string // "Model for the sheep"
 	CLIFlagRecallAll      string // "Terminate all sheep"
 	CLIFlagProjectDesc    string // "Project description"
 	CLIFlagLogLimit       string // "Number of logs to display"
@@ -389,13 +394,17 @@ var ko = &Messages{
 	CLIProjectAddFailFmt:     "프로젝트 등록 실패: %v\n",
 	CLIProjectAlreadyFmt:     "📁 프로젝트 '%s'가 이미 등록되어 있습니다\n",
 	CLIProjectRegisteredFmt:  "📁 프로젝트 '%s' 등록됨 (%s)\n",
-	CLISheepListFailFmt:      "양 목록 조회 실패: %v\n",
-	CLISheepCreateFailFmt:    "양 생성 실패: %v\n",
-	CLISheepCreatedFmt:       "🐏 %s 생성됨\n",
-	CLISheepAssignFailFmt:    "양 배정 실패: %v\n",
-	CLISheepAssignedFmt:      "🔗 %s에 %s 배정됨\n",
-	CLISheepNameSourceFmt:    "   이름 출처: %s\n",
-	CLISheepNameFallbackFmt:  "   LLM 작명 폴백: %s\n",
+	CLINoSheepGuide:          "\n🐏 아직 양이 없습니다. 먼저 양을 만드세요:\n   shepherd spawn --provider <provider> [--model <model>]\n   또는 웹 UI 설정 → 양에서 만드세요.\n\n",
+	CLISpawnCreatedFmt:       "🐏 %s 생성됨 (%s)\n",
+	CLISheepCurrentTaskFmt:   "작업 #%d (%s)",
+	CLIProjectDefaultsFmt:    "기본=%s",
+	CLILogProviderStatusFmt:  "프로바이더: %s, 상태: %s\n",
+	CLILogNowFmt:             "지금: %s\n",
+	CLILogNowNone:            "지금: -\n",
+	CLIHistorySheepFmt:       "양: %s [%s]\n",
+	CLIHistoryNowFmt:         "지금: %s %s\n",
+	MCPStatusSheepTaskFmt:    " - 작업 #%d %s",
+	MCPStatusProjectFmt:      "  %s: %s (기본 프로바이더: %s, 최근/실행 양: %s)\n",
 	CLIInitReady:             "✅ 준비 완료! 이제 작업을 요청할 수 있습니다:",
 	CLIInitExample:           "   shepherd \"할 일을 입력하세요\"",
 	CLIConfigInitFailFmt:     "설정 초기화 실패: %v\n",
@@ -412,6 +421,7 @@ var ko = &Messages{
 	CLITaskProcessKilledFmt:  "🛑 실행 중이던 작업 프로세스 %d개 종료됨\n",
 
 	CLIFlagSheepName:      "양 이름 지정",
+	CLIFlagSheepModel:     "양의 모델",
 	CLIFlagRecallAll:      "모든 양 종료",
 	CLIFlagProjectDesc:    "프로젝트 설명",
 	CLIFlagLogLimit:       "표시할 로그 수",
@@ -776,13 +786,17 @@ var en = &Messages{
 	CLIProjectAddFailFmt:     "Failed to register project: %v\n",
 	CLIProjectAlreadyFmt:     "📁 Project '%s' already registered\n",
 	CLIProjectRegisteredFmt:  "📁 Project '%s' registered (%s)\n",
-	CLISheepListFailFmt:      "Failed to list sheep: %v\n",
-	CLISheepCreateFailFmt:    "Failed to create sheep: %v\n",
-	CLISheepCreatedFmt:       "🐏 %s created\n",
-	CLISheepAssignFailFmt:    "Failed to assign sheep: %v\n",
-	CLISheepAssignedFmt:      "🔗 %s assigned to %s\n",
-	CLISheepNameSourceFmt:    "   name source: %s\n",
-	CLISheepNameFallbackFmt:  "   LLM naming fell back: %s\n",
+	CLINoSheepGuide:          "\n🐏 No sheep yet. Create one first:\n   shepherd spawn --provider <provider> [--model <model>]\n   or open Settings → Sheep in the web UI.\n\n",
+	CLISpawnCreatedFmt:       "🐏 %s created (%s)\n",
+	CLISheepCurrentTaskFmt:   "task #%d (%s)",
+	CLIProjectDefaultsFmt:    "default=%s",
+	CLILogProviderStatusFmt:  "Provider: %s, Status: %s\n",
+	CLILogNowFmt:             "Now: %s\n",
+	CLILogNowNone:            "Now: -\n",
+	CLIHistorySheepFmt:       "Sheep: %s [%s]\n",
+	CLIHistoryNowFmt:         "Now: %s %s\n",
+	MCPStatusSheepTaskFmt:    " - task #%d %s",
+	MCPStatusProjectFmt:      "  %s: %s (default provider: %s, recent/running sheep: %s)\n",
 	CLIInitReady:             "✅ Ready! You can now request tasks:",
 	CLIInitExample:           "   shepherd \"your task here\"",
 	CLIConfigInitFailFmt:     "Failed to initialize config: %v\n",
@@ -799,6 +813,7 @@ var en = &Messages{
 	CLITaskProcessKilledFmt:  "🛑 %d running task process(es) killed\n",
 
 	CLIFlagSheepName:      "Specify sheep name",
+	CLIFlagSheepModel:     "Model for the sheep",
 	CLIFlagRecallAll:      "Terminate all sheep",
 	CLIFlagProjectDesc:    "Project description",
 	CLIFlagLogLimit:       "Number of logs to display",

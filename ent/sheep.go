@@ -10,7 +10,6 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/agurrrrr/shepherd/ent/browsersession"
-	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 )
 
@@ -37,39 +36,25 @@ type Sheep struct {
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the SheepQuery when eager-loading is set.
-	Edges         SheepEdges `json:"edges"`
-	project_sheep *int
-	selectValues  sql.SelectValues
+	Edges        SheepEdges `json:"edges"`
+	selectValues sql.SelectValues
 }
 
 // SheepEdges holds the relations/edges for other nodes in the graph.
 type SheepEdges struct {
-	// Project holds the value of the project edge.
-	Project *Project `json:"project,omitempty"`
 	// Tasks holds the value of the tasks edge.
 	Tasks []*Task `json:"tasks,omitempty"`
 	// BrowserSession holds the value of the browser_session edge.
 	BrowserSession *BrowserSession `json:"browser_session,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [3]bool
-}
-
-// ProjectOrErr returns the Project value or an error if the edge
-// was not loaded in eager-loading, or loaded but was not found.
-func (e SheepEdges) ProjectOrErr() (*Project, error) {
-	if e.Project != nil {
-		return e.Project, nil
-	} else if e.loadedTypes[0] {
-		return nil, &NotFoundError{label: project.Label}
-	}
-	return nil, &NotLoadedError{edge: "project"}
+	loadedTypes [2]bool
 }
 
 // TasksOrErr returns the Tasks value or an error if the edge
 // was not loaded in eager-loading.
 func (e SheepEdges) TasksOrErr() ([]*Task, error) {
-	if e.loadedTypes[1] {
+	if e.loadedTypes[0] {
 		return e.Tasks, nil
 	}
 	return nil, &NotLoadedError{edge: "tasks"}
@@ -80,7 +65,7 @@ func (e SheepEdges) TasksOrErr() ([]*Task, error) {
 func (e SheepEdges) BrowserSessionOrErr() (*BrowserSession, error) {
 	if e.BrowserSession != nil {
 		return e.BrowserSession, nil
-	} else if e.loadedTypes[2] {
+	} else if e.loadedTypes[1] {
 		return nil, &NotFoundError{label: browsersession.Label}
 	}
 	return nil, &NotLoadedError{edge: "browser_session"}
@@ -97,8 +82,6 @@ func (*Sheep) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullString)
 		case sheep.FieldCreatedAt, sheep.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
-		case sheep.ForeignKeys[0]: // project_sheep
-			values[i] = new(sql.NullInt64)
 		default:
 			values[i] = new(sql.UnknownType)
 		}
@@ -168,13 +151,6 @@ func (_m *Sheep) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.UpdatedAt = value.Time
 			}
-		case sheep.ForeignKeys[0]:
-			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for edge-field project_sheep", value)
-			} else if value.Valid {
-				_m.project_sheep = new(int)
-				*_m.project_sheep = int(value.Int64)
-			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -186,11 +162,6 @@ func (_m *Sheep) assignValues(columns []string, values []any) error {
 // This includes values selected through modifiers, order, etc.
 func (_m *Sheep) Value(name string) (ent.Value, error) {
 	return _m.selectValues.Get(name)
-}
-
-// QueryProject queries the "project" edge of the Sheep entity.
-func (_m *Sheep) QueryProject() *ProjectQuery {
-	return NewSheepClient(_m.config).QueryProject(_m)
 }
 
 // QueryTasks queries the "tasks" edge of the Sheep entity.

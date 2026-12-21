@@ -15,7 +15,6 @@ import (
 	"github.com/agurrrrr/shepherd/ent/predicate"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/schedule"
-	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/skill"
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
@@ -175,25 +174,6 @@ func (_u *ProjectUpdate) SetUpdatedAt(v time.Time) *ProjectUpdate {
 	return _u
 }
 
-// SetSheepID sets the "sheep" edge to the Sheep entity by ID.
-func (_u *ProjectUpdate) SetSheepID(id int) *ProjectUpdate {
-	_u.mutation.SetSheepID(id)
-	return _u
-}
-
-// SetNillableSheepID sets the "sheep" edge to the Sheep entity by ID if the given value is not nil.
-func (_u *ProjectUpdate) SetNillableSheepID(id *int) *ProjectUpdate {
-	if id != nil {
-		_u = _u.SetSheepID(*id)
-	}
-	return _u
-}
-
-// SetSheep sets the "sheep" edge to the Sheep entity.
-func (_u *ProjectUpdate) SetSheep(v *Sheep) *ProjectUpdate {
-	return _u.SetSheepID(v.ID)
-}
-
 // AddTaskIDs adds the "tasks" edge to the Task entity by IDs.
 func (_u *ProjectUpdate) AddTaskIDs(ids ...int) *ProjectUpdate {
 	_u.mutation.AddTaskIDs(ids...)
@@ -287,12 +267,6 @@ func (_u *ProjectUpdate) AddIssues(v ...*Issue) *ProjectUpdate {
 // Mutation returns the ProjectMutation object of the builder.
 func (_u *ProjectUpdate) Mutation() *ProjectMutation {
 	return _u.mutation
-}
-
-// ClearSheep clears the "sheep" edge to the Sheep entity.
-func (_u *ProjectUpdate) ClearSheep() *ProjectUpdate {
-	_u.mutation.ClearSheep()
-	return _u
 }
 
 // ClearTasks clears all "tasks" edges to the Task entity.
@@ -525,35 +499,6 @@ func (_u *ProjectUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(project.FieldUpdatedAt, field.TypeTime, value)
-	}
-	if _u.mutation.SheepCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.O2O,
-			Inverse: false,
-			Table:   project.SheepTable,
-			Columns: []string{project.SheepColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(sheep.FieldID, field.TypeInt),
-			},
-		}
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.SheepIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.O2O,
-			Inverse: false,
-			Table:   project.SheepTable,
-			Columns: []string{project.SheepColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(sheep.FieldID, field.TypeInt),
-			},
-		}
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	if _u.mutation.TasksCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -985,25 +930,6 @@ func (_u *ProjectUpdateOne) SetUpdatedAt(v time.Time) *ProjectUpdateOne {
 	return _u
 }
 
-// SetSheepID sets the "sheep" edge to the Sheep entity by ID.
-func (_u *ProjectUpdateOne) SetSheepID(id int) *ProjectUpdateOne {
-	_u.mutation.SetSheepID(id)
-	return _u
-}
-
-// SetNillableSheepID sets the "sheep" edge to the Sheep entity by ID if the given value is not nil.
-func (_u *ProjectUpdateOne) SetNillableSheepID(id *int) *ProjectUpdateOne {
-	if id != nil {
-		_u = _u.SetSheepID(*id)
-	}
-	return _u
-}
-
-// SetSheep sets the "sheep" edge to the Sheep entity.
-func (_u *ProjectUpdateOne) SetSheep(v *Sheep) *ProjectUpdateOne {
-	return _u.SetSheepID(v.ID)
-}
-
 // AddTaskIDs adds the "tasks" edge to the Task entity by IDs.
 func (_u *ProjectUpdateOne) AddTaskIDs(ids ...int) *ProjectUpdateOne {
 	_u.mutation.AddTaskIDs(ids...)
@@ -1097,12 +1023,6 @@ func (_u *ProjectUpdateOne) AddIssues(v ...*Issue) *ProjectUpdateOne {
 // Mutation returns the ProjectMutation object of the builder.
 func (_u *ProjectUpdateOne) Mutation() *ProjectMutation {
 	return _u.mutation
-}
-
-// ClearSheep clears the "sheep" edge to the Sheep entity.
-func (_u *ProjectUpdateOne) ClearSheep() *ProjectUpdateOne {
-	_u.mutation.ClearSheep()
-	return _u
 }
 
 // ClearTasks clears all "tasks" edges to the Task entity.
@@ -1365,35 +1285,6 @@ func (_u *ProjectUpdateOne) sqlSave(ctx context.Context) (_node *Project, err er
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(project.FieldUpdatedAt, field.TypeTime, value)
-	}
-	if _u.mutation.SheepCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.O2O,
-			Inverse: false,
-			Table:   project.SheepTable,
-			Columns: []string{project.SheepColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(sheep.FieldID, field.TypeInt),
-			},
-		}
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.SheepIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.O2O,
-			Inverse: false,
-			Table:   project.SheepTable,
-			Columns: []string{project.SheepColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(sheep.FieldID, field.TypeInt),
-			},
-		}
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	if _u.mutation.TasksCleared() {
 		edge := &sqlgraph.EdgeSpec{

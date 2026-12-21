@@ -756,11 +756,9 @@ export default {
 	'schedule.preset.every6h': '6시간마다',
 
 	// Projects list screen (routes/projects/+page.svelte)
-	'projects.assignedSheep': '담당 양: {sheep}',
-	'projects.nameFallback': ' (LLM 작명 폴백: {reason})',
 	'projects.registerFailed': '프로젝트 등록에 실패했습니다.',
 	'projects.pathSuggested': '워크스페이스에서 제안:',
-	'projects.adding': '양 이름 짓는 중… (최대 30초)',
+	'projects.adding': '등록 중…',
 
 	// Live-sheep monitor overlay (MonitorGrid.svelte)
 	'monitor.closeTitle': '모니터링 종료 (Esc)',

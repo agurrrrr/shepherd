@@ -49,9 +49,6 @@ func (Sheep) Fields() []ent.Field {
 // Edges of the Sheep.
 func (Sheep) Edges() []ent.Edge {
 	return []ent.Edge{
-		edge.From("project", Project.Type).
-			Ref("sheep").
-			Unique(),
 		edge.To("tasks", Task.Type),
 		edge.To("browser_session", BrowserSession.Type).
 			Unique(),

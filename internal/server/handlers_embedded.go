@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/agurrrrr/shepherd/internal/project"
+	"github.com/agurrrrr/shepherd/internal/queue"
 	"github.com/agurrrrr/shepherd/internal/worker"
 )
 
@@ -139,22 +140,21 @@ func (s *Server) handleEmbeddedRun(c *fiber.Ctx) error {
 	return nil
 }
 
-// directRunSheepForPath returns the name of a sheep assigned to the project
-// registered at projectPath, or "" when none can be resolved. Used only for
-// context injection; a direct run never requires an assigned sheep.
+// directRunSheepForPath returns the sheep of the project's running task, or
+// of its most recent task, for the project registered at projectPath. Used
+// only for context injection; a direct run never requires a sheep.
 func directRunSheepForPath(projectPath string) string {
 	name, err := project.GetByPath(projectPath)
 	if err != nil || name == "" {
 		return ""
 	}
-	list, err := worker.List()
+	p, err := project.Get(name)
 	if err != nil {
 		return ""
 	}
-	for _, s := range list {
-		if s.Edges.Project != nil && s.Edges.Project.Name == name {
-			return s.Name
-		}
+	projectSheep, err := queue.ProjectSheepNames()
+	if err != nil {
+		return ""
 	}
-	return ""
+	return projectSheep[p.ID]
 }

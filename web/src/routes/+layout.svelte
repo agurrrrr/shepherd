@@ -123,7 +123,7 @@
 	// Helper: get sheep status for a project
 	function getSheepStatus(projectName) {
 		const sheepList = $sheep || [];
-		const s = sheepList.find(s => s.project === projectName);
+		const s = sheepList.find(s => s.current_task?.project === projectName);
 		return s?.status || 'idle';
 	}
 
@@ -169,13 +169,11 @@
 				if (!data?.old_name || !data?.new_name) return;
 				sheep.update(list => list.map(s =>
 					s.name === data.old_name
-						? { ...s, name: data.new_name, project: data.project || s.project }
+						? { ...s, name: data.new_name }
 						: s
 				));
 				projects.update(list => list.map(p =>
-					data.project && p.name === data.project
-						? { ...p, sheep: data.new_name }
-						: (p.sheep === data.old_name ? { ...p, sheep: data.new_name } : p)
+					p.sheep === data.old_name ? { ...p, sheep: data.new_name } : p
 				));
 			}),
 			onSSE('task_start', () => { refreshStatus(); refreshShepherdStatus(); scheduleAttentionRefresh(); }),

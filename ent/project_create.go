@@ -13,7 +13,6 @@ import (
 	"github.com/agurrrrr/shepherd/ent/issue"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/schedule"
-	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/skill"
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
@@ -141,25 +140,6 @@ func (_c *ProjectCreate) SetNillableUpdatedAt(v *time.Time) *ProjectCreate {
 		_c.SetUpdatedAt(*v)
 	}
 	return _c
-}
-
-// SetSheepID sets the "sheep" edge to the Sheep entity by ID.
-func (_c *ProjectCreate) SetSheepID(id int) *ProjectCreate {
-	_c.mutation.SetSheepID(id)
-	return _c
-}
-
-// SetNillableSheepID sets the "sheep" edge to the Sheep entity by ID if the given value is not nil.
-func (_c *ProjectCreate) SetNillableSheepID(id *int) *ProjectCreate {
-	if id != nil {
-		_c = _c.SetSheepID(*id)
-	}
-	return _c
-}
-
-// SetSheep sets the "sheep" edge to the Sheep entity.
-func (_c *ProjectCreate) SetSheep(v *Sheep) *ProjectCreate {
-	return _c.SetSheepID(v.ID)
 }
 
 // AddTaskIDs adds the "tasks" edge to the Task entity by IDs.
@@ -393,22 +373,6 @@ func (_c *ProjectCreate) createSpec() (*Project, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.UpdatedAt(); ok {
 		_spec.SetField(project.FieldUpdatedAt, field.TypeTime, value)
 		_node.UpdatedAt = value
-	}
-	if nodes := _c.mutation.SheepIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.O2O,
-			Inverse: false,
-			Table:   project.SheepTable,
-			Columns: []string{project.SheepColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(sheep.FieldID, field.TypeInt),
-			},
-		}
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges = append(_spec.Edges, edge)
 	}
 	if nodes := _c.mutation.TasksIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{

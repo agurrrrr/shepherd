@@ -224,21 +224,82 @@ var configPathCmd = &cobra.Command{
 // spawn command
 var spawnName string
 var spawnProvider string
+var spawnModel string
+
+func providerModelLabel(provider, model string) string {
+	if provider == "" {
+		return model
+	}
+	if model != "" {
+		return provider + "/" + model
+	}
+	return provider
+}
+
+func currentTaskLabel(t *ent.Task) string {
+	projectName := "-"
+	if t.Edges.Project != nil {
+		projectName = t.Edges.Project.Name
+	}
+	return fmt.Sprintf(i18n.T().CLISheepCurrentTaskFmt, t.ID, projectName)
+}
+
+func runningTasksBySheep() map[string]*ent.Task {
+	m, err := worker.RunningTaskBySheep()
+	if err != nil || m == nil {
+		return map[string]*ent.Task{}
+	}
+	return m
+}
+
+func runningTaskForProject(projectName string) (*ent.Task, string) {
+	for name, t := range runningTasksBySheep() {
+		if t.Edges.Project != nil && t.Edges.Project.Name == projectName {
+			return t, name
+		}
+	}
+	return nil, ""
+}
+
+func sheepLabelsByName() map[string]string {
+	labels := map[string]string{}
+	if list, err := worker.List(); err == nil {
+		for _, s := range list {
+			labels[s.Name] = providerModelLabel(string(s.Provider), s.Model)
+		}
+	}
+	if mgr, err := worker.Get(names.ManagerName); err == nil {
+		labels[mgr.Name] = providerModelLabel(string(mgr.Provider), mgr.Model)
+	}
+	return labels
+}
+
+func printNoSheepGuideIfNeeded() {
+	list, err := worker.List()
+	if err == nil && len(list) == 0 {
+		fmt.Print(i18n.T().CLINoSheepGuide)
+	}
+}
 
 var spawnCmd = &cobra.Command{
 	Use:   "spawn",
 	Short: "Create a new sheep",
-	Long:  "Creates a new sheep (worker). If no name is specified, one is assigned automatically.",
+	Long:  "Creates a new sheep (worker) with an optional name, provider and model. If no name is specified, one is assigned automatically.",
 	Run: func(cmd *cobra.Command, args []string) {
+		if !config.IsProviderEnabled(spawnProvider) {
+			fmt.Fprintf(os.Stderr, "provider '%s' is disabled in settings\n", spawnProvider)
+			os.Exit(1)
+		}
 		s, err := worker.CreateWithOptions(worker.CreateOptions{
 			Name:     spawnName,
 			Provider: spawnProvider,
+			Model:    spawnModel,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to create sheep: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("🐏 %s created (provider: %s)\n", s.Name, s.Provider)
+		fmt.Printf(i18n.T().CLISpawnCreatedFmt, s.Name, providerModelLabel(string(s.Provider), s.Model))
 	},
 }
 
@@ -259,14 +320,15 @@ var flockCmd = &cobra.Command{
 			return
 		}
 
+		running := runningTasksBySheep()
 		for _, s := range sheepList {
-			projectName := ""
-			if s.Edges.Project != nil {
-				projectName = fmt.Sprintf(" (%s)", s.Edges.Project.Name)
-			}
 			status := worker.StatusToKorean(s.Status)
-			provider := worker.ProviderToKorean(s.Provider)
-			fmt.Printf("🐏 %s%s - %s [%s]\n", s.Name, projectName, status, provider)
+			label := providerModelLabel(string(s.Provider), s.Model)
+			line := fmt.Sprintf("🐏 %s - %s [%s]", s.Name, status, label)
+			if t := running[s.Name]; t != nil {
+				line += " " + currentTaskLabel(t)
+			}
+			fmt.Println(line)
 		}
 	},
 }
@@ -462,6 +524,10 @@ var projectCmd = &cobra.Command{
 	Use:   "project",
 	Short: "Manage projects",
 	Long:  "Add, remove, or list projects.",
+	Args:  cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		_ = cmd.Help()
+	},
 }
 
 var projectAddDesc string
@@ -476,30 +542,15 @@ var projectAddCmd = &cobra.Command{
 		res := project.AddWithResult(name, path, projectAddDesc)
 		if res.Project == nil {
 			errMsg := "failed to create project"
-			if res.AssignError != nil {
-				errMsg = res.AssignError.Error()
+			if res.Err != nil {
+				errMsg = res.Err.Error()
 			}
 			fmt.Fprintf(os.Stderr, "Failed to add project: %v\n", errMsg)
 			os.Exit(1)
 		}
 		fmt.Printf("📁 %s added (%s)\n", res.Project.Name, res.Project.Path)
-		printSheepNameResult(res)
+		printNoSheepGuideIfNeeded()
 	},
-}
-
-// printSheepNameResult prints the assigned sheep with its name source (#638).
-// With the LLM naming switch off, NameSource is empty and only the name shows.
-func printSheepNameResult(res *project.AddResult) {
-	if res.AssignedSheep == nil {
-		return
-	}
-	fmt.Printf("🐏 %s\n", res.AssignedSheep.Name)
-	if res.NameSource != "" {
-		fmt.Printf(i18n.T().CLISheepNameSourceFmt, res.NameSource)
-	}
-	if res.NameFallbackReason != "" {
-		fmt.Printf(i18n.T().CLISheepNameFallbackFmt, res.NameFallbackReason)
-	}
 }
 
 var projectListCmd = &cobra.Command{
@@ -517,12 +568,17 @@ var projectListCmd = &cobra.Command{
 			return
 		}
 
+		projectSheep, _ := queue.ProjectSheepNames()
 		for _, p := range projects {
-			sheepName := "unassigned"
-			if p.Edges.Sheep != nil {
-				sheepName = p.Edges.Sheep.Name
+			def := providerModelLabel(p.DefaultProvider, p.DefaultModel)
+			if def == "" {
+				def = "-"
 			}
-			fmt.Printf("📁 %s (%s) - %s\n", p.Name, p.Path, sheepName)
+			line := fmt.Sprintf("📁 %s (%s) - %s", p.Name, p.Path, fmt.Sprintf(i18n.T().CLIProjectDefaultsFmt, def))
+			if sh := projectSheep[p.ID]; sh != "" {
+				line += fmt.Sprintf(" [%s]", sh)
+			}
+			fmt.Println(line)
 		}
 	},
 }
@@ -538,34 +594,6 @@ var projectRemoveCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		fmt.Printf("📁 %s removed\n", name)
-	},
-}
-
-var projectAssignCmd = &cobra.Command{
-	Use:   "assign <project> <sheep>",
-	Short: "Assign a sheep to a project",
-	Args:  cobra.ExactArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
-		projectName := args[0]
-		sheepName := args[1]
-		err := project.AssignSheep(projectName, sheepName)
-		if err != nil {
-			// If UNIQUE constraint fails, unassign existing sheep and retry
-			if strings.Contains(err.Error(), "UNIQUE constraint") || strings.Contains(err.Error(), "constraint failed") {
-				if unErr := project.UnassignSheep(projectName); unErr != nil {
-					fmt.Fprintf(os.Stderr, "Failed to unassign existing sheep: %v\n", unErr)
-					os.Exit(1)
-				}
-				if err = project.AssignSheep(projectName, sheepName); err != nil {
-					fmt.Fprintf(os.Stderr, "Failed to assign sheep: %v\n", err)
-					os.Exit(1)
-				}
-			} else {
-				fmt.Fprintf(os.Stderr, "Failed to assign sheep: %v\n", err)
-				os.Exit(1)
-			}
-		}
-		fmt.Printf("📁 🐏 %s assigned to %s\n", sheepName, projectName)
 	},
 }
 
@@ -1137,6 +1165,7 @@ var queueAddCmd = &cobra.Command{
 		fmt.Printf("   Project: %s\n", projectName)
 		fmt.Printf("   Pending: %d\n", pendingCount)
 		fmt.Println("   Will be executed automatically in the TUI.")
+		printNoSheepGuideIfNeeded()
 	},
 }
 
@@ -1198,14 +1227,6 @@ Examples:
 			os.Exit(1)
 		}
 
-		// Check if project has an assigned sheep
-		if proj.Edges.Sheep == nil {
-			fmt.Fprintf(os.Stderr, "No sheep assigned to project '%s'\n", projectName)
-			os.Exit(1)
-		}
-
-		sheepName := proj.Edges.Sheep.Name
-
 		fmt.Printf("🔍 Fetching YouTrack issues... (project: %s", youtrackProject)
 		if youtrackQuery != "" {
 			fmt.Printf(", query: %s", youtrackQuery)
@@ -1221,11 +1242,10 @@ Examples:
    - max: 10
 
 2. For each fetched issue, use mcp__shepherd__task_start tool to add a task
-   - sheep_name: %s
    - project_name: %s
    - prompt: "[IssueID] Issue title\n\nIssue description" format
 
-Report the list of fetched issues and how many tasks were added.`, youtrackProject, youtrackQuery, sheepName, projectName)
+The queue chooses an idle sheep for each task. Report the list of fetched issues and how many tasks were added.`, youtrackProject, youtrackQuery, projectName)
 
 		// Execute shepherd (MCP settings are applied automatically inside ExecuteInteractive)
 		opts := worker.DefaultInteractiveOptions(
@@ -1748,20 +1768,6 @@ var taskCancelAllCmd = &cobra.Command{
 	},
 }
 
-var projectUnassignCmd = &cobra.Command{
-	Use:   "unassign <project>",
-	Short: "Remove sheep assignment from a project",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		projectName := args[0]
-		if err := project.UnassignSheep(projectName); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to unassign sheep: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("📁 Sheep unassigned from %s\n", projectName)
-	},
-}
-
 // runChatMode runs the interactive chat interface.
 func runChatMode() {
 	cwd := requireDaemon()
@@ -1867,33 +1873,40 @@ func printStatus() {
 
 	// Sheep status
 	sheepList, _ := worker.List()
+	running := runningTasksBySheep()
 	fmt.Println("🐏 Sheep status:")
 	if len(sheepList) == 0 {
 		fmt.Println("   (none)")
 	} else {
 		for _, s := range sheepList {
-			projectName := "-"
-			if s.Edges.Project != nil {
-				projectName = s.Edges.Project.Name
-			}
 			status := worker.StatusToKorean(s.Status)
-			fmt.Printf("   %-10s %-15s %s\n", s.Name, projectName, status)
+			label := providerModelLabel(string(s.Provider), s.Model)
+			now := "-"
+			if t := running[s.Name]; t != nil {
+				now = currentTaskLabel(t)
+			}
+			fmt.Printf("   %-10s %-8s %-16s %s\n", s.Name, status, label, now)
 		}
 	}
 	fmt.Println()
 
 	// Project status
 	projects, _ := project.List()
+	projectSheep, _ := queue.ProjectSheepNames()
 	fmt.Println("📁 Project status:")
 	if len(projects) == 0 {
 		fmt.Println("   (none)")
 	} else {
 		for _, p := range projects {
-			sheepName := "-"
-			if p.Edges.Sheep != nil {
-				sheepName = p.Edges.Sheep.Name
+			def := providerModelLabel(p.DefaultProvider, p.DefaultModel)
+			if def == "" {
+				def = "-"
 			}
-			fmt.Printf("   %-15s %-10s %s\n", p.Name, sheepName, p.Path)
+			line := fmt.Sprintf("   %-15s %-25s %s", p.Name, fmt.Sprintf(i18n.T().CLIProjectDefaultsFmt, def), p.Path)
+			if sh := projectSheep[p.ID]; sh != "" {
+				line += fmt.Sprintf(" [%s]", sh)
+			}
+			fmt.Println(line)
 		}
 	}
 	fmt.Println()
@@ -2090,18 +2103,20 @@ var statusCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "Failed to list sheep: %v\n", err)
 			os.Exit(1)
 		}
+		running := runningTasksBySheep()
 
 		fmt.Println("=== 🐏 Sheep Status ===")
 		if len(sheepList) == 0 {
 			fmt.Println("  (none)")
 		} else {
 			for _, s := range sheepList {
-				projectName := "-"
-				if s.Edges.Project != nil {
-					projectName = s.Edges.Project.Name
-				}
 				status := worker.StatusToKorean(s.Status)
-				fmt.Printf("  %-10s %-10s %s\n", s.Name, projectName, status)
+				label := providerModelLabel(string(s.Provider), s.Model)
+				now := "-"
+				if t := running[s.Name]; t != nil {
+					now = currentTaskLabel(t)
+				}
+				fmt.Printf("  %-10s %-8s %-16s %s\n", s.Name, status, label, now)
 			}
 		}
 		fmt.Println()
@@ -2112,17 +2127,22 @@ var statusCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "Failed to list projects: %v\n", err)
 			os.Exit(1)
 		}
+		projectSheep, _ := queue.ProjectSheepNames()
 
 		fmt.Println("=== 📁 Project Status ===")
 		if len(projects) == 0 {
 			fmt.Println("  (none)")
 		} else {
 			for _, p := range projects {
-				sheepName := "-"
-				if p.Edges.Sheep != nil {
-					sheepName = p.Edges.Sheep.Name
+				def := providerModelLabel(p.DefaultProvider, p.DefaultModel)
+				if def == "" {
+					def = "-"
 				}
-				fmt.Printf("  %-15s %-10s %s\n", p.Name, sheepName, p.Path)
+				line := fmt.Sprintf("  %-15s %-25s %s", p.Name, fmt.Sprintf(i18n.T().CLIProjectDefaultsFmt, def), p.Path)
+				if sh := projectSheep[p.ID]; sh != "" {
+					line += fmt.Sprintf(" [%s]", sh)
+				}
+				fmt.Println(line)
 			}
 		}
 		fmt.Println()
@@ -2146,11 +2166,15 @@ var statusCmd = &cobra.Command{
 		}
 
 		if len(tasks) > 0 {
+			labels := sheepLabelsByName()
 			fmt.Println("\n  Recent tasks:")
 			for _, t := range tasks {
 				sheepName := "-"
 				if t.Edges.Sheep != nil {
 					sheepName = t.Edges.Sheep.Name
+					if l := labels[sheepName]; l != "" {
+						sheepName += "[" + l + "]"
+					}
 				}
 				status := queue.StatusToKorean(t.Status)
 				prompt := truncate(t.Prompt, 30)
@@ -2170,6 +2194,8 @@ var logCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		var tasks []*ent.Task
 		var err error
+		labels := sheepLabelsByName()
+		running := runningTasksBySheep()
 
 		if len(args) > 0 {
 			// Logs for a specific sheep
@@ -2180,6 +2206,15 @@ var logCmd = &cobra.Command{
 				os.Exit(1)
 			}
 			fmt.Printf("=== 🐏 %s Task Log ===\n", sheepName)
+			if sh, err := worker.Get(sheepName); err == nil {
+				label := providerModelLabel(string(sh.Provider), sh.Model)
+				fmt.Printf(i18n.T().CLILogProviderStatusFmt, label, worker.StatusToKorean(sh.Status))
+				if t := running[sheepName]; t != nil {
+					fmt.Printf(i18n.T().CLILogNowFmt, currentTaskLabel(t))
+				} else {
+					fmt.Print(i18n.T().CLILogNowNone)
+				}
+			}
 		} else {
 			// All logs
 			tasks, err = queue.ListTasks(logLimit)
@@ -2188,6 +2223,15 @@ var logCmd = &cobra.Command{
 				os.Exit(1)
 			}
 			fmt.Println("=== 📋 All Task Logs ===")
+			if sheepList, err := worker.List(); err == nil {
+				for _, s := range sheepList {
+					line := fmt.Sprintf("  %s [%s] %s", s.Name, providerModelLabel(string(s.Provider), s.Model), worker.StatusToKorean(s.Status))
+					if t := running[s.Name]; t != nil {
+						line += " " + currentTaskLabel(t)
+					}
+					fmt.Println(line)
+				}
+			}
 		}
 
 		if len(tasks) == 0 {
@@ -2199,6 +2243,9 @@ var logCmd = &cobra.Command{
 			sheepName := "-"
 			if t.Edges.Sheep != nil {
 				sheepName = t.Edges.Sheep.Name
+				if l := labels[sheepName]; l != "" {
+					sheepName += "[" + l + "]"
+				}
 			}
 			projectName := "-"
 			if t.Edges.Project != nil {
@@ -2251,8 +2298,19 @@ var historyCmd = &cobra.Command{
 		if proj.Description != "" {
 			fmt.Printf("Description: %s\n", proj.Description)
 		}
-		if proj.Edges.Sheep != nil {
-			fmt.Printf("Assigned: %s\n", proj.Edges.Sheep.Name)
+		def := providerModelLabel(proj.DefaultProvider, proj.DefaultModel)
+		if def == "" {
+			def = "-"
+		}
+		fmt.Printf("%s\n", fmt.Sprintf(i18n.T().CLIProjectDefaultsFmt, def))
+		labels := sheepLabelsByName()
+		if projectSheep, err := queue.ProjectSheepNames(); err == nil {
+			if sh := projectSheep[proj.ID]; sh != "" {
+				fmt.Printf(i18n.T().CLIHistorySheepFmt, sh, labels[sh])
+			}
+		}
+		if t, sh := runningTaskForProject(proj.Name); t != nil {
+			fmt.Printf(i18n.T().CLIHistoryNowFmt, sh, currentTaskLabel(t))
 		}
 		fmt.Println()
 
@@ -2278,6 +2336,9 @@ var historyCmd = &cobra.Command{
 			sheepName := "-"
 			if t.Edges.Sheep != nil {
 				sheepName = t.Edges.Sheep.Name
+				if l := labels[sheepName]; l != "" {
+					sheepName += "[" + l + "]"
+				}
 			}
 			status := queue.StatusToKorean(t.Status)
 			timeStr := t.CreatedAt.Format("01/02 15:04")
@@ -2723,13 +2784,13 @@ func openDaemonLogFile() (*os.File, error) {
 
 func runServeForeground() {
 	// Refuse to start if a live daemon already owns the PID. This guard must
-	// live here — not only in the `serve` wrapper — because recovery below is
-	// destructive: it cancels every pending task as "stale from previous
-	// session". A redundant `serve-foreground` launch (direct call, supervisor
-	// restart race, racing `serve -d`) would otherwise wipe the running
-	// daemon's pending queue and only then fail to bind the port, leaving the
-	// real daemon alive but its queue gone. A stale PID (previous daemon dead)
-	// makes IsRunning() false, so legitimate restarts still recover normally.
+	// live here — not only in the `serve` wrapper — because recovery below
+	// rewrites the running state of tasks and sheep. A redundant
+	// `serve-foreground` launch (direct call, supervisor restart race, racing
+	// `serve -d`) would otherwise mark the real daemon's live work as
+	// interrupted and only then fail to bind the port. A stale PID (previous
+	// daemon dead) makes IsRunning() false, so legitimate restarts still
+	// recover normally.
 	if daemon.IsRunning() {
 		pid, _ := daemon.ReadPID()
 		fmt.Printf("⚠️  Shepherd daemon is already running (PID: %d); refusing to start a second instance.\n", pid)
@@ -2807,14 +2868,6 @@ func runServeForeground() {
 			fmt.Printf("🔗 Cached repository URLs for %d projects\n", n)
 		}
 	}()
-
-	// Give projects registered before default_provider existed the provider of
-	// their attached sheep, before the queue processor reads any project.
-	if n, err := project.BackfillDefaultProviders(); err != nil {
-		fmt.Fprintf(os.Stderr, "⚠️  Failed to backfill project default providers: %v\n", err)
-	} else if n > 0 {
-		fmt.Printf("🐑 Set the default provider of %d projects from their sheep\n", n)
-	}
 
 	// Start queue processor
 	processor := queue.NewProcessor(2 * time.Second)
@@ -3212,58 +3265,17 @@ var initCmd = &cobra.Command{
 		res := project.AddWithResult(projectName, cwd, "")
 		if res.Project != nil {
 			fmt.Printf(i18n.T().CLIProjectRegisteredFmt, projectName, cwd)
-			printSheepNameResult(res)
+			printNoSheepGuideIfNeeded()
 		} else {
 			errMsg := ""
-			if res.AssignError != nil {
-				errMsg = res.AssignError.Error()
+			if res.Err != nil {
+				errMsg = res.Err.Error()
 			}
 			if !strings.Contains(errMsg, "already exists") {
-				fmt.Fprintf(os.Stderr, i18n.T().CLIProjectAddFailFmt, res.AssignError)
+				fmt.Fprintf(os.Stderr, i18n.T().CLIProjectAddFailFmt, res.Err)
 				os.Exit(1)
 			}
 			fmt.Printf(i18n.T().CLIProjectAlreadyFmt, projectName)
-		}
-
-		// When AddWithResult already assigned a sheep (the normal path, LLM
-		// naming included), the manual lookup below would overwrite that
-		// choice — so it only runs when no sheep ended up assigned.
-		if res.AssignedSheep == nil {
-			sheepList, err := worker.List()
-			if err != nil {
-				fmt.Fprintf(os.Stderr, i18n.T().CLISheepListFailFmt, err)
-				os.Exit(1)
-			}
-
-			var sheepName string
-			if len(sheepList) == 0 {
-				s, err := worker.Create("")
-				if err != nil {
-					fmt.Fprintf(os.Stderr, i18n.T().CLISheepCreateFailFmt, err)
-					os.Exit(1)
-				}
-				sheepName = s.Name
-				fmt.Printf(i18n.T().CLISheepCreatedFmt, sheepName)
-			} else {
-				for _, s := range sheepList {
-					if s.Edges.Project == nil {
-						sheepName = s.Name
-						break
-					}
-				}
-				if sheepName == "" {
-					sheepName = sheepList[0].Name
-				}
-			}
-
-			if err := project.AssignSheep(projectName, sheepName); err != nil {
-				if !strings.Contains(err.Error(), "already") {
-					fmt.Fprintf(os.Stderr, i18n.T().CLISheepAssignFailFmt, err)
-					os.Exit(1)
-				}
-			} else {
-				fmt.Printf(i18n.T().CLISheepAssignedFmt, projectName, sheepName)
-			}
 		}
 
 		fmt.Println()
@@ -3922,7 +3934,8 @@ func init() {
 
 	// Register spawn command
 	spawnCmd.Flags().StringVarP(&spawnName, "name", "n", "", i18n.T().CLIFlagSheepName)
-	spawnCmd.Flags().StringVarP(&spawnProvider, "provider", "p", "claude", "AI provider (claude, opencode, pi, grok, codex, antigravity, auto)")
+	spawnCmd.Flags().StringVarP(&spawnProvider, "provider", "p", "claude", "AI provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)")
+	spawnCmd.Flags().StringVar(&spawnModel, "model", "", i18n.T().CLIFlagSheepModel)
 	rootCmd.AddCommand(spawnCmd)
 
 	// Register flock command
@@ -3949,8 +3962,6 @@ func init() {
 	projectCmd.AddCommand(projectAddCmd)
 	projectCmd.AddCommand(projectListCmd)
 	projectCmd.AddCommand(projectRemoveCmd)
-	projectCmd.AddCommand(projectAssignCmd)
-	projectCmd.AddCommand(projectUnassignCmd)
 	rootCmd.AddCommand(projectCmd)
 
 	// Register skill command
@@ -4208,17 +4219,6 @@ func recoverFromAbnormalTermination(isDaemon bool) {
 		fmt.Printf(i18n.T().CLITaskRecoveredInfoFmt, taskCount)
 	}
 
-	// Cancel stale pending tasks from previous daemon session.
-	// Only the daemon should do this — CLI callers would otherwise cancel
-	// their own legitimately queued tasks.
-	if isDaemon {
-		pendingCount, err := queue.CancelStalePendingTasks()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "⚠️  Failed to cancel stale pending tasks: %v\n", err)
-		} else if pendingCount > 0 {
-			fmt.Printf("📋 %d stale pending tasks cancelled\n", pendingCount)
-		}
-	}
 }
 
 // setupGracefulShutdown sets up signal handlers for graceful shutdown.

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/agurrrrr/shepherd/ent"
-	entProject "github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/browser"
@@ -144,7 +143,6 @@ func List() ([]*ent.Sheep, error) {
 
 	sheepList, err := client.Sheep.Query().
 		Where(sheep.NameNEQ(names.ManagerName)).
-		WithProject().
 		Order(ent.Asc(sheep.FieldCreatedAt)).
 		All(ctx)
 	if err != nil {
@@ -161,7 +159,6 @@ func Get(name string) (*ent.Sheep, error) {
 
 	s, err := client.Sheep.Query().
 		Where(sheep.Name(name)).
-		WithProject().
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -326,9 +323,6 @@ func Rename(oldName, newName string) error {
 
 // UpdateProvider updates the provider of a sheep.
 // Also clears the session ID since different providers have different session systems.
-// The project the sheep is attached to gets the same default_provider: the
-// project screen still changes a project's provider through its sheep, and the
-// processor assigns project tasks by the project's default_provider.
 func UpdateProvider(name string, provider string) error {
 	ctx := context.Background()
 	client := db.Client()
@@ -350,13 +344,6 @@ func UpdateProvider(name string, provider string) error {
 	}
 	if count == 0 {
 		return fmt.Errorf("'%s' not found", name)
-	}
-
-	if _, err := client.Project.Update().
-		Where(entProject.HasSheepWith(sheep.Name(name))).
-		SetDefaultProvider(provider).
-		Save(ctx); err != nil {
-		return fmt.Errorf("failed to update project default provider: %w", err)
 	}
 
 	return nil

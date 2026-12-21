@@ -53,8 +53,6 @@ func (Project) Fields() []ent.Field {
 // Edges of the Project.
 func (Project) Edges() []ent.Edge {
 	return []ent.Edge{
-		edge.To("sheep", Sheep.Type).
-			Unique(),
 		edge.To("tasks", Task.Type),
 		edge.To("schedules", Schedule.Type),
 		edge.To("skills", Skill.Type),

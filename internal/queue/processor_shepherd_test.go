@@ -386,7 +386,6 @@ func TestDispatchShepherdDoesNotAffectOrdinarySheep(t *testing.T) {
 		SetName("양순이").
 		SetStatus(sheep.StatusIdle).
 		SetProvider(sheep.ProviderEmbedded).
-		SetProjectID(proj.ID).
 		SaveX(ctx)
 	created := client.Task.Create().
 		SetPrompt("ordinary work").

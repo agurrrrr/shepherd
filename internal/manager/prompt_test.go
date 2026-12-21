@@ -80,14 +80,16 @@ func TestBuildShepherdContextSections(t *testing.T) {
 	scopeDefaults(t)
 
 	p := makeProject(t, client, "bori")
-	client.Sheep.Create().
+	client.Project.UpdateOneID(p.ID).SetDefaultProvider("claude").SetDefaultModel("sonnet").SaveX(context.Background())
+	sh := client.Sheep.Create().
 		SetName("양순이").
 		SetProvider(sheep.ProviderClaude).
+		SetModel("sonnet").
 		SetStatus(sheep.StatusWorking).
-		SetProject(p).
 		SaveX(context.Background())
 	client.Task.Create().SetPrompt("do it").SetStatus(task.StatusPending).SetProject(p).SaveX(context.Background())
-	client.Task.Create().SetPrompt("running now").SetStatus(task.StatusRunning).SetProject(p).SaveX(context.Background())
+	client.Task.Create().SetPrompt("running now").SetStatus(task.StatusRunning).
+		SetSheep(sh).SetProject(p).SaveX(context.Background())
 	client.Issue.Create().SetTitle("open one").SetStatus(entissue.StatusTodo).SetProject(p).SaveX(context.Background())
 	client.Issue.Create().SetTitle("closed one").SetStatus(entissue.StatusDone).SetProject(p).SaveX(context.Background())
 
@@ -99,8 +101,9 @@ func TestBuildShepherdContextSections(t *testing.T) {
 	for _, want := range []string{
 		"[Shepherd Orchestrator — operating instructions]",
 		"[Shepherd Workspace]\n/home/user/code",
+		"[Sheep Pool]\n양순이 | claude/sonnet | working | #",
 		"[Managed Projects]",
-		"bori | /ws/bori | 양순이(claude) working | pending=1 | running=#",
+		"bori | /ws/bori | default=claude/sonnet | sheep=양순이 | pending=1 | running=#",
 		"todo=1/in_progress=0/testing=0/failed=0",
 		// #601: the [Autonomy] section is live — tier line, both caps, and the
 		// request_user_action pointer replace the old flat AutonomyNotice.
@@ -215,11 +218,11 @@ func TestBuildScopeTableQueryCountIsFixed(t *testing.T) {
 	if few != many {
 		t.Fatalf("query count grew with project count: %d (40 projects) vs %d (80 projects)", few, many)
 	}
-	// Fixed shape regardless of project count: project list (1) + eager-loaded
-	// sheep edge (1) + pending group-by (1) + running select (1) + issue
-	// group-by (1).
-	if many != 5 {
-		t.Fatalf("expected a fixed 5 queries, got %d", many)
+	// Fixed shape regardless of project count: project list (1) +
+	// ProjectSheepNames running select (1) + latest-per-project aggregate (1) +
+	// pending group-by (1) + running select (1) + issue group-by (1).
+	if many != 6 {
+		t.Fatalf("expected a fixed 6 queries, got %d", many)
 	}
 }
 

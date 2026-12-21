@@ -47,7 +47,7 @@ func TestRetryFromInheritsIssueLink(t *testing.T) {
 
 	client := db.Client()
 	sh := client.Sheep.Create().SetName("retry-sheep").SaveX(ctx)
-	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SetSheep(sh).SaveX(ctx)
+	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
 	iss := client.Issue.Create().SetTitle("queued once").SetProject(proj).SaveX(ctx)
 
 	failed := client.Task.Create().
@@ -103,7 +103,7 @@ func TestRetryTaskInheritsIssueLinkAndSkipsDuplicates(t *testing.T) {
 
 	client := db.Client()
 	sh := client.Sheep.Create().SetName("retry-sheep2").SaveX(ctx)
-	proj := client.Project.Create().SetName("bori2").SetPath("/ws/bori2").SetSheep(sh).SaveX(ctx)
+	proj := client.Project.Create().SetName("bori2").SetPath("/ws/bori2").SaveX(ctx)
 	iss := client.Issue.Create().SetTitle("retry target").SetProject(proj).SaveX(ctx)
 
 	stopped := client.Task.Create().

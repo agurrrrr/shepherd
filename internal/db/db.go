@@ -49,9 +49,24 @@ func Init() error {
 
 		client = ent.NewClient(ent.Driver(drv))
 
+		// Existing installs still carry the removed sheep.project_sheep
+		// column. Capture those links BEFORE Schema.Create, whose table
+		// rebuild drops the column, then apply them after the new columns
+		// (projects.default_provider) exist.
+		legacyLinks, err := CaptureLegacySheepLinks(context.Background(), rawDB)
+		if err != nil {
+			initErr = err
+			return
+		}
+
 		// Run auto migration
 		if err := client.Schema.Create(context.Background()); err != nil {
 			initErr = fmt.Errorf("failed to create schema: %w", err)
+			return
+		}
+
+		if _, _, err := ApplyLegacySheepLinks(context.Background(), rawDB, legacyLinks); err != nil {
+			initErr = err
 			return
 		}
 

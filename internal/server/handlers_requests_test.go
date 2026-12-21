@@ -253,7 +253,7 @@ func TestApproveStopTaskPendingCancels(t *testing.T) {
 
 	workerSh := client.Sheep.Create().SetName("양순이").SetProvider(sheep.ProviderClaude).
 		SetStatus(sheep.StatusIdle).SaveX(ctx)
-	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SetSheep(workerSh).SaveX(ctx)
+	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
 	queued := client.Task.Create().SetPrompt("duplicate in queue").SetStatus(entTask.StatusPending).
 		SetSheep(workerSh).SetProject(proj).SaveX(ctx)
 
@@ -360,9 +360,7 @@ func TestApproveExecuteIssueEnqueuesWatchedWork(t *testing.T) {
 	client := withRequestTestEnv(t)
 	app := requestsApp(t)
 
-	workerSh := client.Sheep.Create().SetName("양순이").SetProvider(sheep.ProviderClaude).
-		SetStatus(sheep.StatusIdle).SaveX(ctx)
-	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SetSheep(workerSh).SaveX(ctx)
+	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
 	iss := client.Issue.Create().SetTitle("approved work").SetStatus("todo").
 		SetProject(proj).SaveX(ctx)
 

@@ -630,29 +630,6 @@ func UpdatedAtLTE(v time.Time) predicate.Project {
 	return predicate.Project(sql.FieldLTE(FieldUpdatedAt, v))
 }
 
-// HasSheep applies the HasEdge predicate on the "sheep" edge.
-func HasSheep() predicate.Project {
-	return predicate.Project(func(s *sql.Selector) {
-		step := sqlgraph.NewStep(
-			sqlgraph.From(Table, FieldID),
-			sqlgraph.Edge(sqlgraph.O2O, false, SheepTable, SheepColumn),
-		)
-		sqlgraph.HasNeighbors(s, step)
-	})
-}
-
-// HasSheepWith applies the HasEdge predicate on the "sheep" edge with a given conditions (other predicates).
-func HasSheepWith(preds ...predicate.Sheep) predicate.Project {
-	return predicate.Project(func(s *sql.Selector) {
-		step := newSheepStep()
-		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
-			for _, p := range preds {
-				p(s)
-			}
-		})
-	})
-}
-
 // HasTasks applies the HasEdge predicate on the "tasks" edge.
 func HasTasks() predicate.Project {
 	return predicate.Project(func(s *sql.Selector) {

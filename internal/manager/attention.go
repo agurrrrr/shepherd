@@ -365,7 +365,10 @@ func attentionCircuitOpen(ctx context.Context) ([]AttentionItem, error) {
 	countQuery(AttentionCircuitOpen)
 	flocks, err := db.Client().Sheep.Query().
 		Where(sheep.ConsecutiveFailuresGTE(queue.CircuitBreakerThreshold)).
-		WithProject().
+		WithTasks(func(q *ent.TaskQuery) {
+			q.Where(entTask.StatusEQ(entTask.StatusRunning)).
+				WithProject(func(pq *ent.ProjectQuery) { pq.Select(project.FieldName) })
+		}).
 		All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("circuit_open query: %w", err)
@@ -374,8 +377,11 @@ func attentionCircuitOpen(ctx context.Context) ([]AttentionItem, error) {
 	items := make([]AttentionItem, 0, len(flocks))
 	for _, s := range flocks {
 		projectName := ""
-		if p := s.Edges.Project; p != nil {
-			projectName = p.Name
+		for _, t := range s.Edges.Tasks {
+			if t.Status == entTask.StatusRunning && t.Edges.Project != nil {
+				projectName = t.Edges.Project.Name
+				break
+			}
 		}
 		label := s.Name
 		if names.IsManager(s.Name) {

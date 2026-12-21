@@ -54,8 +54,8 @@ func newTaskFinishFixture(t *testing.T) *taskFinishFixture {
 		SetStatus(sheep.StatusWorking).SaveX(ctx)
 	b := client.Sheep.Create().SetName("겜돌이").SetProvider(sheep.ProviderClaude).
 		SetStatus(sheep.StatusWorking).SaveX(ctx)
-	tereo := client.Project.Create().SetName("tereo").SetPath("/ws/tereo").SetSheep(a).SaveX(ctx)
-	synagogue := client.Project.Create().SetName("synagogue").SetPath("/ws/synagogue").SetSheep(b).SaveX(ctx)
+	tereo := client.Project.Create().SetName("tereo").SetPath("/ws/tereo").SaveX(ctx)
+	synagogue := client.Project.Create().SetName("synagogue").SetPath("/ws/synagogue").SaveX(ctx)
 
 	mk := func(sh *ent.Sheep, p *ent.Project, status entTask.Status) int {
 		c := client.Task.Create().SetPrompt("work").SetStatus(status).

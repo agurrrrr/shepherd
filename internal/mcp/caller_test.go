@@ -90,8 +90,6 @@ func TestHandleIssueExecute_AutoWatchByCaller(t *testing.T) {
 		SetProvider(sheep.ProviderClaude).SetStatus(sheep.StatusIdle).SaveX(ctx)
 	mgrSh := client.Sheep.Create().SetName(names.ManagerName).
 		SetProvider(sheep.ProviderClaude).SetStatus(sheep.StatusIdle).SaveX(ctx)
-	p.Edges.Sheep = workerSh
-	client.Project.UpdateOneID(p.ID).SetSheepID(workerSh.ID).SaveX(ctx)
 
 	mkIssue := func(title string) *ent.Issue {
 		t.Helper()

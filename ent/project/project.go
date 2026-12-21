@@ -34,8 +34,6 @@ const (
 	FieldCreatedAt = "created_at"
 	// FieldUpdatedAt holds the string denoting the updated_at field in the database.
 	FieldUpdatedAt = "updated_at"
-	// EdgeSheep holds the string denoting the sheep edge name in mutations.
-	EdgeSheep = "sheep"
 	// EdgeTasks holds the string denoting the tasks edge name in mutations.
 	EdgeTasks = "tasks"
 	// EdgeSchedules holds the string denoting the schedules edge name in mutations.
@@ -50,13 +48,6 @@ const (
 	EdgeIssues = "issues"
 	// Table holds the table name of the project in the database.
 	Table = "projects"
-	// SheepTable is the table that holds the sheep relation/edge.
-	SheepTable = "sheep"
-	// SheepInverseTable is the table name for the Sheep entity.
-	// It exists in this package in order to avoid circular dependency with the "sheep" package.
-	SheepInverseTable = "sheep"
-	// SheepColumn is the table column denoting the sheep relation/edge.
-	SheepColumn = "project_sheep"
 	// TasksTable is the table that holds the tasks relation/edge.
 	TasksTable = "tasks"
 	// TasksInverseTable is the table name for the Task entity.
@@ -194,13 +185,6 @@ func ByUpdatedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldUpdatedAt, opts...).ToFunc()
 }
 
-// BySheepField orders the results by sheep field.
-func BySheepField(field string, opts ...sql.OrderTermOption) OrderOption {
-	return func(s *sql.Selector) {
-		sqlgraph.OrderByNeighborTerms(s, newSheepStep(), sql.OrderByField(field, opts...))
-	}
-}
-
 // ByTasksCount orders the results by tasks count.
 func ByTasksCount(opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -283,13 +267,6 @@ func ByIssues(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 	return func(s *sql.Selector) {
 		sqlgraph.OrderByNeighborTerms(s, newIssuesStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
-}
-func newSheepStep() *sqlgraph.Step {
-	return sqlgraph.NewStep(
-		sqlgraph.From(Table, FieldID),
-		sqlgraph.To(SheepInverseTable, FieldID),
-		sqlgraph.Edge(sqlgraph.O2O, false, SheepTable, SheepColumn),
-	)
 }
 func newTasksStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
