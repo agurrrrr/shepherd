@@ -41,6 +41,7 @@ shepherd/
 │   ├── agent/             # AI provider abstraction
 │   ├── assign/            # Provider/model resolution & idle sheep pick
 │   ├── browser/           # Browser automation (Rod)
+│   ├── checkpoint/        # Working-tree snapshots via hidden git refs
 │   ├── config/            # YAML configuration
 │   ├── db/                # SQLite database
 │   ├── i18n/              # Internationalization (en, ko)
@@ -52,8 +53,8 @@ shepherd/
 │   ├── scheduler/         # Cron & interval scheduling
 │   ├── server/            # HTTP server + SSE + WebUI
 │   ├── skill/             # Skill system
-│   ├── tui/               # Terminal UI
-│   └── worker/            # Sheep execution
+│   ├── worker/            # Sheep execution
+│   └── worktree/          # Per-conversation git worktrees, merge and sync
 └── web/                   # Svelte WebUI (SPA)
 ```
 
