@@ -1,12 +1,17 @@
 package server
 
 import (
+	"context"
+	"fmt"
+	"strings"
+
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/agurrrrr/shepherd/ent"
 	entsheep "github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/internal/project"
 	"github.com/agurrrrr/shepherd/internal/queue"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 // repoURLFor returns the cached repo URL for a project. If empty (e.g. a
@@ -115,6 +120,13 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 		"hidden":           p.Hidden,
 		"default_provider": p.DefaultProvider,
 		"default_model":    p.DefaultModel,
+		"parallelism":      p.Parallelism,
+	}
+	if ok, reason := worktree.Supported(c.Context(), p.Path); ok {
+		result["parallel_supported"] = true
+	} else {
+		result["parallel_supported"] = false
+		result["parallel_unsupported_reason"] = reason
 	}
 	if repoURL := repoURLFor(p); repoURL != "" {
 		result["repo_url"] = repoURL
@@ -131,8 +143,11 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 // PATCH /api/projects/:name
 //
 // Body: any of {"hidden": bool, "default_provider": "...", "default_model":
-// "..."}. An empty default_provider or default_model clears the field so the
-// project follows the global setting. At least one field must be present.
+// "...", "parallelism": int}. An empty default_provider or default_model
+// clears the field so the project follows the global setting. parallelism
+// 2 or more needs the project folder to be a git repository, and lowering it
+// to 1 needs every thread to have merged its changes. At least one field must
+// be present.
 func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 	name := paramDecoded(c, "name")
 
@@ -140,12 +155,26 @@ func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 		Hidden          *bool   `json:"hidden"`
 		DefaultProvider *string `json:"default_provider"`
 		DefaultModel    *string `json:"default_model"`
+		Parallelism     *int    `json:"parallelism"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid request body")
 	}
-	if body.Hidden == nil && body.DefaultProvider == nil && body.DefaultModel == nil {
+	if body.Hidden == nil && body.DefaultProvider == nil && body.DefaultModel == nil && body.Parallelism == nil {
 		return fail(c, fiber.StatusBadRequest, "nothing to update")
+	}
+
+	if body.Parallelism != nil {
+		p, err := project.Get(name)
+		if err != nil {
+			return fail(c, fiber.StatusNotFound, err.Error())
+		}
+		if reason := checkParallelism(p, *body.Parallelism); reason != "" {
+			return fail(c, fiber.StatusBadRequest, reason)
+		}
+		if err := project.SetParallelism(name, *body.Parallelism); err != nil {
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
 	}
 
 	if body.DefaultProvider != nil && *body.DefaultProvider != "" {
@@ -171,7 +200,37 @@ func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 		"name":             name,
 		"default_provider": p.DefaultProvider,
 		"default_model":    p.DefaultModel,
+		"parallelism":      p.Parallelism,
 	})
+}
+
+// checkParallelism validates a parallelism change on p; it returns the reason
+// to answer 400 with, or "" when the change is allowed (#18).
+func checkParallelism(p *ent.Project, parallelism int) string {
+	if parallelism < 1 || parallelism > project.MaxParallelism {
+		return fmt.Sprintf("parallelism must be between 1 and %d", project.MaxParallelism)
+	}
+	if parallelism >= 2 {
+		if ok, reason := worktree.Supported(context.Background(), p.Path); !ok {
+			return "parallelism 2 or more needs the project folder to be a git repository: " + reason
+		}
+		return ""
+	}
+	if p.Parallelism >= 2 {
+		awaiting, err := project.ThreadsAwaitingMerge(p.Name)
+		if err == nil && len(awaiting) > 0 {
+			items := make([]string, 0, len(awaiting))
+			for _, th := range awaiting {
+				title := th.Title
+				if title == "" {
+					title = string(th.Kind)
+				}
+				items = append(items, fmt.Sprintf("#%d %q", th.ID, title))
+			}
+			return "threads with unmerged changes block lowering parallelism to 1: " + strings.Join(items, ", ")
+		}
+	}
+	return ""
 }
 
 // DELETE /api/projects/:name

@@ -41,6 +41,10 @@ func (Project) Fields() []ent.Field {
 		field.Bool("hidden").
 			Default(false).
 			Comment("숨김 처리 여부 — 사이드바 목록에서 제외된다 (프로젝트 자체는 그대로 동작)"),
+		field.Int("parallelism").
+			Default(1).
+			Min(1).
+			Comment("프로젝트 병렬 작업 수. 1=모든 작업을 프로젝트 폴더에서 직렬 실행, 2 이상=모든 작업을 대화별 git worktree에서 실행하고 성공하면 프로젝트 폴더로 자동 병합"),
 		field.Time("created_at").
 			Default(time.Now).
 			Immutable(),

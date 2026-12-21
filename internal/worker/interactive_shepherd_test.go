@@ -35,10 +35,11 @@ func newWorkerTestClient(t *testing.T) *ent.Client {
 	return client
 }
 
-// selectWorkDir decides the run directory (#594). Three cases matter:
+// selectWorkDir decides the run directory (#594, #18). Four cases matter:
 // manager + WorkDir (shepherd queue task), manager without WorkDir (the wiki
 // auto-ingest callback and YouTrack import paths, which must keep failing as
-// they have for months), and an ordinary sheep (project path always wins).
+// they have for months), an ordinary sheep without WorkDir (project path),
+// and an ordinary sheep with WorkDir (a parallel project's worktree run).
 func TestSelectWorkDir(t *testing.T) {
 	const projectPath = "/home/user/code/shepherd"
 
@@ -52,13 +53,13 @@ func TestSelectWorkDir(t *testing.T) {
 		}
 	})
 
-	t.Run("ordinary sheep ignores opts.WorkDir", func(t *testing.T) {
+	t.Run("ordinary sheep with opts.WorkDir runs in it (worktree run, #18)", func(t *testing.T) {
 		got, err := selectWorkDir("양순이", true, projectPath, InteractiveOptions{WorkDir: "/tmp/workspace"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != projectPath {
-			t.Errorf("workDir = %q, want the project path %q", got, projectPath)
+		if got != "/tmp/workspace" {
+			t.Errorf("workDir = %q, want the override /tmp/workspace", got)
 		}
 	})
 

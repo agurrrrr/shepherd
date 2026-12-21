@@ -3369,6 +3369,8 @@ type ProjectMutation struct {
 	default_provider     *string
 	default_model        *string
 	hidden               *bool
+	parallelism          *int
+	addparallelism       *int
 	created_at           *time.Time
 	updated_at           *time.Time
 	clearedFields        map[string]struct{}
@@ -3847,6 +3849,62 @@ func (m *ProjectMutation) OldHidden(ctx context.Context) (v bool, err error) {
 // ResetHidden resets all changes to the "hidden" field.
 func (m *ProjectMutation) ResetHidden() {
 	m.hidden = nil
+}
+
+// SetParallelism sets the "parallelism" field.
+func (m *ProjectMutation) SetParallelism(i int) {
+	m.parallelism = &i
+	m.addparallelism = nil
+}
+
+// Parallelism returns the value of the "parallelism" field in the mutation.
+func (m *ProjectMutation) Parallelism() (r int, exists bool) {
+	v := m.parallelism
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldParallelism returns the old "parallelism" field's value of the Project entity.
+// If the Project object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProjectMutation) OldParallelism(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldParallelism is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldParallelism requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldParallelism: %w", err)
+	}
+	return oldValue.Parallelism, nil
+}
+
+// AddParallelism adds i to the "parallelism" field.
+func (m *ProjectMutation) AddParallelism(i int) {
+	if m.addparallelism != nil {
+		*m.addparallelism += i
+	} else {
+		m.addparallelism = &i
+	}
+}
+
+// AddedParallelism returns the value that was added to the "parallelism" field in this mutation.
+func (m *ProjectMutation) AddedParallelism() (r int, exists bool) {
+	v := m.addparallelism
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetParallelism resets all changes to the "parallelism" field.
+func (m *ProjectMutation) ResetParallelism() {
+	m.parallelism = nil
+	m.addparallelism = nil
 }
 
 // SetCreatedAt sets the "created_at" field.
@@ -4333,7 +4391,7 @@ func (m *ProjectMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ProjectMutation) Fields() []string {
-	fields := make([]string, 0, 10)
+	fields := make([]string, 0, 11)
 	if m.name != nil {
 		fields = append(fields, project.FieldName)
 	}
@@ -4357,6 +4415,9 @@ func (m *ProjectMutation) Fields() []string {
 	}
 	if m.hidden != nil {
 		fields = append(fields, project.FieldHidden)
+	}
+	if m.parallelism != nil {
+		fields = append(fields, project.FieldParallelism)
 	}
 	if m.created_at != nil {
 		fields = append(fields, project.FieldCreatedAt)
@@ -4388,6 +4449,8 @@ func (m *ProjectMutation) Field(name string) (ent.Value, bool) {
 		return m.DefaultModel()
 	case project.FieldHidden:
 		return m.Hidden()
+	case project.FieldParallelism:
+		return m.Parallelism()
 	case project.FieldCreatedAt:
 		return m.CreatedAt()
 	case project.FieldUpdatedAt:
@@ -4417,6 +4480,8 @@ func (m *ProjectMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldDefaultModel(ctx)
 	case project.FieldHidden:
 		return m.OldHidden(ctx)
+	case project.FieldParallelism:
+		return m.OldParallelism(ctx)
 	case project.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	case project.FieldUpdatedAt:
@@ -4486,6 +4551,13 @@ func (m *ProjectMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetHidden(v)
 		return nil
+	case project.FieldParallelism:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetParallelism(v)
+		return nil
 	case project.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -4507,13 +4579,21 @@ func (m *ProjectMutation) SetField(name string, value ent.Value) error {
 // AddedFields returns all numeric fields that were incremented/decremented during
 // this mutation.
 func (m *ProjectMutation) AddedFields() []string {
-	return nil
+	var fields []string
+	if m.addparallelism != nil {
+		fields = append(fields, project.FieldParallelism)
+	}
+	return fields
 }
 
 // AddedField returns the numeric value that was incremented/decremented on a field
 // with the given name. The second boolean return value indicates that this field
 // was not set, or was not defined in the schema.
 func (m *ProjectMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case project.FieldParallelism:
+		return m.AddedParallelism()
+	}
 	return nil, false
 }
 
@@ -4522,6 +4602,13 @@ func (m *ProjectMutation) AddedField(name string) (ent.Value, bool) {
 // type.
 func (m *ProjectMutation) AddField(name string, value ent.Value) error {
 	switch name {
+	case project.FieldParallelism:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddParallelism(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Project numeric field %s", name)
 }
@@ -4605,6 +4692,9 @@ func (m *ProjectMutation) ResetField(name string) error {
 		return nil
 	case project.FieldHidden:
 		m.ResetHidden()
+		return nil
+	case project.FieldParallelism:
+		m.ResetParallelism()
 		return nil
 	case project.FieldCreatedAt:
 		m.ResetCreatedAt()
