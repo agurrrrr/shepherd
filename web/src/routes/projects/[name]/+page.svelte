@@ -1,15 +1,23 @@
 <script>
 	import { page } from '$app/stores';
-	import { onMount, onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '$lib/api.js';
 	import { onSSE } from '$lib/sse.js';
-	import { appendLiveOutput } from '$lib/liveOutput.js';
+	import {
+		newThreadBuffers,
+		threadEntry,
+		appendThreadOutput,
+		startThreadTask,
+		finishThreadTask,
+		setThreadLines,
+		markThreadRead
+	} from '$lib/threadBuffers.js';
 	import { thinkingByProject } from '$lib/stores.js';
 	import { t } from '$lib/i18n/index.js';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
-	import OutputViewer from '$lib/components/OutputViewer.svelte';
-	import MagiStreamPanel from '$lib/components/MagiStreamPanel.svelte';
-	import SubagentStreamPanel from '$lib/components/SubagentStreamPanel.svelte';
+	import ThreadTabs from '$lib/components/ThreadTabs.svelte';
+	import ThreadPane from '$lib/components/ThreadPane.svelte';
 	import CommandInput from '$lib/components/CommandInput.svelte';
 	import Pagination from '$lib/components/Pagination.svelte';
 	import GitGraph from '$lib/components/GitGraph.svelte';
@@ -39,26 +47,39 @@
 		{ id: 'settings', label: 'Settings', icon: 'settings' }
 	];
 
-	// Live output
-	let liveOutput = $state([]);
-	// Tracks whether the last liveOutput entry is an incomplete stream chunk
-	// (no trailing newline) so the next SSE payload appends instead of splitting.
-	let liveOutputOpen = $state(false);
-	// The sheep running this project's current task (#11: assignment is per
-	// task, so the header shows whoever picked up the running task, not a
-	// project-attached sheep).
-	let runningSheepName = $state('');
-	// Whether this project has a task in the 'running' state. Drives the
-	// Working pill, Stop/Inject buttons, and the Live Output tab dot.
-	let hasRunningTask = $state(false);
-	// ID of the currently running task, displayed on the Working badge.
-	let runningTaskId = $state(null);
+	// Conversations (#21): one tab, one output buffer, one running task per
+	// thread. `threads` is the authoritative list from
+	// GET /api/projects/:name/threads; `buffers` holds the per-thread live
+	// output managed by threadBuffers.js (re-assigned after mutations because
+	// it is $state.raw).
+	let threads = $state([]);
+	let buffers = $state.raw(newThreadBuffers());
+	let activeThreadId = $state(null);
+	// Thread id requested via ?thread= that has not been applied yet (the list
+	// was not loaded when the URL was read).
+	let requestedThreadId = $state(null);
+
+	let activeThread = $derived(threads.find((t) => t.id === activeThreadId) || null);
+	// Header pill and Stop/Inject buttons follow the active conversation (#11:
+	// assignment is per task, so this is whoever picked up its running task).
+	let runningSheepName = $derived(activeThread?.running_sheep || '');
+	let runningTaskId = $derived(activeThread?.running_task_id || null);
+	let hasRunningTask = $derived(!!activeThread?.running_task_id);
+	// The Live Output tab dot: any conversation of the project is working.
+	let anyRunningTask = $derived(threads.some((t) => t.running_task_id));
+
+	let threadTabs = $derived(threads
+		.filter((t) => t.status === 'open')
+		.map((t) => ({ ...t, unread: threadEntry(buffers, t.id)?.unread || 0 })));
+	let closedThreadList = $derived(threads.filter((t) => t.status === 'closed'));
+	let activeLines = $derived(threadEntry(buffers, activeThreadId)?.lines || []);
+
 	// Sheep pool (#11): the pool decides which sheep can pick up a task, so
 	// the page watches it for the "no sheep for this provider" banner.
 	let sheepList = $state([]);
 	// Tab list for the shared PageTabs bar (#621). The Live Output tab carries
-	// the pulsing dot while this project has a running task.
-	let pageTabs = $derived(PROJECT_TABS.map((tab) => ({ ...tab, live: tab.id === 'output' && hasRunningTask })));
+	// the pulsing dot while any conversation has a running task.
+	let pageTabs = $derived(PROJECT_TABS.map((tab) => ({ ...tab, live: tab.id === 'output' && anyRunningTask })));
 	// Global OpenCode "thinking" default; per-project override lives in
 	// $thinkingByProject and wins when the user has explicitly toggled.
 	let opencodeThinkingDefault = $state(false);
@@ -107,13 +128,6 @@
 	// Thinking toggle applies only to the CLI-harness providers, not embedded.
 	let providerHasThinking = $derived(
 		effectiveProvider === 'opencode' || effectiveProvider === 'pi'
-	);
-
-	// Detect subagent demux lines: any [SUB:… prefix → SubagentStreamPanel.
-	// Mirrors tasks/[id]/+page.svelte; project Live Output used to skip this
-	// and render raw prefixes through OutputViewer (#7575 wall-of-text).
-	let hasSubagentOutput = $derived(
-		liveOutput.some((line) => /^\[SUB:/.test(line ?? ''))
 	);
 
 	// Provider 사용유무 (설정에서 끄면 선택지에서 숨김). 기본 모두 켜짐.
@@ -198,6 +212,8 @@
 	let taskLimit = 10;
 	let tasksLoaded = $state(false);
 	let taskSearchQuery = $state('');
+	// #21: filter the history to one conversation.
+	let threadFilter = $state('');
 
 	// Documents
 	let docs = $state([]);
@@ -240,23 +256,24 @@
 			projectName = newName;
 			if (typeof window !== 'undefined') {
 				const requestedTab = $page.url.searchParams.get('tab');
-				resetAndLoad(requestedTab);
+				const requestedThread = Number($page.url.searchParams.get('thread')) || null;
+				resetAndLoad(requestedTab, requestedThread);
 			}
 		}
 	});
 
-	function resetAndLoad(initialTab = null) {
+	function resetAndLoad(initialTab = null, initialThread = null) {
 		project = null;
 		loading = true;
-		liveOutput = [];
-		liveOutputOpen = false;
-		hasRunningTask = false;
-		runningTaskId = null;
-		runningSheepName = '';
+		threads = [];
+		buffers = newThreadBuffers();
+		activeThreadId = null;
+		requestedThreadId = initialThread;
 		sheepList = [];
 		tasks = [];
 		tasksLoaded = false;
 		taskPage = 1;
+		threadFilter = '';
 		filesKey++; // force FileBrowser remount
 		gitLoaded = false;
 		projectSchedules = [];
@@ -287,77 +304,76 @@
 			/* ignore */
 		}
 
-		// SSE: live output (5000줄 버퍼). The server-side LineCoalescer
-		// already emits complete lines (task #7209), so appendLiveOutput
-		// is now a thin wrapper that pushes lines.
+		// SSE: live output, one buffer per conversation (#21). Events carry
+		// thread_id (#17); lines without it (shepherd tasks) are not project
+		// output and are skipped.
 		unsubs.push(onSSE('output', (data) => {
-			if (data.project_name === projectName) {
-				const state = { open: liveOutputOpen };
-				liveOutput = appendLiveOutput(liveOutput, data.text, state, 5000);
-				liveOutputOpen = state.open;
+			if (data.project_name !== projectName) return;
+			if (appendThreadOutput(buffers, data.thread_id, data.text, data.thread_id === activeThreadId)) {
+				buffers = { ...buffers };
 			}
 		}));
 
 		// SSE: sheep renamed (#638) — the header pill keys on the running
-		// sheep's name, so patch it when the running sheep is the renamed one.
+		// sheep's name, so patch the threads when the renamed one runs them.
 		unsubs.push(onSSE('sheep_renamed', (data) => {
-			if (data?.new_name && (data.new_name === runningSheepName || data.old_name === runningSheepName)) {
-				runningSheepName = data.new_name;
-			}
+			if (!data?.new_name) return;
+			threads = threads.map((t) =>
+				data.new_name === t.running_sheep || data.old_name === t.running_sheep
+					? { ...t, running_sheep: data.new_name }
+					: t
+			);
 		}));
 
 		// SSE reconnect: events broadcast while disconnected are lost, so refetch
-		// the authoritative running task (otherwise a finished task can leave the
-		// UI stuck on "working" with the Stop button showing).
-		unsubs.push(onSSE('reconnect', () => refreshRunningTask()));
+		// the thread list and refill every running conversation's output
+		// (otherwise a finished task can leave the UI stuck on "working").
+		unsubs.push(onSSE('reconnect', () => loadThreads({ refillRunning: true })));
 
 		// Mobile browsers suspend EventSource when backgrounded and may not fire
 		// onerror, so the reconnect event can be missed too. Re-sync whenever the
 		// tab becomes visible again as a safety net.
 		if (typeof document !== 'undefined') {
-			const onVisible = () => { if (document.visibilityState === 'visible') refreshRunningTask(); };
+			const onVisible = () => { if (document.visibilityState === 'visible') loadThreads(); };
 			document.addEventListener('visibilitychange', onVisible);
 			unsubs.push(() => document.removeEventListener('visibilitychange', onVisible));
 		}
 
-		// SSE: task events -> refresh history. task_start/complete/fail/stop
-		// carry sheep_name, which is who runs the project's task now (#11).
+		// SSE: task events -> per-thread buffers and history refresh. The thread
+		// list is the authority on who runs what, so refetch it on every change.
 		unsubs.push(onSSE('task_complete', (data) => {
-			if (data.project_name === projectName) {
-				hasRunningTask = false;
-				runningTaskId = null;
-				runningSheepName = '';
-				if (tasksLoaded) loadTasks();
-			}
+			if (data.project_name !== projectName) return;
+			if (finishThreadTask(buffers, data)) buffers = { ...buffers };
+			loadThreads();
+			if (tasksLoaded) loadTasks();
 		}));
 		unsubs.push(onSSE('task_fail', (data) => {
-			if (data.project_name === projectName) {
-				hasRunningTask = false;
-				runningTaskId = null;
-				runningSheepName = '';
-				if (tasksLoaded) loadTasks();
-			}
+			if (data.project_name !== projectName) return;
+			if (finishThreadTask(buffers, data)) buffers = { ...buffers };
+			loadThreads();
+			if (tasksLoaded) loadTasks();
 		}));
 		unsubs.push(onSSE('task_stop', (data) => {
-			if (data.project_name === projectName) {
-				if (data.task_id === runningTaskId) {
-					hasRunningTask = false;
-					runningTaskId = null;
-					runningSheepName = '';
-				}
-				if (tasksLoaded) loadTasks();
-			}
+			if (data.project_name !== projectName) return;
+			if (finishThreadTask(buffers, data)) buffers = { ...buffers };
+			loadThreads();
+			if (tasksLoaded) loadTasks();
 		}));
 		unsubs.push(onSSE('task_start', (data) => {
-			if (data.project_name === projectName) {
-				// 새 작업 시작: 이전 출력 정리 후 프롬프트 표시
-				liveOutput = [`▶ ${data.prompt}`, ''];
-				liveOutputOpen = false;
-				hasRunningTask = true;
-				runningTaskId = data.task_id;
-				runningSheepName = data.sheep_name || '';
-				if (tasksLoaded) loadTasks();
-			}
+			if (data.project_name !== projectName) return;
+			// Restart only this conversation's buffer with the prompt line.
+			if (startThreadTask(buffers, data)) buffers = { ...buffers };
+			loadThreads();
+			if (tasksLoaded) loadTasks();
+		}));
+
+		// SSE: conversation created or changed — including from other browser
+		// windows. The list refetch keeps tabs, titles and merge badges fresh.
+		unsubs.push(onSSE('thread_created', (data) => {
+			if (data.project_name === projectName) loadThreads();
+		}));
+		unsubs.push(onSSE('thread_updated', (data) => {
+			if (data.project_name === projectName) loadThreads();
 		}));
 	});
 
@@ -397,39 +413,72 @@
 			project = res.data;
 			migrateBrowserModelChoice();
 
-			await loadLatestOutput();
-			await refreshRunningTask();
+			await loadThreads({ refillRunning: true });
 		}
 		loading = false;
 	}
 
-	// Authoritative check for the task currently running for this project and
-	// the sheep that picked it up. Drives the header pill, Stop/Inject buttons,
-	// and the Live Output tab dot. Also used as the resync after a missed-events
-	// window (SSE reconnect or tab refocus): cheap and idempotent.
-	async function refreshRunningTask() {
+	// The thread list is the authority on each conversation's running task and
+	// sheep, its pending count and merge state. Also the resync after a
+	// missed-events window (SSE reconnect or tab refocus). With
+	// `refillRunning`, every conversation with a running task gets its output
+	// re-read from GET /api/tasks/:id so a reload or reconnect refills the
+	// live buffer.
+	async function loadThreads({ refillRunning = false } = {}) {
 		if (!projectName) return;
-		const res = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}&status=running&limit=1`);
-		hasRunningTask = (res?.data?.length || 0) > 0;
-		runningTaskId = hasRunningTask ? res.data[0].id : null;
-		runningSheepName = hasRunningTask ? (res.data[0].sheep || '') : '';
+		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/threads`);
+		if (!res?.data) return;
+		threads = res.data;
+
+		if (requestedThreadId && threads.some((t) => t.id === requestedThreadId && t.status === 'open')) {
+			activeThreadId = requestedThreadId;
+		}
+		requestedThreadId = null;
+		if (!activeThreadId || !threads.some((t) => t.id === activeThreadId && t.status === 'open')) {
+			const fallback = threads.find((t) => t.status === 'open' && t.kind === 'default')
+				|| threads.find((t) => t.status === 'open');
+			activeThreadId = fallback ? fallback.id : null;
+		}
+		markThreadRead(buffers, activeThreadId);
+		buffers = { ...buffers };
+		syncUrl();
+
+		if (refillRunning) {
+			for (const t of threads) {
+				if (t.running_task_id) await refillThreadOutput(t.id, t.running_task_id);
+			}
+		}
+		await ensureThreadOutput(activeThreadId);
 	}
 
-	async function loadLatestOutput() {
-		// Prefer the in-flight task. created_at DESC would pick a later
-		// pending item and hide the running live buffer (#8165/#8166).
-		const running = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}&status=running&limit=1`);
-		let id = running?.data?.[0]?.id;
-		if (!id) {
-			const res = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}&limit=1`);
-			id = res?.data?.[0]?.id;
+	// Fill a conversation's buffer when it has none: the running task's stored
+	// output, else the last task of that conversation.
+	async function ensureThreadOutput(threadId) {
+		if (!threadId) return;
+		const entry = threadEntry(buffers, threadId);
+		if (entry && entry.lines.length > 0) return;
+		const t = threads.find((x) => x.id === threadId);
+		if (t?.running_task_id) {
+			await refillThreadOutput(threadId, t.running_task_id);
+			return;
 		}
+		// created_at DESC would pick a later pending item and hide the running
+		// live buffer, so the running task is preferred when there is one.
+		const res = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}&thread=${threadId}&limit=1`);
+		const id = res?.data?.[0]?.id;
 		if (!id) return;
 		const taskRes = await apiGet(`/api/tasks/${id}`);
-		if (taskRes?.data?.output) {
-			liveOutput = taskRes.data.output;
-			// Historical lines are complete entries; do not treat last as open.
-			liveOutputOpen = false;
+		if (taskRes?.data?.output?.length) {
+			setThreadLines(buffers, threadId, taskRes.data.output);
+			buffers = { ...buffers };
+		}
+	}
+
+	async function refillThreadOutput(threadId, taskId) {
+		const taskRes = await apiGet(`/api/tasks/${taskId}`);
+		if (taskRes?.data?.output?.length) {
+			setThreadLines(buffers, threadId, taskRes.data.output);
+			buffers = { ...buffers };
 		}
 	}
 
@@ -439,6 +488,7 @@
 		params.set('page', taskPage);
 		params.set('limit', taskLimit);
 		if (taskSearchQuery.trim()) params.set('q', taskSearchQuery.trim());
+		if (threadFilter) params.set('thread', String(threadFilter));
 		const res = await apiGet(`/api/tasks?${params}`);
 		if (res) {
 			tasks = res.data || [];
@@ -535,6 +585,104 @@
 		if (tab === 'wiki' && !wikiLoaded) {
 			loadWikiPages();
 		}
+		syncUrl();
+	}
+
+	// Keep the active section tab and conversation in the URL (#622 pattern:
+	// copy the current query and touch only our keys), so a refresh or a shared
+	// link opens the same view.
+	function syncUrl() {
+		if (typeof window === 'undefined' || !projectName) return;
+		const qs = new URLSearchParams($page.url.searchParams);
+		if (activeTab === 'output') qs.delete('tab');
+		else qs.set('tab', activeTab);
+		if (activeThreadId) qs.set('thread', String(activeThreadId));
+		else qs.delete('thread');
+		const query = qs.toString();
+		goto(query ? `${$page.url.pathname}?${query}` : $page.url.pathname, {
+			replaceState: true,
+			noScroll: true,
+			keepFocus: true
+		});
+	}
+
+	// Follow URL changes made elsewhere (the Issues tab's conversation link):
+	// a query-only navigation on this route does not re-trigger the param
+	// effect above. Only the URL is a dependency — the current view is read
+	// untracked, so switching tabs or conversations does not re-run this with
+	// the pre-navigation URL and bounce the selection back.
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const search = $page.url.search;
+		untrack(() => {
+			const params = new URLSearchParams(search);
+			const tab = params.get('tab') || 'output';
+			if (VALID_TABS.includes(tab) && tab !== activeTab) switchTab(tab);
+			const thread = Number(params.get('thread')) || null;
+			if (thread && thread !== activeThreadId && threads.some((t) => t.id === thread && t.status === 'open')) {
+				selectThread(thread);
+			}
+		});
+	});
+
+	// Conversation actions (#21). The mutators return an error string or null;
+	// ThreadTabs shows it under the tab row.
+	async function selectThread(id) {
+		if (activeThreadId === id) return;
+		activeThreadId = id;
+		markThreadRead(buffers, id);
+		buffers = { ...buffers };
+		syncUrl();
+		await ensureThreadOutput(id);
+	}
+
+	async function createThread() {
+		const res = await apiPost(`/api/projects/${encodeURIComponent(projectName)}/threads`, {});
+		if (!res?.success || !res.data) return res?.message || 'Failed to create conversation';
+		await loadThreads();
+		await selectThread(res.data.id);
+		return null;
+	}
+
+	async function renameThread(id, title) {
+		const res = await apiPatch(`/api/threads/${id}`, { title });
+		if (!res?.success) return res?.message || 'Failed to rename conversation';
+		await loadThreads();
+		return null;
+	}
+
+	async function closeThread(id) {
+		const res = await apiPatch(`/api/threads/${id}`, { status: 'closed' });
+		if (!res?.success) return res?.message || 'Failed to close conversation';
+		await loadThreads();
+		return null;
+	}
+
+	async function reopenThread(id) {
+		const res = await apiPatch(`/api/threads/${id}`, { status: 'open' });
+		if (!res?.success) return res?.message || 'Failed to reopen conversation';
+		await loadThreads();
+		await selectThread(id);
+		return null;
+	}
+
+	function threadLabelText(th) {
+		if (th.title) return th.title;
+		if (th.kind === 'default') return $t('threads.defaultTitle');
+		if (th.kind === 'issue') return $t('threads.issueTitle', { id: th.issue_id });
+		return $t('threads.untitled');
+	}
+
+	function threadTitle(threadId) {
+		const th = threads.find((x) => x.id === threadId);
+		if (!th) return threadId ? `#${threadId}` : '';
+		return threadLabelText(th);
+	}
+
+	function onThreadFilterChange(e) {
+		threadFilter = e.target.value ? Number(e.target.value) : '';
+		taskPage = 1;
+		loadTasks();
 	}
 
 	// Wiki functions
@@ -833,19 +981,20 @@
 
 		<!-- Content area -->
 		<div class="content-area" class:has-input={activeTab === 'output'}>
-			<!-- Live Output tab -->
+			<!-- Live Output tab: one tab (and buffer) per conversation (#21) -->
 			{#if activeTab === 'output'}
-				<div class="output-fill">
-					{#if effectiveProvider === 'magi'}
-						<MagiStreamPanel lines={liveOutput} maxHeight="none" />
-					{:else if hasSubagentOutput}
-						<!-- Same routing as tasks/[id]: [SUB:] → demux panel.
-						     Without this, OutputViewer treats every prefixed
-						     🔧/💭 line as plain text → markdown wall (#7575). -->
-						<SubagentStreamPanel lines={liveOutput} maxHeight="none" />
-					{:else}
-						<OutputViewer lines={liveOutput} maxHeight="none" />
-					{/if}
+				<ThreadTabs
+					threads={threadTabs}
+					closedThreads={closedThreadList}
+					activeId={activeThreadId}
+					onChange={selectThread}
+					onCreate={createThread}
+					onRename={renameThread}
+					onClose={closeThread}
+					onReopen={reopenThread}
+				/>
+				<div class="output-fill" role="tabpanel" id="thread-panel" aria-labelledby={activeThreadId ? `threadtab-${activeThreadId}` : undefined}>
+					<ThreadPane lines={activeLines} magi={effectiveProvider === 'magi'} />
 				</div>
 			{/if}
 
@@ -860,6 +1009,17 @@
 							bind:value={taskSearchQuery}
 							onkeydown={onTaskSearch}
 						/>
+						<select
+							class="input task-thread-filter"
+							value={threadFilter}
+							onchange={onThreadFilterChange}
+							aria-label={$t('history.threadFilter')}
+						>
+							<option value="">{$t('history.allThreads')}</option>
+							{#each threads as th (th.id)}
+								<option value={th.id}>{threadLabelText(th)}{th.status === 'closed' ? ` · ${$t('threads.status.closed')}` : ''}</option>
+							{/each}
+						</select>
 					</div>
 					{#if !tasksLoaded}
 						<p class="text-muted">Loading tasks...</p>
@@ -874,6 +1034,7 @@
 										<span class="task-id mono num">#{t.id}</span>
 										<span class="task-status"><StatusBadge status={t.status} /></span>
 										<span class="task-prompt-text">{truncate(t.prompt, 120)}</span>
+										<span class="task-thread-cell" title={threadTitle(t.thread_id)}>{threadTitle(t.thread_id)}</span>
 										<span class="task-duration mono num" title="Execution time">
 											{#if t.duration_sec > 0}
 												{@const dur = t.duration_sec}
@@ -1187,9 +1348,11 @@
 				{/if}
 				<CommandInput
 					projectName={project.name}
+					threadId={activeThreadId}
 					runningSheepName={runningSheepName}
 					isWorking={hasRunningTask}
 					thinking={providerHasThinking ? thinkingChecked : null}
+					onSubmitted={() => loadThreads()}
 				/>
 			</div>
 		{/if}
@@ -1460,6 +1623,10 @@
 	.task-search {
 		flex-shrink: 0;
 		padding: 2px 0 12px;
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		flex-wrap: wrap;
 	}
 
 	.task-search-input {
@@ -1468,6 +1635,14 @@
 		font-size: var(--fs-sm);
 		padding-top: 7px;
 		padding-bottom: 7px;
+	}
+
+	.task-thread-filter {
+		font-size: var(--fs-sm);
+		padding-top: 7px;
+		padding-bottom: 7px;
+		max-width: 220px;
+		min-width: 140px;
 	}
 
 	.history-fill {
@@ -1511,9 +1686,17 @@
 
 	.task-row {
 		display: grid;
-		grid-template-columns: 52px 100px minmax(0, 1fr) 62px 88px 150px 96px;
+		grid-template-columns: 52px 100px minmax(0, 1fr) 120px 62px 88px 150px 96px;
 		align-items: center;
 		gap: 12px;
+	}
+
+	.task-thread-cell {
+		font-size: var(--fs-2xs);
+		color: var(--text-tertiary);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.task-id {
@@ -1721,7 +1904,7 @@
 
 	@media (max-width: 1200px) {
 		.task-row {
-			grid-template-columns: 52px 100px minmax(0, 1fr) 62px 88px 96px;
+			grid-template-columns: 52px 100px minmax(0, 1fr) 110px 62px 88px 96px;
 		}
 
 		.task-model-cell {
@@ -1791,7 +1974,8 @@
 
 		.task-duration,
 		.task-tokens,
-		.task-model-cell {
+		.task-model-cell,
+		.task-thread-cell {
 			display: none;
 		}
 

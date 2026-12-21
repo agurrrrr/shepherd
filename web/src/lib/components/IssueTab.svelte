@@ -139,7 +139,23 @@
 		loadIssues();
 	}
 
-	onMount(() => loadIssues());
+	onMount(() => {
+		loadIssues();
+		loadIssueThreads();
+	});
+
+	// #21: map issue id → its conversation thread so each issue card can link
+	// to the project screen's conversation tab for that issue.
+	let threadByIssue = $state<Record<number, number>>({});
+	async function loadIssueThreads() {
+		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/threads`);
+		if (!res?.success || !res.data) return;
+		const map: Record<number, number> = {};
+		for (const th of res.data) {
+			if (th.kind === 'issue' && th.issue_id && th.status === 'open') map[th.issue_id] = th.id;
+		}
+		threadByIssue = map;
+	}
 
 	import { onMount } from 'svelte';
 </script>
@@ -269,6 +285,18 @@
 				</div>
 				<div class="issue-card-footer">
 					<span class="issue-type-label">{enumLabel($t, 'issue.type', issue.type)}</span>
+					{#if threadByIssue[issue.id]}
+						<a
+							class="thread-link"
+							href="/projects/{projectName}?thread={threadByIssue[issue.id]}"
+							onclick={(e) => e.stopPropagation()}
+							title={$t('issues.openThread')}
+							aria-label={$t('issues.openThread')}
+						>
+							<Icon name="message-square" size={12} />
+							{$t('issues.openThread')}
+						</a>
+					{/if}
 					{#if issue.parent_id}
 						<span class="parent-tag">↳ {$t('issue.parentTag', { id: issue.parent_id })}</span>
 					{/if}
@@ -430,6 +458,18 @@
 		padding-left: 36px;
 		font-size: var(--fs-2xs);
 		color: var(--text-tertiary);
+	}
+
+	.thread-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		color: var(--highlight);
+		text-decoration: none;
+	}
+
+	.thread-link:hover {
+		text-decoration: underline;
 	}
 
 	.status-badge {
