@@ -528,6 +528,7 @@ func Run(ctx context.Context, opts ExecuteOptions) (*ExecuteResult, error) {
 	// frees its slot.
 	client.SetSemaphore(opts.Semaphore)
 	toolRegistry := NewToolRegistry(opts.ProjectPath, opts.SheepName, opts.MCPDefs, opts.MCPDispatch)
+	toolRegistry.SetTaskEnv(opts.TaskEnv)
 
 	// Wire the subagent spawner into the internal ToolRegistry. Without this,
 	// the tool definition (from opts.Tools) is visible to the model but

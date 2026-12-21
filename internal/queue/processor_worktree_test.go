@@ -104,7 +104,7 @@ func installWorktreeExecutors(t *testing.T, hold bool) *worktreeFake {
 	}
 	run := func(ctx context.Context, provider, sheepName, projectPath string, opts worker.InteractiveOptions) (*worker.ExecuteResult, error) {
 		f.mu.Lock()
-		f.runs = append(f.runs, fakeRun{Provider: provider, Sheep: sheepName, Path: projectPath, Model: opts.Model})
+		f.runs = append(f.runs, fakeRun{Provider: provider, Sheep: sheepName, Path: projectPath, Model: opts.Model, Slot: opts.Slot, Worktree: opts.Worktree})
 		act := f.acts[opts.TaskID]
 		fail := f.fails[opts.TaskID]
 		f.mu.Unlock()

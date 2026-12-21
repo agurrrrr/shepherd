@@ -57,8 +57,13 @@ func TestAgentCLIStaleSessionMessages(t *testing.T) {
 }
 
 func TestCodexArgs(t *testing.T) {
-	got := strings.Join(codexArgs("/r", "sid", "gpt-x", 7), " ")
-	for _, want := range []string{"exec --json", "-C /r", `env.SHEPHERD_TASK_ID="7"`, "--model gpt-x", "resume sid -"} {
+	opts := InteractiveOptions{TaskID: 7, Slot: 1, ThreadID: 3, ProjectDir: "/proj", Worktree: "/wt", Model: "gpt-x"}
+	got := strings.Join(codexArgs("/r", "sid", opts), " ")
+	for _, want := range []string{
+		"exec --json", "-C /r", `env.SHEPHERD_TASK_ID="7"`, `env.SHEPHERD_SLOT="1"`,
+		`env.SHEPHERD_THREAD_ID="3"`, `env.SHEPHERD_PROJECT_DIR="/proj"`, `env.SHEPHERD_WORKTREE="/wt"`,
+		"--model gpt-x", "resume sid -",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("args %q do not contain %q", got, want)
 		}

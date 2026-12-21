@@ -62,3 +62,29 @@ func TestSetCleanEnvFallsBackToWd(t *testing.T) {
 		t.Errorf("PWD = %q, want current working dir %q", pwd, wd)
 	}
 }
+
+func TestShepherdTaskEnv(t *testing.T) {
+	got := ShepherdTaskEnv(7, 1, 3, "/proj", "/wt")
+	want := [][2]string{
+		{"SHEPHERD_SLOT", "1"},
+		{"SHEPHERD_TASK_ID", "7"},
+		{"SHEPHERD_THREAD_ID", "3"},
+		{"SHEPHERD_PROJECT_DIR", "/proj"},
+		{"SHEPHERD_WORKTREE", "/wt"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("pairs = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("pair %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+
+	// Unknown values are omitted; the slot is always present.
+	got = ShepherdTaskEnv(0, 0, 0, "", "")
+	want = [][2]string{{"SHEPHERD_SLOT", "0"}}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Errorf("minimal pairs = %v, want %v", got, want)
+	}
+}

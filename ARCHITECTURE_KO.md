@@ -287,6 +287,20 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 - **동시성**: `Ensure`, `List`, `Remove`, `Merge`, `Sync`는 저장소 공통 git 디렉터리(`git rev-parse --git-common-dir`) 기준으로 프로세스 안에서 직렬화하며, `checkpoint.Take`·`checkpoint.Transplant`와 같은 잠금을 공유합니다. git 호출은 체크포인트와 같은 `LC_ALL=C` 환경에서 실행합니다.
 - **알려진 한계**: 적용 전에 `git apply --check`를 실행하므로 충돌이나 패치 검사 실패는 양쪽 폴더를 바꾸지 않습니다. `git apply` 중 I/O 실패나 적용 후 스냅샷·기준점 ref 갱신 실패는 되돌리지 않으므로 대상 폴더가 일부만 적용되거나 기준점이 낡은 채 남을 수 있습니다. 잠금은 프로세스 안에서만 유효하므로 외부 프로세스가 같은 작업 트리를 동시에 고치는 것은 막지 못합니다. 서브모듈, 심볼릭 링크, 바이너리 파일, 큰 트리, 커밋 없는 저장소 병합은 측정하지 않았습니다(`docs/parallel-worktrees.md` 참고).
 
+## 작업 환경 변수
+
+실행은 자식이 띄우는 프로세스에 자기 신원을 넘긴다(#25). `envutil.ShepherdTaskEnv`가 변수 목록의 단일 출처이고, 프로바이더 자식 프로세스(`worker.applyTaskEnv`), `shepherd mcp` stdio 자식 설정(`GetMCPConfigJSON`, `codexArgs`), embedded 셸 도구(`ExecuteOptions.TaskEnv`), worktree 준비 run 단계(`worktree.SetupOptions`)가 같은 세트를 나른다:
+
+| 변수 | 값 | 생략되는 경우 |
+|---|---|---|
+| `SHEPHERD_SLOT` | 작업의 프로젝트 슬롯 번호 | 항상 존재 — 한 번에 하나만 실행하는 프로젝트는 `0` |
+| `SHEPHERD_TASK_ID` | 큐 작업 번호 | 실행이 큐 작업에 속하지 않을 때 |
+| `SHEPHERD_THREAD_ID` | 대화(thread) 번호 | 작업에 스레드가 없을 때 |
+| `SHEPHERD_PROJECT_DIR` | 원래 프로젝트 폴더 | 실행에 프로젝트가 없을 때 |
+| `SHEPHERD_WORKTREE` | 실행의 worktree 폴더 | worktree에서 실행 중이 아닐 때 |
+
+슬롯은 디스패처의 `slotAllocator`(`internal/queue`)가 준다: `executeTask`가 프로젝트에서 실행 중인 다른 작업이 쓰지 않는 가장 작은 번호를 잡오고, 실행이 끝나면 놓는다. 같은 tick에 디스패치되는 두 작업은 서로 다른 번호를 받고, 끝난 번호는 다음 작업에 재사용된다. 맵은 메모리 전용이다 — 데몬 재시작 때 `RecoverStuckTasks`가 실행 중이던 작업을 모두 실패 처리하므로, 새로 비어 있는 맵이 빈 실행 집합과 맞는다. 병렬 수 2 이상인 프로젝트의 작업에는 시스템 프롬프트에 포트·DB 이름에 `SHEPHERD_SLOT`을 더하라는 짧은 안내(`parallelRunSection`)가 들어가고, 병렬 수 1인 프로젝트의 프롬프트는 변경 전과 같다.
+
 ## 엔티티 관계
 
 ```

@@ -191,7 +191,7 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 // folder is not a git repository anymore, it announces the fallback in the
 // task output and reports fallback=true with the project folder; the caller
 // must then run like parallelism 1 with no merge and no dirty check.
-func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, taskID int, emit func(string), stop <-chan struct{}, withMarkers bool) (string, bool, error) {
+func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, taskID, slot int, emit func(string), stop <-chan struct{}, withMarkers bool) (string, bool, error) {
 	if ok, reason := worktree.Supported(ctx, project.Path); !ok {
 		// The project was a git repository when parallelism was set but its
 		// folder changed: run in the project folder like parallelism 1.
@@ -220,7 +220,7 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 		if err != nil {
 			return "", false, fmt.Errorf("ensure worktree: %w", err)
 		}
-		if err := runWorktreeSetup(ctx, project, wt, taskID, emit, stop); err != nil {
+		if err := runWorktreeSetup(ctx, project, wt, taskID, slot, threadID, emit, stop); err != nil {
 			return "", false, err
 		}
 		return wt.WorkDir, false, nil
@@ -238,7 +238,7 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 			emit(fmt.Sprintf("🌳 worktree updated with conflict markers in %d file(s): %s\n",
 				len(res.Conflicts), strings.Join(res.Conflicts, ", ")))
 		}
-		if err := runWorktreeSetup(ctx, project, wt, taskID, emit, stop); err != nil {
+		if err := runWorktreeSetup(ctx, project, wt, taskID, slot, threadID, emit, stop); err != nil {
 			return "", false, err
 		}
 		return wt.WorkDir, false, nil
@@ -256,7 +256,7 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 		}
 		return "", false, errWorktreeConflict
 	}
-	if err := runWorktreeSetup(ctx, project, wt, taskID, emit, stop); err != nil {
+	if err := runWorktreeSetup(ctx, project, wt, taskID, slot, threadID, emit, stop); err != nil {
 		return "", false, err
 	}
 	return wt.WorkDir, false, nil
@@ -264,7 +264,7 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 
 // runWorktreeSetup executes the project's worktree_setup steps in wt when the
 // worktree has not completed them for the current step list (#23).
-func runWorktreeSetup(ctx context.Context, project *ent.Project, wt worktree.Worktree, taskID int, emit func(string), stop <-chan struct{}) error {
+func runWorktreeSetup(ctx context.Context, project *ent.Project, wt worktree.Worktree, taskID, slot, threadID int, emit func(string), stop <-chan struct{}) error {
 	if len(project.WorktreeSetup) == 0 {
 		return nil
 	}
@@ -273,6 +273,8 @@ func runWorktreeSetup(ctx context.Context, project *ent.Project, wt worktree.Wor
 		WorkDir:    wt.WorkDir,
 		Steps:      project.WorktreeSetup,
 		TaskID:     taskID,
+		Slot:       slot,
+		ThreadID:   threadID,
 		Emit:       emit,
 		Stop:       stop,
 	})
@@ -347,6 +349,7 @@ func RerunThreadSetup(ctx context.Context, threadID int) ([]string, error) {
 		ProjectDir: p.Path,
 		WorkDir:    wt.WorkDir,
 		Steps:      p.WorktreeSetup,
+		ThreadID:   threadID,
 		Emit:       emit,
 		Force:      true,
 	})
@@ -371,7 +374,7 @@ type worktreeRun struct {
 // thread, or a folder that is no longer a git repository (with a line in the
 // task output). errWorktreeConflict means the thread went to conflict state
 // and the run must not start.
-func beginWorktreeRun(ctx context.Context, taskID int, emit func(string), stop <-chan struct{}) (*worktreeRun, error) {
+func beginWorktreeRun(ctx context.Context, taskID, slot int, emit func(string), stop <-chan struct{}) (*worktreeRun, error) {
 	t, err := db.Client().Task.Query().
 		Where(enttask.ID(taskID)).
 		WithProject().
@@ -384,7 +387,7 @@ func beginWorktreeRun(ctx context.Context, taskID int, emit func(string), stop <
 	if proj == nil || proj.Parallelism < 2 || t.Edges.Thread == nil {
 		return nil, nil
 	}
-	dir, fallback, err := prepareWorktreeRun(ctx, proj, t.Edges.Thread.ID, taskID, emit, stop, isMergeResolutionTask(t))
+	dir, fallback, err := prepareWorktreeRun(ctx, proj, t.Edges.Thread.ID, taskID, slot, emit, stop, isMergeResolutionTask(t))
 	if err != nil {
 		return nil, err
 	}

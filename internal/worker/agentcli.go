@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -41,7 +40,7 @@ func executeWithCodex(ctx context.Context, sheepName, projectPath, sessionID, pr
 		name:      "codex",
 		loginHint: "run `codex login` on the daemon host",
 		binary:    config.GetCodexBinary(),
-		args:      codexArgs(projectPath, sessionID, opts.Model, opts.TaskID),
+		args:      codexArgs(projectPath, sessionID, opts),
 		stdin:     buildPromptWithContextUsing(sheepName, prompt, "custom_prompt_codex", opts.TaskID),
 		workDir:   projectPath,
 		collector: agentstream.NewCodex(sessionID != ""),
@@ -50,8 +49,9 @@ func executeWithCodex(ctx context.Context, sheepName, projectPath, sessionID, pr
 
 // codexArgs builds the codex command line. The shepherd MCP server is passed
 // with -c, so nothing has to be registered in ~/.codex/config.toml. Codex does
-// not hand its own environment to MCP servers, so the task id goes in as well.
-func codexArgs(projectPath, sessionID, model string, taskID int) []string {
+// not hand its own environment to MCP servers, so the run's identity (#597,
+// #25) goes in as well.
+func codexArgs(projectPath, sessionID string, opts InteractiveOptions) []string {
 	args := []string{
 		"exec", "--json",
 		"--skip-git-repo-check",
@@ -61,10 +61,12 @@ func codexArgs(projectPath, sessionID, model string, taskID int) []string {
 		"-c", `mcp_servers.shepherd.args=["mcp"]`,
 		"-c", "mcp_servers.shepherd.tool_timeout_sec=600",
 	}
-	if taskID > 0 {
-		args = append(args, "-c", fmt.Sprintf("mcp_servers.shepherd.env.SHEPHERD_TASK_ID=%q", strconv.Itoa(taskID)))
+	if opts.TaskID > 0 {
+		for _, pair := range TaskEnvPairs(opts) {
+			args = append(args, "-c", fmt.Sprintf("mcp_servers.shepherd.env.%s=%q", pair[0], pair[1]))
+		}
 	}
-	args = append(args, cliModelArgs("--model", model, "model_codex")...)
+	args = append(args, cliModelArgs("--model", opts.Model, "model_codex")...)
 	if sessionID != "" {
 		args = append(args, "resume", sessionID)
 	}
@@ -137,7 +139,7 @@ func runAgentCLI(ctx context.Context, sheepName string, opts InteractiveOptions,
 	cmd.Dir = run.workDir
 	cmd.Stdin = strings.NewReader(run.stdin)
 	envutil.SetCleanEnv(cmd)
-	applyTaskIDEnv(cmd, opts.TaskID)
+	applyTaskEnv(cmd, opts)
 
 	// Unregister with the returned token so a late finish can only remove our
 	// own entry, never a newer task's (stop+restart race).
