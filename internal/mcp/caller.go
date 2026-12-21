@@ -8,7 +8,7 @@
 //   - embedded dispatch (daemon in-process): server.go's mcpDispatch injects
 //     args[CallerTaskArgKey] = opts.TaskID before calling ExecuteTool.
 //   - stateless `shepherd mcp` stdio child: the worker injects
-//     SHEPHERD_TASK_ID into the child env (applyTaskIDEnv); handleToolsCall
+//     SHEPHERD_TASK_ID into the child env (applyTaskEnv); handleToolsCall
 //     falls back to it and injects the reserved arg key itself.
 //   - daemon proxy (handleMCPProxy): the stdio forwarder moves the reserved
 //     key out of args into the body's caller_task_id field; the proxy puts it
@@ -72,7 +72,7 @@ func StripInternalArgs(args map[string]interface{}) int {
 	return caller
 }
 
-// CallerTaskIDFromEnv reads SHEPHERD_TASK_ID (set by worker.applyTaskIDEnv on
+// CallerTaskIDFromEnv reads SHEPHERD_TASK_ID (set by worker.applyTaskEnv on
 // provider children, inherited by the `shepherd mcp` stdio child). Returns 0
 // when unset or unparsable — the normal case for daemon/CLI processes.
 func CallerTaskIDFromEnv() int {

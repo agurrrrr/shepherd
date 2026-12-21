@@ -116,6 +116,8 @@ func (s *Server) handleExportTasks(c *fiber.Ctx) error {
 			"checkpoint_end":   t.CheckpointEnd,
 			"checkpoint_error": t.CheckpointError,
 			"revert_pre":       t.RevertPre,
+			"merge_pre":        t.MergePre,
+			"merge_post":       t.MergePost,
 		}
 		if th := t.Edges.Thread; th != nil {
 			rec["thread_id"] = th.ID
@@ -124,6 +126,9 @@ func (s *Server) handleExportTasks(c *fiber.Ctx) error {
 		}
 		if !t.RevertedAt.IsZero() {
 			rec["reverted_at"] = t.RevertedAt.UTC().Format(time.RFC3339Nano)
+		}
+		if !t.MergedAt.IsZero() {
+			rec["merged_at"] = t.MergedAt.UTC().Format(time.RFC3339Nano)
 		}
 		if !t.StartedAt.IsZero() {
 			rec["started_at"] = t.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -189,6 +194,9 @@ type taskRecord struct {
 	CheckpointError string `json:"checkpoint_error"`
 	RevertedAt      string `json:"reverted_at"`
 	RevertPre       string `json:"revert_pre"`
+	MergedAt        string `json:"merged_at"`
+	MergePre        string `json:"merge_pre"`
+	MergePost       string `json:"merge_post"`
 }
 
 // legacySheepRecord is an old-format sheep line (or inline sheep object) whose
@@ -522,6 +530,17 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 		if r.RevertedAt != "" {
 			if t, err := parseFlexibleTime(r.RevertedAt); err == nil {
 				creator = creator.SetRevertedAt(t)
+			}
+		}
+		if r.MergePre != "" {
+			creator = creator.SetMergePre(r.MergePre)
+		}
+		if r.MergePost != "" {
+			creator = creator.SetMergePost(r.MergePost)
+		}
+		if r.MergedAt != "" {
+			if t, err := parseFlexibleTime(r.MergedAt); err == nil {
+				creator = creator.SetMergedAt(t)
 			}
 		}
 

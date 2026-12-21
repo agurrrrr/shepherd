@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,8 +67,13 @@ type SetupOptions struct {
 	WorkDir    string
 	Steps      []SetupStep
 	TaskID     int
-	Emit       func(string)
-	Stop       <-chan struct{}
+	// Slot and ThreadID identify the run for the run steps' environment
+	// (#25): SHEPHERD_SLOT and SHEPHERD_THREAD_ID. Zero when unknown (a manual
+	// rerun has no task or slot).
+	Slot     int
+	ThreadID int
+	Emit     func(string)
+	Stop     <-chan struct{}
 	// Force reruns the steps even when the worktree already recorded a
 	// completed run for the same step list.
 	Force bool
@@ -476,7 +480,7 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 			if step.TimeoutSeconds > 0 {
 				timeout = time.Duration(step.TimeoutSeconds) * time.Second
 			}
-			stepErr = runSetupCommand(ctx, opts.WorkDir, step.Command, timeout, opts.TaskID, opts.Emit, opts.Stop)
+			stepErr = runSetupCommand(ctx, opts, step.Command, timeout)
 		}
 		if stepErr != nil {
 			if !errors.Is(stepErr, ErrSetupStopped) {
@@ -789,20 +793,23 @@ func (w *setupEmitWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func runSetupCommand(ctx context.Context, workDir, command string, timeout time.Duration, taskID int, emit func(string), stop <-chan struct{}) error {
+func runSetupCommand(ctx context.Context, opts SetupOptions, command string, timeout time.Duration) error {
 	stepCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd, cleanup, err := embedded.NewShellCommand(stepCtx, command, workDir)
+	cmd, cleanup, err := embedded.NewShellCommand(stepCtx, command, opts.WorkDir)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 	envutil.SetCleanEnv(cmd)
-	if taskID > 0 {
-		cmd.Env = append(cmd.Env, "SHEPHERD_TASK_ID="+strconv.Itoa(taskID))
+	// The run steps see the same identity variables as the agent's own shell
+	// (#25): the setup belongs to the task's slot and thread, and runs in the
+	// worktree.
+	for _, pair := range envutil.ShepherdTaskEnv(opts.TaskID, opts.Slot, opts.ThreadID, opts.ProjectDir, opts.WorkDir) {
+		cmd.Env = append(cmd.Env, pair[0]+"="+pair[1])
 	}
-	if emit != nil {
-		w := &setupEmitWriter{emit: emit}
+	if opts.Emit != nil {
+		w := &setupEmitWriter{emit: opts.Emit}
 		cmd.Stdout = w
 		cmd.Stderr = w
 	} else {
@@ -812,10 +819,10 @@ func runSetupCommand(ctx context.Context, workDir, command string, timeout time.
 
 	var stopped atomic.Bool
 	done := make(chan struct{})
-	if stop != nil {
+	if opts.Stop != nil {
 		go func() {
 			select {
-			case <-stop:
+			case <-opts.Stop:
 				stopped.Store(true)
 				cancel()
 			case <-stepCtx.Done():
@@ -825,7 +832,7 @@ func runSetupCommand(ctx context.Context, workDir, command string, timeout time.
 	}
 	runErr := cmd.Run()
 	close(done)
-	if stopped.Load() || channelClosed(stop) {
+	if stopped.Load() || channelClosed(opts.Stop) {
 		return ErrSetupStopped
 	}
 	if runErr == nil {

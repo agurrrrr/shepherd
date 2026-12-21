@@ -104,7 +104,7 @@ func installWorktreeExecutors(t *testing.T, hold bool) *worktreeFake {
 	}
 	run := func(ctx context.Context, provider, sheepName, projectPath string, opts worker.InteractiveOptions) (*worker.ExecuteResult, error) {
 		f.mu.Lock()
-		f.runs = append(f.runs, fakeRun{Provider: provider, Sheep: sheepName, Path: projectPath, Model: opts.Model})
+		f.runs = append(f.runs, fakeRun{Provider: provider, Sheep: sheepName, Path: projectPath, Model: opts.Model, Slot: opts.Slot, Worktree: opts.Worktree})
 		act := f.acts[opts.TaskID]
 		fail := f.fails[opts.TaskID]
 		f.mu.Unlock()
@@ -295,6 +295,33 @@ func TestDispatchParallelMergesIntoProjectFolder(t *testing.T) {
 	if !strings.Contains(strings.Join(row.Output, "\n"), "🔀 merged") {
 		t.Errorf("task output lacks the merge line: %+v", row.Output)
 	}
+	if row.MergedAt.IsZero() || row.MergePre == "" || row.MergePost == "" {
+		t.Errorf("merge record = merged_at:%v pre:%q post:%q, want all set",
+			row.MergedAt, row.MergePre, row.MergePost)
+	}
+	refs, err := checkpoint.ListTaskRefs(ctx, proj.Path)
+	if err != nil {
+		t.Fatalf("ListTaskRefs: %v", err)
+	}
+	hasRef := map[string]bool{}
+	for _, ref := range refs[task.ID] {
+		hasRef[ref] = true
+	}
+	for _, kind := range []string{"merge-pre", "merge-post"} {
+		ref := checkpoint.TaskRef(task.ID, kind)
+		if !hasRef[ref] {
+			t.Errorf("task refs = %v, want %s", refs[task.ID], ref)
+		}
+		if got, ok := checkpoint.ResolveRef(ctx, proj.Path, ref); !ok || got == "" {
+			t.Errorf("%s does not resolve: %q %v", ref, got, ok)
+		}
+	}
+	if got, _ := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(task.ID, "merge-pre")); got != row.MergePre {
+		t.Errorf("merge-pre ref = %q, want %q", got, row.MergePre)
+	}
+	if got, _ := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(task.ID, "merge-post")); got != row.MergePost {
+		t.Errorf("merge-post ref = %q, want %q", got, row.MergePost)
+	}
 }
 
 // Two threads edit the same line. The first merge lands; the second merge
@@ -359,8 +386,9 @@ func TestDispatchParallelMergeConflict(t *testing.T) {
 	}
 }
 
-// A failed run is not merged: the project folder is unchanged and the thread
-// shows pending because its worktree still holds the changes.
+// A failed run's worktree changes are not merged yet; a later successful task
+// of the same conversation merges them together and records merged_at and the
+// merge snapshots on both tasks.
 func TestDispatchParallelFailedTaskKeepsWorktreePending(t *testing.T) {
 	client := assignTestEnv(t)
 	fake := installWorktreeExecutors(t, false)
@@ -391,6 +419,66 @@ func TestDispatchParallelFailedTaskKeepsWorktreePending(t *testing.T) {
 	th = client.Thread.GetX(ctx, th.ID)
 	if th.MergeState != entThread.MergeStatePending {
 		t.Errorf("thread merge_state = %q, want pending", th.MergeState)
+	}
+}
+
+func TestDispatchParallelFailedTaskMergedWithNextRun(t *testing.T) {
+	setCheckpointEnabled(t, true)
+	client := assignTestEnv(t)
+	fake := installWorktreeExecutors(t, false)
+	ctx := context.Background()
+
+	proj := newGitProject(t, client, "failed-then-merged", 2)
+	newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
+	th := newThread(t, client, proj, "one")
+	first := newPendingInThread(t, client, "will fail", proj, th)
+	second := newPendingInThread(t, client, "will merge", proj, th)
+	fake.fails[first.ID] = errFake
+	fake.acts[first.ID] = func(runDir string) {
+		if err := os.WriteFile(filepath.Join(runDir, "first.txt"), []byte("first\n"), 0o644); err != nil {
+			t.Errorf("write first file: %v", err)
+		}
+	}
+	fake.acts[second.ID] = func(runDir string) {
+		if err := os.WriteFile(filepath.Join(runDir, "second.txt"), []byte("second\n"), 0o644); err != nil {
+			t.Errorf("write second file: %v", err)
+		}
+	}
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	firstRow := waitTaskSettled(t, client, assignedSheep(t, client, first.ID), first.ID)
+	if firstRow.Status != enttask.StatusFailed {
+		t.Fatalf("first task status = %s, want failed", firstRow.Status)
+	}
+	if !firstRow.MergedAt.IsZero() {
+		t.Fatalf("failed task merged_at = %v before any merge, want unset", firstRow.MergedAt)
+	}
+
+	p.checkAndExecutePendingTasks()
+	secondRow := waitTaskSettled(t, client, assignedSheep(t, client, second.ID), second.ID)
+	if secondRow.Status != enttask.StatusCompleted {
+		t.Fatalf("second task status = %s (err %q), want completed", secondRow.Status, secondRow.Error)
+	}
+	for _, name := range []string{"first.txt", "second.txt"} {
+		if _, err := os.Stat(filepath.Join(proj.Path, name)); err != nil {
+			t.Errorf("project folder missing %s after merge: %v", name, err)
+		}
+	}
+
+	firstRow = client.Task.GetX(ctx, first.ID)
+	secondRow = client.Task.GetX(ctx, second.ID)
+	for _, row := range []*ent.Task{firstRow, secondRow} {
+		if row.MergedAt.IsZero() || row.MergePre == "" || row.MergePost == "" {
+			t.Errorf("task #%d merge record = merged_at:%v pre:%q post:%q, want all set",
+				row.ID, row.MergedAt, row.MergePre, row.MergePost)
+		}
+		if _, ok := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(row.ID, "merge-pre")); !ok {
+			t.Errorf("task #%d missing merge-pre ref", row.ID)
+		}
+		if _, ok := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(row.ID, "merge-post")); !ok {
+			t.Errorf("task #%d missing merge-post ref", row.ID)
+		}
 	}
 }
 
@@ -625,5 +713,66 @@ func TestRecoverStuckTasksMarksPendingWorktreeThread(t *testing.T) {
 	th = client.Thread.GetX(ctx, th.ID)
 	if th.MergeState != entThread.MergeStatePending {
 		t.Errorf("thread merge_state = %q, want pending after recovery", th.MergeState)
+	}
+}
+
+// After a merged task is reverted in the project folder, the next task of its
+// conversation starts with Sync and brings the worktree back in line with the
+// reverted project folder.
+func TestDispatchParallelSyncAlignsWorktreeAfterMergedRevert(t *testing.T) {
+	setCheckpointEnabled(t, true)
+	client := assignTestEnv(t)
+	fake := installWorktreeExecutors(t, false)
+	ctx := context.Background()
+
+	proj := newGitProject(t, client, "sync-revert", 2)
+	newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
+	th := newThread(t, client, proj, "one")
+	task := newPendingInThread(t, client, "add agent file", proj, th)
+	fake.acts[task.ID] = func(runDir string) {
+		if err := os.WriteFile(filepath.Join(runDir, "agent.txt"), []byte("agent change\n"), 0o644); err != nil {
+			t.Errorf("write agent file: %v", err)
+		}
+	}
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	row := waitTaskSettled(t, client, assignedSheep(t, client, task.ID), task.ID)
+	if row.Status != enttask.StatusCompleted {
+		t.Fatalf("task status = %s (err %q), want completed", row.Status, row.Error)
+	}
+	agentPath := filepath.Join(proj.Path, "agent.txt")
+	if _, err := os.Stat(agentPath); err != nil {
+		t.Fatalf("merged agent.txt missing from project: %v", err)
+	}
+
+	// Reverting the merged task in the project folder removes only its change.
+	tr, err := checkpoint.Transplant(ctx, proj.Path, row.CheckpointEnd, row.CheckpointStart, "", "", false)
+	if err != nil {
+		t.Fatalf("revert transplant: %v (start=%q end=%q errText=%q)", err, row.CheckpointStart, row.CheckpointEnd, row.CheckpointError)
+	}
+	if !tr.Changed {
+		t.Fatalf("revert transplant changed=false (start=%q end=%q)", row.CheckpointStart, row.CheckpointEnd)
+	}
+	if _, err := os.Stat(agentPath); !os.IsNotExist(err) {
+		t.Fatalf("project agent.txt still exists after revert: %v", err)
+	}
+
+	next := newPendingInThread(t, client, "next task", proj, th)
+	sawReverted := false
+	fake.acts[next.ID] = func(runDir string) {
+		if _, err := os.Stat(filepath.Join(runDir, "agent.txt")); os.IsNotExist(err) {
+			sawReverted = true
+		} else {
+			t.Errorf("worktree still has the reverted agent.txt before the next run: %v", err)
+		}
+	}
+	p.checkAndExecutePendingTasks()
+	waitTaskSettled(t, client, assignedSheep(t, client, next.ID), next.ID)
+	if !sawReverted {
+		t.Error("next run did not observe the synced worktree")
+	}
+	if got, _ := os.ReadFile(filepath.Join(proj.Path, "base.txt")); string(got) != "line one\n" {
+		t.Errorf("project base.txt = %q, want unchanged", got)
 	}
 }

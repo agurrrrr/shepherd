@@ -308,6 +308,11 @@ type ExecuteOptions struct {
 	// point (after the current turn completes). Nil or closed means no injection.
 	InjectCh <-chan string
 
+	// TaskEnv carries the run's SHEPHERD_* identity variables (#25). The bash
+	// tool exports them to its shell child so concurrent tasks of one project
+	// can keep ports and database names apart. Empty (default) exports nothing.
+	TaskEnv map[string]string
+
 	// ShouldHandoff is consulted when the conversation no longer fits the
 	// context window. Returning true means: instead of trimming old turns
 	// (which degrades the model), finish this task with a handoff summary and

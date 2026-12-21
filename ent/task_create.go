@@ -322,6 +322,48 @@ func (_c *TaskCreate) SetNillableRevertPre(v *string) *TaskCreate {
 	return _c
 }
 
+// SetMergedAt sets the "merged_at" field.
+func (_c *TaskCreate) SetMergedAt(v time.Time) *TaskCreate {
+	_c.mutation.SetMergedAt(v)
+	return _c
+}
+
+// SetNillableMergedAt sets the "merged_at" field if the given value is not nil.
+func (_c *TaskCreate) SetNillableMergedAt(v *time.Time) *TaskCreate {
+	if v != nil {
+		_c.SetMergedAt(*v)
+	}
+	return _c
+}
+
+// SetMergePre sets the "merge_pre" field.
+func (_c *TaskCreate) SetMergePre(v string) *TaskCreate {
+	_c.mutation.SetMergePre(v)
+	return _c
+}
+
+// SetNillableMergePre sets the "merge_pre" field if the given value is not nil.
+func (_c *TaskCreate) SetNillableMergePre(v *string) *TaskCreate {
+	if v != nil {
+		_c.SetMergePre(*v)
+	}
+	return _c
+}
+
+// SetMergePost sets the "merge_post" field.
+func (_c *TaskCreate) SetMergePost(v string) *TaskCreate {
+	_c.mutation.SetMergePost(v)
+	return _c
+}
+
+// SetNillableMergePost sets the "merge_post" field if the given value is not nil.
+func (_c *TaskCreate) SetNillableMergePost(v *string) *TaskCreate {
+	if v != nil {
+		_c.SetMergePost(*v)
+	}
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *TaskCreate) SetCreatedAt(v time.Time) *TaskCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -619,6 +661,18 @@ func (_c *TaskCreate) createSpec() (*Task, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.RevertPre(); ok {
 		_spec.SetField(task.FieldRevertPre, field.TypeString, value)
 		_node.RevertPre = value
+	}
+	if value, ok := _c.mutation.MergedAt(); ok {
+		_spec.SetField(task.FieldMergedAt, field.TypeTime, value)
+		_node.MergedAt = value
+	}
+	if value, ok := _c.mutation.MergePre(); ok {
+		_spec.SetField(task.FieldMergePre, field.TypeString, value)
+		_node.MergePre = value
+	}
+	if value, ok := _c.mutation.MergePost(); ok {
+		_spec.SetField(task.FieldMergePost, field.TypeString, value)
+		_node.MergePost = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(task.FieldCreatedAt, field.TypeTime, value)

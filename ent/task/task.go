@@ -61,6 +61,12 @@ const (
 	FieldRevertedAt = "reverted_at"
 	// FieldRevertPre holds the string denoting the revert_pre field in the database.
 	FieldRevertPre = "revert_pre"
+	// FieldMergedAt holds the string denoting the merged_at field in the database.
+	FieldMergedAt = "merged_at"
+	// FieldMergePre holds the string denoting the merge_pre field in the database.
+	FieldMergePre = "merge_pre"
+	// FieldMergePost holds the string denoting the merge_post field in the database.
+	FieldMergePost = "merge_post"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// EdgeSheep holds the string denoting the sheep edge name in mutations.
@@ -129,6 +135,9 @@ var Columns = []string{
 	FieldCheckpointError,
 	FieldRevertedAt,
 	FieldRevertPre,
+	FieldMergedAt,
+	FieldMergePre,
+	FieldMergePost,
 	FieldCreatedAt,
 }
 
@@ -315,6 +324,21 @@ func ByRevertedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByRevertPre orders the results by the revert_pre field.
 func ByRevertPre(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRevertPre, opts...).ToFunc()
+}
+
+// ByMergedAt orders the results by the merged_at field.
+func ByMergedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMergedAt, opts...).ToFunc()
+}
+
+// ByMergePre orders the results by the merge_pre field.
+func ByMergePre(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMergePre, opts...).ToFunc()
+}
+
+// ByMergePost orders the results by the merge_post field.
+func ByMergePost(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldMergePost, opts...).ToFunc()
 }
 
 // ByCreatedAt orders the results by the created_at field.

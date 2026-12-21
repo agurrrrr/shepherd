@@ -1068,6 +1068,7 @@ func initEmbeddedExecutor(mcpServer *mcp.Server) {
 		result, err := embedded.Run(ctx, embedded.ExecuteOptions{
 			SheepName:       sheepName,
 			ProjectPath:     projectPath,
+			TaskEnv:         worker.TaskEnvMap(opts),
 			BaseURL:         ep.BaseURL,
 			APIKey:          ep.APIKey,
 			Auth:            ep.Auth,

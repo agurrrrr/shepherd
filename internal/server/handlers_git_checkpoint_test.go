@@ -129,3 +129,91 @@ func TestHandleGitLogExcludesCheckpointRefs(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleGitLogAndBranchesHideShepherdBranches(t *testing.T) {
+	withServerTestDB(t)
+	ctx := context.Background()
+	repo := newGitLogRepo(t)
+	if _, err := db.Client().Project.Create().SetName("shepherd-br").SetPath(repo).Save(ctx); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+
+	// A conversation worktree branch with its own commit, plus another
+	// shepherd branch pointing at the current tip to check decorations.
+	cmd := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		c.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	cmd("checkout", "-q", "-b", "shepherd/thread-1")
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("worktree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd("commit", "-qam", "worktree commit")
+	cmd("checkout", "-q", "-")
+	cmd("branch", "shepherd/at-head")
+
+	s := &Server{hub: NewSSEHub()}
+	app := fiber.New()
+	app.Get("/api/projects/:name/git/log", s.handleGitLog)
+	app.Get("/api/projects/:name/git/branches", s.handleGitBranches)
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/projects/shepherd-br/git/log", nil))
+	if err != nil {
+		t.Fatalf("git log: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var logPayload struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total   int `json:"total"`
+			Commits []struct {
+				Subject string   `json:"subject"`
+				Refs    []string `json:"refs"`
+			} `json:"commits"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &logPayload); err != nil {
+		t.Fatalf("decode log %s: %v", body, err)
+	}
+	if logPayload.Data.Total != 2 {
+		t.Errorf("total = %d, want 2 (shepherd branch commits excluded)", logPayload.Data.Total)
+	}
+	for _, c := range logPayload.Data.Commits {
+		if c.Subject == "worktree commit" {
+			t.Errorf("worktree branch commit leaked into log: %+v", c)
+		}
+		for _, ref := range c.Refs {
+			if strings.HasPrefix(ref, "shepherd/") {
+				t.Errorf("shepherd branch decoration leaked: %q", ref)
+			}
+		}
+	}
+
+	resp, err = app.Test(httptest.NewRequest(http.MethodGet, "/api/projects/shepherd-br/git/branches", nil))
+	if err != nil {
+		t.Fatalf("git branches: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ = io.ReadAll(resp.Body)
+	var branchesPayload struct {
+		Success bool `json:"success"`
+		Data    []struct {
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &branchesPayload); err != nil {
+		t.Fatalf("decode branches %s: %v", body, err)
+	}
+	for _, b := range branchesPayload.Data {
+		if strings.HasPrefix(b.Name, "shepherd/") {
+			t.Errorf("shepherd branch leaked into branches list: %q", b.Name)
+		}
+	}
+}

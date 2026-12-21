@@ -94,6 +94,15 @@ func (Task) Fields() []ent.Field {
 		field.String("revert_pre").
 			Optional().
 			Comment("되돌리기 직전 스냅샷 SHA (되돌리기 취소용)"),
+		field.Time("merged_at").
+			Optional().
+			Comment("작업이 프로젝트 폴더에 병합된 시각"),
+		field.String("merge_pre").
+			Optional().
+			Comment("프로젝트 폴더 병합 직전 스냅샷 SHA"),
+		field.String("merge_post").
+			Optional().
+			Comment("프로젝트 폴더 병합 직후 스냅샷 SHA"),
 		field.Time("created_at").
 			Default(time.Now).
 			Immutable(),

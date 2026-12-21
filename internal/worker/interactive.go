@@ -93,6 +93,17 @@ type InteractiveOptions struct {
 	// all needed context, and resuming would grow the context with every
 	// review round.
 	FreshSession bool
+	// Slot is this task's per-project slot number (#25): the smallest number
+	// no other running task of the same project holds. Single-task projects
+	// always get 0. Runs outside the queue keep 0.
+	Slot int
+	// ProjectDir is the original project folder of the run. ExecuteInteractive
+	// fills it from the task's project before dispatching to a provider, so
+	// provider children and tools can tell the worktree from the project.
+	ProjectDir string
+	// Worktree is the folder of the run's worktree (#18) when the run works in
+	// one; empty otherwise. The queue processor sets it for parallel runs.
+	Worktree string
 	// Provider is an explicit per-task provider override (#675). When
 	// non-empty, ExecuteInteractive dispatches on this value instead of the
 	// sheep's own s.Provider. Rate-limit handoff follow-ups set it so the
@@ -784,6 +795,10 @@ func ExecuteInteractive(sheepName, prompt string, opts InteractiveOptions) (*Exe
 	if err != nil {
 		return nil, err
 	}
+	// Providers and their tools read the run's identity from the environment
+	// (#25): the project folder is the original one even when workDir is a
+	// worktree.
+	opts.ProjectDir = projectPath
 
 	// Change status to working
 	_, err = client.Sheep.Update().
@@ -948,7 +963,7 @@ func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID,
 	envutil.SetCleanEnv(cmd)
 	// Auto-approve all permissions to prevent interactive prompts that block stdin
 	cmd.Env = append(cmd.Env, `OPENCODE_PERMISSION={"*":"allow"}`)
-	applyTaskIDEnv(cmd, opts.TaskID)
+	applyTaskEnv(cmd, opts)
 
 	// Register running task. unregister with the returned token so a late finish
 	// can only remove our own entry, never a newer task's (stop+restart race).
@@ -1556,6 +1571,10 @@ For web tasks, use browser tools instead of WebFetch.
 		sb.WriteString(sec)
 		sb.WriteString("\n\n")
 	}
+	if sec := parallelRunSection(taskID); sec != "" {
+		sb.WriteString(sec)
+		sb.WriteString("\n\n")
+	}
 
 	if config.GetBool("include_task_history") {
 		if sheepName != "" {
@@ -1637,6 +1656,10 @@ func buildSystemContext(sheepName, prompt string, taskID int) string {
 		sb.WriteString(sec)
 		sb.WriteString("\n\n")
 	}
+	if sec := parallelRunSection(taskID); sec != "" {
+		sb.WriteString(sec)
+		sb.WriteString("\n\n")
+	}
 
 	if config.GetBool("include_task_history") {
 		if sheepName != "" {
@@ -1701,6 +1724,10 @@ func buildPromptWithContextUsing(sheepName, prompt, customPromptKey string, task
 
 	// Own task id (#722) — task_complete/task_error refuse any other id.
 	if sec := currentTaskSection(taskID); sec != "" {
+		sb.WriteString(sec)
+		sb.WriteString("\n\n")
+	}
+	if sec := parallelRunSection(taskID); sec != "" {
 		sb.WriteString(sec)
 		sb.WriteString("\n\n")
 	}
@@ -2055,32 +2082,75 @@ func currentTaskSection(taskID int) string {
 		"get_status나 get_history로 작업 ID를 찾지 마십시오. 다른 작업의 ID는 거부됩니다.", taskID)
 }
 
-// applyTaskIDEnv appends SHEPHERD_TASK_ID to a provider child's environment
-// (#597). The `shepherd mcp` stdio child inherits it and tags daemon-proxied
-// tool calls with caller_task_id, which lets the daemon recognize calls made
-// from a shepherd (목자) task and auto-mark issues as watched. Call after
-// envutil.SetCleanEnv so the value survives the env reset. taskID <= 0 leaves
-// the environment untouched — ordinary runs never see the variable.
-func applyTaskIDEnv(cmd *exec.Cmd, taskID int) {
-	if cmd == nil || taskID <= 0 {
+// parallelRunSection tells agents of a parallel project (#25) that other tasks
+// may run in the same project at the same time, that ports and database names
+// must avoid collisions via SHEPHERD_SLOT, and that the run folder is a
+// worktree copy of the project. Projects running one task at a time get "" —
+// their prompt stays as it was. taskID <= 0 (previews) returns "".
+func parallelRunSection(taskID int) string {
+	if taskID <= 0 {
+		return ""
+	}
+	p, err := db.Client().Task.Query().
+		Where(task.ID(taskID)).
+		QueryProject().
+		Only(context.Background())
+	if err != nil || p.Parallelism < 2 {
+		return ""
+	}
+	return "[Parallel Work Notice]\n" +
+		"같은 프로젝트에서 다른 작업이 동시에 실행 중일 수 있습니다. 포트나 시험용 DB 이름, 임시 파일 경로를 정할 때 " +
+		"환경 변수 SHEPHERD_SLOT을 더해 사용하십시오 (예: PORT=$((3000 + SHEPHERD_SLOT))). " +
+		"지금 작업 폴더는 프로젝트 폴더의 복사본(worktree)입니다."
+}
+
+// applyTaskEnv appends the SHEPHERD_* identity variables (#597, #25) to a
+// provider child's environment. The `shepherd mcp` stdio child inherits them
+// and tags daemon-proxied tool calls with caller_task_id, which lets the
+// daemon recognize calls made from a shepherd (목자) task and auto-mark issues
+// as watched. The slot lets concurrent tasks of one project pick distinct
+// ports and database names. Call after envutil.SetCleanEnv so the values
+// survive the env reset.
+func applyTaskEnv(cmd *exec.Cmd, opts InteractiveOptions) {
+	if cmd == nil {
 		return
 	}
-	cmd.Env = append(cmd.Env, "SHEPHERD_TASK_ID="+strconv.Itoa(taskID))
+	for _, pair := range TaskEnvPairs(opts) {
+		cmd.Env = append(cmd.Env, pair[0]+"="+pair[1])
+	}
+}
+
+// TaskEnvPairs is the single source of the SHEPHERD_* identity variables a run
+// exposes (#25). applyTaskEnv appends them to child environments; the embedded
+// executor copies them into ExecuteOptions.TaskEnv for the shell tool.
+func TaskEnvPairs(opts InteractiveOptions) [][2]string {
+	return envutil.ShepherdTaskEnv(opts.TaskID, opts.Slot, opts.ThreadID, opts.ProjectDir, opts.Worktree)
+}
+
+// TaskEnvMap is TaskEnvPairs as a map, for callers that carry the variables
+// in a map (embedded ExecuteOptions.TaskEnv, MCP config env blocks).
+func TaskEnvMap(opts InteractiveOptions) map[string]string {
+	m := map[string]string{}
+	for _, pair := range TaskEnvPairs(opts) {
+		m[pair[0]] = pair[1]
+	}
+	return m
 }
 
 // GetMCPConfigJSON returns the MCP config JSON merging user's settings with
-// shepherd. taskID (#597) is the queue task this run belongs to: it is placed
-// into the shepherd server entry's "env" so the `shepherd mcp` stdio child
-// receives SHEPHERD_TASK_ID and can tag daemon-proxied tool calls with
-// caller_task_id (manager-call identification for auto-watch). Pass 0 when the
-// run does not belong to a queue task.
-func GetMCPConfigJSON(taskID int) string {
+// shepherd. The run's identity (#597, #25) is placed into the shepherd server
+// entry's "env" so the `shepherd mcp` stdio child receives the SHEPHERD_*
+// variables: SHEPHERD_TASK_ID tags daemon-proxied tool calls with
+// caller_task_id (manager-call identification for auto-watch), and the rest
+// identify the run to whatever the MCP tools spawn. Runs outside the queue
+// (taskID 0) get no env block.
+func GetMCPConfigJSON(opts InteractiveOptions) string {
 	shepherdEntry := map[string]interface{}{
 		"command": "shepherd",
 		"args":    []string{"mcp"},
 	}
-	if taskID > 0 {
-		shepherdEntry["env"] = map[string]string{"SHEPHERD_TASK_ID": strconv.Itoa(taskID)}
+	if opts.TaskID > 0 {
+		shepherdEntry["env"] = TaskEnvMap(opts)
 	}
 
 	fallback := func() string {
@@ -2150,7 +2220,7 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 		"--output-format", "stream-json",
 		"--verbose",
 		"--dangerously-skip-permissions",
-		"--mcp-config", GetMCPConfigJSON(opts.TaskID),
+		"--mcp-config", GetMCPConfigJSON(opts),
 	}
 	args = append(args, claudeModelArgs(opts.Model)...)
 
@@ -2168,7 +2238,7 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 	cmd := exec.CommandContext(ctx, config.GetClaudeBinary(), args...)
 	cmd.Dir = projectPath
 	envutil.SetCleanEnv(cmd)
-	applyTaskIDEnv(cmd, opts.TaskID)
+	applyTaskEnv(cmd, opts)
 
 	// stdin pipe — stream-json input keeps stdin open so inject messages can
 	// be appended as additional user turns while the run is in progress.
