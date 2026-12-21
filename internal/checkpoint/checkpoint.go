@@ -104,6 +104,32 @@ func Probe(ctx context.Context, dir string) (toplevel, prefix string, err error)
 	return toplevel, prefix, nil
 }
 
+// CommonGitDir returns the absolute common git directory for the repository
+// containing dir. It is the shared lock key for checkpoints and worktrees of
+// the same repository.
+func CommonGitDir(ctx context.Context, dir string) (string, error) {
+	out, err := GitOutput(ctx, dir, nil, nil,
+		"rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("resolve git common dir: %w", err)
+	}
+	p := filepath.FromSlash(strings.TrimSpace(string(out)))
+	if p == "" {
+		return "", errors.New("resolve git common dir: empty path")
+	}
+	if !filepath.IsAbs(p) {
+		abs, err := filepath.Abs(filepath.Join(dir, p))
+		if err != nil {
+			return "", fmt.Errorf("resolve git common dir: %w", err)
+		}
+		p = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return filepath.Clean(p), nil
+}
+
 // Take snapshots the working tree beneath dir. When ref is non-empty the
 // snapshot commit is also recorded at that ref. The user's real index and HEAD
 // are left untouched.
@@ -112,12 +138,18 @@ func Take(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlock := LockRepo(top)
+	common, err := CommonGitDir(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	unlock := LockRepo(common)
 	defer unlock()
-	return takeLocked(ctx, dir, ref, message)
+	return TakeLocked(ctx, dir, ref, message)
 }
 
-func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
+// TakeLocked is Take without acquiring the repository lock. The caller must
+// hold LockRepo for the repository's CommonGitDir.
+func TakeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error) {
 	if _, _, err := Probe(ctx, dir); err != nil {
 		return nil, err
 	}
@@ -125,11 +157,10 @@ func takeLocked(ctx context.Context, dir, ref, message string) (*Snapshot, error
 		message = "shepherd checkpoint"
 	}
 
-	commonDirOut, err := GitOutput(ctx, dir, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	commonDir, err := CommonGitDir(ctx, dir)
 	if err != nil {
-		return nil, fmt.Errorf("resolve git common dir: %w", err)
+		return nil, err
 	}
-	commonDir := strings.TrimSpace(string(commonDirOut))
 
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
@@ -274,26 +305,21 @@ func Transplant(ctx context.Context, dir, base, target, preRef, postRef string, 
 	if err != nil {
 		return nil, err
 	}
-	unlock := LockRepo(top)
+	common, err := CommonGitDir(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	unlock := LockRepo(common)
 	defer unlock()
 
-	pre, err := takeLocked(ctx, dir, preRef, "shepherd checkpoint pre-transplant")
+	pre, err := TakeLocked(ctx, dir, preRef, "shepherd checkpoint pre-transplant")
 	if err != nil {
 		return nil, err
 	}
 
-	out, stderr, code, runErr := RunGit(ctx, dir, nil, nil,
-		"merge-tree", "--write-tree", "-z", "--name-only", "--merge-base="+base, pre.Commit, target)
-	if runErr != nil {
-		return nil, runErr
-	}
-	resultTree, conflicts := parseMergeTree(out)
-	switch code {
-	case 0:
-	case 1:
-		return nil, &ConflictError{Paths: conflicts}
-	default:
-		return nil, gitCommandError("merge-tree", stderr)
+	resultTree, _, err := MergeTree(ctx, dir, base, pre.Commit, target)
+	if err != nil {
+		return nil, err
 	}
 
 	result := &TransplantResult{Pre: pre}
@@ -323,7 +349,7 @@ func Transplant(ctx context.Context, dir, base, target, preRef, postRef string, 
 		return nil, fmt.Errorf("apply transplant patch: %w", err)
 	}
 
-	post, err := takeLocked(ctx, dir, postRef, "shepherd checkpoint post-transplant")
+	post, err := TakeLocked(ctx, dir, postRef, "shepherd checkpoint post-transplant")
 	if err != nil {
 		return nil, err
 	}
@@ -335,6 +361,26 @@ func Transplant(ctx context.Context, dir, base, target, preRef, postRef string, 
 	result.Files = files
 	result.Changed = true
 	return result, nil
+}
+
+// MergeTree performs a 3-way merge of ours and theirs from base without
+// touching the working tree or index. It returns the result tree SHA. When the
+// merge conflicts it returns *ConflictError with the conflicting paths.
+func MergeTree(ctx context.Context, dir, base, ours, theirs string) (string, []string, error) {
+	out, stderr, code, runErr := RunGit(ctx, dir, nil, nil,
+		"merge-tree", "--write-tree", "-z", "--name-only", "--merge-base="+base, ours, theirs)
+	if runErr != nil {
+		return "", nil, runErr
+	}
+	resultTree, conflicts := parseMergeTree(out)
+	switch code {
+	case 0:
+		return resultTree, nil, nil
+	case 1:
+		return resultTree, conflicts, &ConflictError{Paths: conflicts}
+	default:
+		return "", nil, gitCommandError("merge-tree", stderr)
+	}
 }
 
 // DeleteTaskRefs deletes all checkpoint refs belonging to the given task IDs.
@@ -822,13 +868,13 @@ var (
 
 // LockRepo serializes work for the same repository identity inside this
 // process and returns the unlock function. Callers in the same process must
-// pass the same key (checkpoint uses the repository top level).
-func LockRepo(toplevel string) func() {
+// pass the same key: the common git directory from CommonGitDir.
+func LockRepo(commonGitDir string) func() {
 	repoLocksMu.Lock()
-	mu, ok := repoLocks[toplevel]
+	mu, ok := repoLocks[commonGitDir]
 	if !ok {
 		mu = &sync.Mutex{}
-		repoLocks[toplevel] = mu
+		repoLocks[commonGitDir] = mu
 	}
 	repoLocksMu.Unlock()
 
