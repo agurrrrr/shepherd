@@ -149,26 +149,29 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 // folder and returns the folder the run works in. A missing worktree starts
 // from a snapshot of the project folder's current state (including the user's
 // uncommitted changes). A Sync conflict does not start the run: the thread
-// goes to conflict state and errWorktreeConflict is returned.
-func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, emit func(string)) (string, error) {
-	key := threadWorktreeKey(threadID)
-	mgr := projectWorktreeManager(project.Path)
-
+// goes to conflict state and errWorktreeConflict is returned. When the project
+// folder is not a git repository anymore, it announces the fallback in the
+// task output and reports fallback=true with the project folder; the caller
+// must then run like parallelism 1 with no merge and no dirty check.
+func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, emit func(string)) (string, bool, error) {
 	if ok, reason := worktree.Supported(ctx, project.Path); !ok {
 		// The project was a git repository when parallelism was set but its
 		// folder changed: run in the project folder like parallelism 1.
 		if emit != nil {
 			emit(fmt.Sprintf("🌳 parallelism is set but the project folder is not a git repository (%s); running in the project folder\n", reason))
 		}
-		return project.Path, nil
+		return project.Path, true, nil
 	}
+
+	key := threadWorktreeKey(threadID)
+	mgr := projectWorktreeManager(project.Path)
 
 	wt, err := mgr.Find(ctx, project.Path, key)
 	if errors.Is(err, worktree.ErrWorktreeNotFound) {
 		snap, snapErr := checkpoint.Take(ctx, project.Path, "",
 			fmt.Sprintf("shepherd worktree start point for thread #%d", threadID))
 		if snapErr != nil {
-			return "", fmt.Errorf("snapshot project folder for worktree start: %w", snapErr)
+			return "", false, fmt.Errorf("snapshot project folder for worktree start: %w", snapErr)
 		}
 		wt, err = mgr.Ensure(ctx, worktree.Spec{
 			Project:    project.Name,
@@ -177,17 +180,17 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 			StartPoint: snap.Commit,
 		})
 		if err != nil {
-			return "", fmt.Errorf("ensure worktree: %w", err)
+			return "", false, fmt.Errorf("ensure worktree: %w", err)
 		}
-		return wt.WorkDir, nil
+		return wt.WorkDir, false, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("find worktree: %w", err)
+		return "", false, fmt.Errorf("find worktree: %w", err)
 	}
 
 	sync, err := mgr.Sync(ctx, worktree.SyncSpec{ProjectDir: project.Path, Key: key})
 	if err != nil {
-		return "", fmt.Errorf("sync worktree: %w", err)
+		return "", false, fmt.Errorf("sync worktree: %w", err)
 	}
 	if sync.State == worktree.Conflict {
 		setThreadConflict(threadID, sync.Conflicts)
@@ -195,9 +198,9 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 			emit(fmt.Sprintf("🌳 worktree sync conflict with the project folder in %d file(s): %s — resolve it before the next run\n",
 				len(sync.Conflicts), strings.Join(sync.Conflicts, ", ")))
 		}
-		return "", errWorktreeConflict
+		return "", false, errWorktreeConflict
 	}
-	return wt.WorkDir, nil
+	return wt.WorkDir, false, nil
 }
 
 // errWorktreeConflict ends a run whose worktree could not sync with the
@@ -229,9 +232,12 @@ func beginWorktreeRun(ctx context.Context, taskID int, emit func(string)) (*work
 	if proj == nil || proj.Parallelism < 2 || t.Edges.Thread == nil {
 		return nil, nil
 	}
-	dir, err := prepareWorktreeRun(ctx, proj, t.Edges.Thread.ID, emit)
+	dir, fallback, err := prepareWorktreeRun(ctx, proj, t.Edges.Thread.ID, emit)
 	if err != nil {
 		return nil, err
+	}
+	if fallback {
+		return nil, nil
 	}
 	return &worktreeRun{Project: proj, ThreadID: t.Edges.Thread.ID, WorkDir: dir}, nil
 }

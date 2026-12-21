@@ -423,6 +423,46 @@ func TestDispatchParallelOneRunsInProjectFolder(t *testing.T) {
 	}
 }
 
+// A project that is no longer a git repository falls back to the project
+// folder with one line in the output: no worktree folder, no merge line.
+func TestDispatchParallelNonGitFolderFallsBack(t *testing.T) {
+	client := assignTestEnv(t)
+	fake := installWorktreeExecutors(t, false)
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	proj := client.Project.Create().SetName("nogit").SetPath(dir).SetParallelism(2).SaveX(ctx)
+	newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
+	th := newThread(t, client, proj, "one")
+	task := newPendingInThread(t, client, "work", proj, th)
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	row := waitTaskSettled(t, client, assignedSheep(t, client, task.ID), task.ID)
+	if row.Status != enttask.StatusCompleted {
+		t.Fatalf("task status = %s (err %q), want completed", row.Status, row.Error)
+	}
+
+	runs := fake.seen()
+	if len(runs) != 1 || runs[0].Path != proj.Path {
+		t.Fatalf("runs = %+v, want one run in the project folder %q", runs, proj.Path)
+	}
+	out := strings.Join(row.Output, "\n")
+	if !strings.Contains(out, "🌳 parallelism is set but the project folder is not a git repository") {
+		t.Errorf("task output lacks the fallback line: %+v", row.Output)
+	}
+	if strings.Contains(out, "🔀") {
+		t.Errorf("task output has a merge line, want none in the fallback: %+v", row.Output)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), filepath.Base(dir)+".worktrees")); err == nil {
+		t.Error("the .worktrees folder was created next to a non-git project")
+	}
+	th = client.Thread.GetX(ctx, th.ID)
+	if th.MergeState != entThread.MergeStateNone {
+		t.Errorf("thread merge_state = %q, want none", th.MergeState)
+	}
+}
+
 // max_concurrent_tasks and concurrency_limits still cap dispatch below the
 // project's parallelism.
 func TestDispatchCeilingsBeatParallelism(t *testing.T) {
