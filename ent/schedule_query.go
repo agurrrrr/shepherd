@@ -4,6 +4,7 @@ package ent
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"math"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/predicate"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/schedule"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // ScheduleQuery is the builder for querying Schedule entities.
@@ -24,6 +26,7 @@ type ScheduleQuery struct {
 	inters      []Interceptor
 	predicates  []predicate.Schedule
 	withProject *ProjectQuery
+	withThread  *ThreadQuery
 	withFKs     bool
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
@@ -76,6 +79,28 @@ func (_q *ScheduleQuery) QueryProject() *ProjectQuery {
 			sqlgraph.From(schedule.Table, schedule.FieldID, selector),
 			sqlgraph.To(project.Table, project.FieldID),
 			sqlgraph.Edge(sqlgraph.M2O, true, schedule.ProjectTable, schedule.ProjectColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryThread chains the current query on the "thread" edge.
+func (_q *ScheduleQuery) QueryThread() *ThreadQuery {
+	query := (&ThreadClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(schedule.Table, schedule.FieldID, selector),
+			sqlgraph.To(thread.Table, thread.FieldID),
+			sqlgraph.Edge(sqlgraph.O2O, false, schedule.ThreadTable, schedule.ThreadColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -276,6 +301,7 @@ func (_q *ScheduleQuery) Clone() *ScheduleQuery {
 		inters:      append([]Interceptor{}, _q.inters...),
 		predicates:  append([]predicate.Schedule{}, _q.predicates...),
 		withProject: _q.withProject.Clone(),
+		withThread:  _q.withThread.Clone(),
 		// clone intermediate query.
 		sql:  _q.sql.Clone(),
 		path: _q.path,
@@ -290,6 +316,17 @@ func (_q *ScheduleQuery) WithProject(opts ...func(*ProjectQuery)) *ScheduleQuery
 		opt(query)
 	}
 	_q.withProject = query
+	return _q
+}
+
+// WithThread tells the query-builder to eager-load the nodes that are connected to
+// the "thread" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *ScheduleQuery) WithThread(opts ...func(*ThreadQuery)) *ScheduleQuery {
+	query := (&ThreadClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withThread = query
 	return _q
 }
 
@@ -372,8 +409,9 @@ func (_q *ScheduleQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Sch
 		nodes       = []*Schedule{}
 		withFKs     = _q.withFKs
 		_spec       = _q.querySpec()
-		loadedTypes = [1]bool{
+		loadedTypes = [2]bool{
 			_q.withProject != nil,
+			_q.withThread != nil,
 		}
 	)
 	if _q.withProject != nil {
@@ -403,6 +441,12 @@ func (_q *ScheduleQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Sch
 	if query := _q.withProject; query != nil {
 		if err := _q.loadProject(ctx, query, nodes, nil,
 			func(n *Schedule, e *Project) { n.Edges.Project = e }); err != nil {
+			return nil, err
+		}
+	}
+	if query := _q.withThread; query != nil {
+		if err := _q.loadThread(ctx, query, nodes, nil,
+			func(n *Schedule, e *Thread) { n.Edges.Thread = e }); err != nil {
 			return nil, err
 		}
 	}
@@ -438,6 +482,34 @@ func (_q *ScheduleQuery) loadProject(ctx context.Context, query *ProjectQuery, n
 		for i := range nodes {
 			assign(nodes[i], n)
 		}
+	}
+	return nil
+}
+func (_q *ScheduleQuery) loadThread(ctx context.Context, query *ThreadQuery, nodes []*Schedule, init func(*Schedule), assign func(*Schedule, *Thread)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[int]*Schedule)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+	}
+	query.withFKs = true
+	query.Where(predicate.Thread(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(schedule.ThreadColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.schedule_thread
+		if fk == nil {
+			return fmt.Errorf(`foreign-key "schedule_thread" is nil for node %v`, n.ID)
+		}
+		node, ok := nodeids[*fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "schedule_thread" returned %v for node %v`, *fk, n.ID)
+		}
+		assign(node, n)
 	}
 	return nil
 }

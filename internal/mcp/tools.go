@@ -87,9 +87,19 @@ func handleTaskStart(args map[string]interface{}) (string, error) {
 		assignee = sheepName
 	}
 
+	// thread_id가 있으면 그 대화에, 없으면 프로젝트의 기본 대화에 넣는다.
+	var sel queue.ThreadSel
+	if v, ok := argValue(args, "thread_id"); ok {
+		n, parsed := parseIntArg(v)
+		if !parsed || n <= 0 {
+			return "", fmt.Errorf("thread_id를 해석할 수 없습니다: %v (양의 정수여야 합니다)", v)
+		}
+		sel.ThreadID = n
+	}
+
 	// 작업 생성 (pending 상태로 큐에 추가)
 	// StartTask를 호출하지 않음 - Processor가 pending 작업을 찾아서 실행함
-	task, err := queue.CreateTask(prompt, sheepID, proj.ID)
+	task, err := queue.CreateTask(prompt, sheepID, proj.ID, sel)
 	if err != nil {
 		return "", err
 	}

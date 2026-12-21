@@ -18,6 +18,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/shepherdrequest"
 	"github.com/agurrrrr/shepherd/ent/skill"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/agurrrrr/shepherd/ent/wikipageversion"
 )
@@ -145,15 +146,15 @@ func init() {
 	// sheep.NameValidator is a validator for the "name" field. It is called by the builders before save.
 	sheep.NameValidator = sheepDescName.Validators[0].(func(string) error)
 	// sheepDescConsecutiveFailures is the schema descriptor for consecutive_failures field.
-	sheepDescConsecutiveFailures := sheepFields[5].Descriptor()
+	sheepDescConsecutiveFailures := sheepFields[4].Descriptor()
 	// sheep.DefaultConsecutiveFailures holds the default value on creation for the consecutive_failures field.
 	sheep.DefaultConsecutiveFailures = sheepDescConsecutiveFailures.Default.(int)
 	// sheepDescCreatedAt is the schema descriptor for created_at field.
-	sheepDescCreatedAt := sheepFields[6].Descriptor()
+	sheepDescCreatedAt := sheepFields[5].Descriptor()
 	// sheep.DefaultCreatedAt holds the default value on creation for the created_at field.
 	sheep.DefaultCreatedAt = sheepDescCreatedAt.Default.(func() time.Time)
 	// sheepDescUpdatedAt is the schema descriptor for updated_at field.
-	sheepDescUpdatedAt := sheepFields[7].Descriptor()
+	sheepDescUpdatedAt := sheepFields[6].Descriptor()
 	// sheep.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	sheep.DefaultUpdatedAt = sheepDescUpdatedAt.Default.(func() time.Time)
 	// sheep.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
@@ -296,6 +297,22 @@ func init() {
 	taskDescCreatedAt := taskFields[23].Descriptor()
 	// task.DefaultCreatedAt holds the default value on creation for the created_at field.
 	task.DefaultCreatedAt = taskDescCreatedAt.Default.(func() time.Time)
+	threadFields := schema.Thread{}.Fields()
+	_ = threadFields
+	// threadDescTitle is the schema descriptor for title field.
+	threadDescTitle := threadFields[0].Descriptor()
+	// thread.DefaultTitle holds the default value on creation for the title field.
+	thread.DefaultTitle = threadDescTitle.Default.(string)
+	// threadDescCreatedAt is the schema descriptor for created_at field.
+	threadDescCreatedAt := threadFields[8].Descriptor()
+	// thread.DefaultCreatedAt holds the default value on creation for the created_at field.
+	thread.DefaultCreatedAt = threadDescCreatedAt.Default.(func() time.Time)
+	// threadDescUpdatedAt is the schema descriptor for updated_at field.
+	threadDescUpdatedAt := threadFields[9].Descriptor()
+	// thread.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	thread.DefaultUpdatedAt = threadDescUpdatedAt.Default.(func() time.Time)
+	// thread.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	thread.UpdateDefaultUpdatedAt = threadDescUpdatedAt.UpdateDefault.(func() time.Time)
 	wikipageFields := schema.WikiPage{}.Fields()
 	_ = wikipageFields
 	// wikipageDescSlug is the schema descriptor for slug field.

@@ -319,6 +319,8 @@ func groupConcurrencyLimit(limits map[string]int, groupKey, provider string) int
 //   - Project gate     — its project has no running task, counting tasks
 //     claimed in this or an earlier tick that have not started yet. Projects
 //     run one task at a time; a manager task without a project skips this gate.
+//   - Thread gate      — likewise its thread has no running task: a thread
+//     runs one task at a time, and the next one resumes its session.
 //   - Provider enabled — otherwise the task fails with the reason.
 //   - A fitting sheep  — when no sheep of the provider exists at all, the task
 //     fails with a reason that names the provider to create a sheep for. When
@@ -371,11 +373,11 @@ func (p *Processor) checkAndExecutePendingTasks() {
 		return
 	}
 	// A task claimed in an earlier tick stays pending until its goroutine
-	// calls StartTask. Its project is busy already.
+	// calls StartTask. Its project and thread are busy already.
 	for _, t := range pending {
-		if s := t.Edges.Sheep; s != nil && t.Edges.Project != nil {
+		if s := t.Edges.Sheep; s != nil {
 			if id, _, ok := worker.GetRunningTaskID(s.Name); ok && id == t.ID {
-				running.projects[t.Edges.Project.ID] = true
+				running.occupy(t)
 			}
 		}
 	}
@@ -384,10 +386,10 @@ func (p *Processor) checkAndExecutePendingTasks() {
 	dispatchedByGroup := make(map[string]int)
 	lastSheep := make(map[int]string)
 	for _, t := range pending {
-		proj := t.Edges.Project
-		if proj != nil && running.projects[proj.ID] {
+		if running.busy(t) {
 			continue
 		}
+		proj, th := t.Edges.Project, t.Edges.Thread
 
 		req := taskRequirement(t)
 		if !config.IsProviderEnabled(req.Provider) {
@@ -406,10 +408,13 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			choice = assign.Pick(own, idle, all, assign.Hint{Pinned: pinned.Name})
 			choice.Provider, choice.Model = req.Provider, req.Model
 		} else {
-			last, ok := lastSheep[proj.ID]
-			if !ok {
-				last = LastProjectSheep(proj.ID)
-				lastSheep[proj.ID] = last
+			var last string
+			if th != nil {
+				var ok bool
+				if last, ok = lastSheep[th.ID]; !ok {
+					last = LastThreadSheep(context.Background(), db.Client(), th.ID)
+					lastSheep[th.ID] = last
+				}
 			}
 			choice = assign.Pick(req, pool.idle, pool.all, assign.Hint{Last: last})
 		}
@@ -473,9 +478,7 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			continue
 		}
 		pool.take(choice.Sheep)
-		if proj != nil {
-			running.projects[proj.ID] = true
-		}
+		running.occupy(t)
 
 		go p.executeTask(choice.Sheep, projectName, workDir, t.ID, t.Prompt)
 		dispatched++
@@ -855,6 +858,11 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		// every review round. command follows the global session_reuse config.
 		opts.FreshSession = shepherdKind != "command"
 	}
+	threadID, err := sessionThread(context.Background(), db.Client(), taskID, shepherdKind)
+	if err != nil {
+		log.Printf("[processor] task #%d: no thread session (%v); the run starts a fresh session", taskID, err)
+	}
+	opts.ThreadID = threadID
 
 	// Execute with rate limit retry
 	var result *worker.ExecuteResult

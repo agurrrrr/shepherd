@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/schedule"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // ScheduleCreate is the builder for creating a Schedule entity.
@@ -146,6 +147,25 @@ func (_c *ScheduleCreate) SetProjectID(id int) *ScheduleCreate {
 // SetProject sets the "project" edge to the Project entity.
 func (_c *ScheduleCreate) SetProject(v *Project) *ScheduleCreate {
 	return _c.SetProjectID(v.ID)
+}
+
+// SetThreadID sets the "thread" edge to the Thread entity by ID.
+func (_c *ScheduleCreate) SetThreadID(id int) *ScheduleCreate {
+	_c.mutation.SetThreadID(id)
+	return _c
+}
+
+// SetNillableThreadID sets the "thread" edge to the Thread entity by ID if the given value is not nil.
+func (_c *ScheduleCreate) SetNillableThreadID(id *int) *ScheduleCreate {
+	if id != nil {
+		_c = _c.SetThreadID(*id)
+	}
+	return _c
+}
+
+// SetThread sets the "thread" edge to the Thread entity.
+func (_c *ScheduleCreate) SetThread(v *Thread) *ScheduleCreate {
+	return _c.SetThreadID(v.ID)
 }
 
 // Mutation returns the ScheduleMutation object of the builder.
@@ -316,6 +336,22 @@ func (_c *ScheduleCreate) createSpec() (*Schedule, *sqlgraph.CreateSpec) {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
 		_node.project_schedules = &nodes[0]
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.ThreadIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   schedule.ThreadTable,
+			Columns: []string{schedule.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec

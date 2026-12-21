@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"sync"
+	"time"
 
 	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/internal/config"
@@ -58,6 +60,13 @@ func Init() error {
 			initErr = err
 			return
 		}
+		// Provider sessions moved from sheep.session_id to threads; read
+		// them before the rebuild drops the column, too.
+		legacySessions, err := CaptureLegacySessions(context.Background(), rawDB)
+		if err != nil {
+			initErr = err
+			return
+		}
 
 		// Run auto migration
 		if err := client.Schema.Create(context.Background()); err != nil {
@@ -68,6 +77,15 @@ func Init() error {
 		if _, _, err := ApplyLegacySheepLinks(context.Background(), rawDB, legacyLinks); err != nil {
 			initErr = err
 			return
+		}
+		started := time.Now()
+		migrated, err := MigrateThreads(context.Background(), rawDB, legacySessions)
+		if err != nil {
+			initErr = err
+			return
+		}
+		if migrated != (ThreadMigration{}) {
+			log.Printf("[db] thread migration: %+v in %s", migrated, time.Since(started).Round(time.Millisecond))
 		}
 
 		// Read-only pool: WAL lets readers run concurrently with the single

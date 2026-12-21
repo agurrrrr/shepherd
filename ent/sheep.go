@@ -22,8 +22,6 @@ type Sheep struct {
 	Name string `json:"name,omitempty"`
 	// 양 상태
 	Status sheep.Status `json:"status,omitempty"`
-	// Claude Code 세션 ID
-	SessionID string `json:"session_id,omitempty"`
 	// AI provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)
 	Provider sheep.Provider `json:"provider,omitempty"`
 	// 이 양이 쓰는 모델. 비어 있으면 프로바이더의 전역 기본 모델 (embedded는 endpoint ID)
@@ -78,7 +76,7 @@ func (*Sheep) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case sheep.FieldID, sheep.FieldConsecutiveFailures:
 			values[i] = new(sql.NullInt64)
-		case sheep.FieldName, sheep.FieldStatus, sheep.FieldSessionID, sheep.FieldProvider, sheep.FieldModel:
+		case sheep.FieldName, sheep.FieldStatus, sheep.FieldProvider, sheep.FieldModel:
 			values[i] = new(sql.NullString)
 		case sheep.FieldCreatedAt, sheep.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
@@ -114,12 +112,6 @@ func (_m *Sheep) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field status", values[i])
 			} else if value.Valid {
 				_m.Status = sheep.Status(value.String)
-			}
-		case sheep.FieldSessionID:
-			if value, ok := values[i].(*sql.NullString); !ok {
-				return fmt.Errorf("unexpected type %T for field session_id", values[i])
-			} else if value.Valid {
-				_m.SessionID = value.String
 			}
 		case sheep.FieldProvider:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -202,9 +194,6 @@ func (_m *Sheep) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("status=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Status))
-	builder.WriteString(", ")
-	builder.WriteString("session_id=")
-	builder.WriteString(_m.SessionID)
 	builder.WriteString(", ")
 	builder.WriteString("provider=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Provider))

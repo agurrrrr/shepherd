@@ -15,6 +15,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/predicate"
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // IssueUpdate is the builder for updating Issue entities.
@@ -319,6 +320,25 @@ func (_u *IssueUpdate) AddTasks(v ...*Task) *IssueUpdate {
 	return _u.AddTaskIDs(ids...)
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by ID.
+func (_u *IssueUpdate) SetThreadID(id int) *IssueUpdate {
+	_u.mutation.SetThreadID(id)
+	return _u
+}
+
+// SetNillableThreadID sets the "thread" edge to the Thread entity by ID if the given value is not nil.
+func (_u *IssueUpdate) SetNillableThreadID(id *int) *IssueUpdate {
+	if id != nil {
+		_u = _u.SetThreadID(*id)
+	}
+	return _u
+}
+
+// SetThread sets the "thread" edge to the Thread entity.
+func (_u *IssueUpdate) SetThread(v *Thread) *IssueUpdate {
+	return _u.SetThreadID(v.ID)
+}
+
 // SetParent sets the "parent" edge to the Issue entity.
 func (_u *IssueUpdate) SetParent(v *Issue) *IssueUpdate {
 	return _u.SetParentID(v.ID)
@@ -369,6 +389,12 @@ func (_u *IssueUpdate) RemoveTasks(v ...*Task) *IssueUpdate {
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveTaskIDs(ids...)
+}
+
+// ClearThread clears the "thread" edge to the Thread entity.
+func (_u *IssueUpdate) ClearThread() *IssueUpdate {
+	_u.mutation.ClearThread()
+	return _u
 }
 
 // ClearParent clears the "parent" edge to the Issue entity.
@@ -605,6 +631,35 @@ func (_u *IssueUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(task.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.ThreadCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   issue.ThreadTable,
+			Columns: []string{issue.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.ThreadIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   issue.ThreadTable,
+			Columns: []string{issue.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {
@@ -995,6 +1050,25 @@ func (_u *IssueUpdateOne) AddTasks(v ...*Task) *IssueUpdateOne {
 	return _u.AddTaskIDs(ids...)
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by ID.
+func (_u *IssueUpdateOne) SetThreadID(id int) *IssueUpdateOne {
+	_u.mutation.SetThreadID(id)
+	return _u
+}
+
+// SetNillableThreadID sets the "thread" edge to the Thread entity by ID if the given value is not nil.
+func (_u *IssueUpdateOne) SetNillableThreadID(id *int) *IssueUpdateOne {
+	if id != nil {
+		_u = _u.SetThreadID(*id)
+	}
+	return _u
+}
+
+// SetThread sets the "thread" edge to the Thread entity.
+func (_u *IssueUpdateOne) SetThread(v *Thread) *IssueUpdateOne {
+	return _u.SetThreadID(v.ID)
+}
+
 // SetParent sets the "parent" edge to the Issue entity.
 func (_u *IssueUpdateOne) SetParent(v *Issue) *IssueUpdateOne {
 	return _u.SetParentID(v.ID)
@@ -1045,6 +1119,12 @@ func (_u *IssueUpdateOne) RemoveTasks(v ...*Task) *IssueUpdateOne {
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveTaskIDs(ids...)
+}
+
+// ClearThread clears the "thread" edge to the Thread entity.
+func (_u *IssueUpdateOne) ClearThread() *IssueUpdateOne {
+	_u.mutation.ClearThread()
+	return _u
 }
 
 // ClearParent clears the "parent" edge to the Issue entity.
@@ -1311,6 +1391,35 @@ func (_u *IssueUpdateOne) sqlSave(ctx context.Context) (_node *Issue, err error)
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(task.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.ThreadCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   issue.ThreadTable,
+			Columns: []string{issue.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.ThreadIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2O,
+			Inverse: false,
+			Table:   issue.ThreadTable,
+			Columns: []string{issue.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

@@ -58,9 +58,11 @@ type ProjectEdges struct {
 	WikiVersions []*WikiPageVersion `json:"wiki_versions,omitempty"`
 	// Issues holds the value of the issues edge.
 	Issues []*Issue `json:"issues,omitempty"`
+	// Threads holds the value of the threads edge.
+	Threads []*Thread `json:"threads,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [6]bool
+	loadedTypes [7]bool
 }
 
 // TasksOrErr returns the Tasks value or an error if the edge
@@ -115,6 +117,15 @@ func (e ProjectEdges) IssuesOrErr() ([]*Issue, error) {
 		return e.Issues, nil
 	}
 	return nil, &NotLoadedError{edge: "issues"}
+}
+
+// ThreadsOrErr returns the Threads value or an error if the edge
+// was not loaded in eager-loading.
+func (e ProjectEdges) ThreadsOrErr() ([]*Thread, error) {
+	if e.loadedTypes[6] {
+		return e.Threads, nil
+	}
+	return nil, &NotLoadedError{edge: "threads"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -256,6 +267,11 @@ func (_m *Project) QueryWikiVersions() *WikiPageVersionQuery {
 // QueryIssues queries the "issues" edge of the Project entity.
 func (_m *Project) QueryIssues() *IssueQuery {
 	return NewProjectClient(_m.config).QueryIssues(_m)
+}
+
+// QueryThreads queries the "threads" edge of the Project entity.
+func (_m *Project) QueryThreads() *ThreadQuery {
+	return NewProjectClient(_m.config).QueryThreads(_m)
 }
 
 // Update returns a builder for updating this Project.

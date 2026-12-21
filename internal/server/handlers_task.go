@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 	entSheep "github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -45,6 +47,13 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 	}
 	if sheepName := c.Query("sheep"); sheepName != "" {
 		query = query.Where(entTask.HasSheepWith(entSheep.Name(sheepName)))
+	}
+	if raw := c.Query("thread"); raw != "" {
+		threadID, err := strconv.Atoi(raw)
+		if err != nil {
+			return fail(c, fiber.StatusBadRequest, "invalid thread ID")
+		}
+		query = query.Where(entTask.HasThreadWith(entThread.ID(threadID)))
 	}
 	if q := c.Query("q"); q != "" {
 		query = query.Where(
@@ -99,6 +108,7 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 		Limit(limit).
 		WithProject().
 		WithSheep().
+		WithThread(func(q *ent.ThreadQuery) { q.Select(entThread.FieldID) }).
 		All(ctx)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
@@ -118,6 +128,7 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 		Model            string  `json:"model,omitempty"`
 		Sheep            string  `json:"sheep,omitempty"`
 		Project          string  `json:"project,omitempty"`
+		ThreadID         int     `json:"thread_id,omitempty"`
 		ShepherdKind     string  `json:"shepherd_kind,omitempty"`
 		RevertedAt       string  `json:"reverted_at,omitempty"`
 		CreatedAt        string  `json:"created_at"`
@@ -145,6 +156,9 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 		}
 		if t.Edges.Project != nil {
 			item.Project = t.Edges.Project.Name
+		}
+		if t.Edges.Thread != nil {
+			item.ThreadID = t.Edges.Thread.ID
 		}
 		if !t.RevertedAt.IsZero() {
 			item.RevertedAt = t.RevertedAt.Format("2006-01-02 15:04:05")
@@ -175,6 +189,9 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 		// distinguishable from "field not sent".
 		Thinking *bool  `json:"thinking,omitempty"`
 		Model    string `json:"model,omitempty"`
+		// ThreadID puts the task into that thread of the project. Omitted:
+		// the project's default thread.
+		ThreadID int `json:"thread_id,omitempty"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid request body")
@@ -213,6 +230,9 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 	if projectID == 0 && sheep != nil && !names.IsManager(sheep.Name) {
 		return fail(c, fiber.StatusBadRequest, "project_name is required")
 	}
+	if body.ThreadID != 0 && projectID == 0 {
+		return fail(c, fiber.StatusBadRequest, "thread_id needs project_name")
+	}
 
 	var t *ent.Task
 	switch {
@@ -221,14 +241,14 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 		if sheep != nil {
 			sheepID = sheep.ID
 		}
-		t, err = queue.CreateTask(body.Prompt, sheepID, projectID)
+		t, err = queue.CreateTask(body.Prompt, sheepID, projectID, queue.ThreadSel{ThreadID: body.ThreadID})
 	case sheep != nil:
 		t, err = queue.CreateManagerTask(body.Prompt, sheep.ID)
 	default:
 		return fail(c, fiber.StatusBadRequest, "sheep_name or project_name is required")
 	}
 	if err != nil {
-		return fail(c, fiber.StatusInternalServerError, err.Error())
+		return failTaskCreate(c, err)
 	}
 
 	// Stash the explicit thinking flag (if any) so the worker picks it up
@@ -250,11 +270,31 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 		"task_id":      t.ID,
 		"sheep_name":   body.SheepName,
 		"project_name": body.ProjectName,
+		"thread_id":    taskThreadID(t),
 	}
 	if notice := noSheepNotice(); notice != "" {
 		resp["notice"] = notice
 	}
 	return success(c, resp)
+}
+
+// failTaskCreate answers a failed task creation: 400 when the task named a
+// thread it may not join, 500 otherwise.
+func failTaskCreate(c *fiber.Ctx, err error) error {
+	if errors.Is(err, queue.ErrInvalidThread) {
+		return fail(c, fiber.StatusBadRequest, err.Error())
+	}
+	return fail(c, fiber.StatusInternalServerError, err.Error())
+}
+
+// taskThreadID returns the ID of the thread a freshly created task joined, or
+// 0 for a task without one.
+func taskThreadID(t *ent.Task) int {
+	id, err := t.QueryThread().OnlyID(context.Background())
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 // GET /api/tasks/:id
@@ -305,6 +345,9 @@ func (s *Server) handleGetTask(c *fiber.Ctx) error {
 	}
 	if t.Edges.Project != nil {
 		result["project"] = t.Edges.Project.Name
+	}
+	if t.Edges.Thread != nil {
+		result["thread_id"] = t.Edges.Thread.ID
 	}
 
 	if t.Status == entTask.StatusRunning && t.Edges.Sheep != nil {
@@ -537,7 +580,7 @@ func (s *Server) handleRetryTask(c *fiber.Ctx) error {
 	}
 	newTask, err := queue.CreateRetryTask(t)
 	if err != nil {
-		return fail(c, fiber.StatusInternalServerError, err.Error())
+		return failTaskCreate(c, err)
 	}
 
 	if s.processor != nil {
@@ -582,6 +625,7 @@ func (s *Server) handleRetryFromTask(c *fiber.Ctx) error {
 		WithSheep().
 		WithProject().
 		WithIssue().
+		WithThread().
 		Order(ent.Asc(entTask.FieldID)).
 		All(ctx)
 	if err != nil {

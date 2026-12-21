@@ -285,6 +285,13 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	api.Get("/projects/:name", s.handleGetProject)
 	api.Patch("/projects/:name", s.handleUpdateProject)
 	api.Delete("/projects/:name", s.handleDeleteProject)
+
+	// Threads (conversations) of a project
+	api.Get("/projects/:name/threads", s.handleListThreads)
+	api.Post("/projects/:name/threads", s.handleCreateThread)
+	api.Get("/threads/:id", s.handleGetThread)
+	api.Patch("/threads/:id", s.handleUpdateThread)
+
 	api.Get("/projects/:name/docs", s.handleListDocs)
 	api.Get("/projects/:name/docs-download/*", s.handleDownloadDoc)
 	api.Get("/projects/:name/docs/*", s.handleGetDoc)

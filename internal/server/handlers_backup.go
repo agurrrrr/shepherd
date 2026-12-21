@@ -16,8 +16,10 @@ import (
 	"github.com/agurrrrr/shepherd/ent"
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
+	"github.com/agurrrrr/shepherd/internal/queue"
 )
 
 // GET /api/settings/db-backup
@@ -62,7 +64,7 @@ func (s *Server) handleExportTasks(c *fiber.Ctx) error {
 	if projectName != "" {
 		q = q.Where(entTask.HasProjectWith(entProject.Name(projectName)))
 	}
-	tasks, err := q.WithProject().WithSheep().Order(ent.Asc(entTask.FieldID)).All(ctx)
+	tasks, err := q.WithProject().WithSheep().WithThread().Order(ent.Asc(entTask.FieldID)).All(ctx)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
@@ -115,6 +117,11 @@ func (s *Server) handleExportTasks(c *fiber.Ctx) error {
 			"checkpoint_error": t.CheckpointError,
 			"revert_pre":       t.RevertPre,
 		}
+		if th := t.Edges.Thread; th != nil {
+			rec["thread_id"] = th.ID
+			rec["thread_kind"] = string(th.Kind)
+			rec["thread_title"] = th.Title
+		}
 		if !t.RevertedAt.IsZero() {
 			rec["reverted_at"] = t.RevertedAt.UTC().Format(time.RFC3339Nano)
 		}
@@ -158,6 +165,12 @@ type taskRecord struct {
 	SheepName     string   `json:"sheep_name"`
 	ProjectName   string   `json:"project_name"`
 	SheepProvider string   `json:"sheep_provider"`
+
+	// The thread the task belonged to in the exporting database. Exports
+	// made before threads existed have none.
+	ThreadID    int    `json:"thread_id"`
+	ThreadKind  string `json:"thread_kind"`
+	ThreadTitle string `json:"thread_title"`
 
 	// Older exports could put the project beside the sheep instead of on the
 	// task. Accept those shapes without failing the import.
@@ -440,6 +453,8 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 		setDefaultProvider(projByName[sh.projectName()], sh.Provider)
 	}
 
+	threads := importThreads{created: map[[2]int]int{}}
+
 	imported := 0
 	skipped := 0
 	duplicates := 0
@@ -531,6 +546,12 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 				creator = creator.SetSheepID(id)
 			}
 		}
+		threadID, err := threads.resolve(ctx, client, projID, r)
+		if err != nil {
+			failed++
+			continue
+		}
+		creator = creator.SetThreadID(threadID)
 
 		if _, err := creator.Save(ctx); err != nil {
 			failed++
@@ -546,6 +567,32 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 		"failed":     failed,
 		"total":      len(records),
 	})
+}
+
+// importThreads maps the threads of an export onto the importing database.
+// Issue and schedule links are not exported, so only a default thread maps to
+// something that exists here: the project's default thread. Every other
+// exported thread becomes one new chat thread with the same title, made when
+// its first task is imported. Records without a thread (exports from before
+// threads) join the project's default thread, as the upgrade migration does.
+type importThreads struct {
+	created map[[2]int]int // (project ID, exported thread ID) → thread ID
+}
+
+func (it importThreads) resolve(ctx context.Context, client *ent.Client, projectID int, r taskRecord) (int, error) {
+	if r.ThreadID == 0 || r.ThreadKind == string(entThread.KindDefault) {
+		return queue.DefaultThread(ctx, client, projectID)
+	}
+	key := [2]int{projectID, r.ThreadID}
+	if id, ok := it.created[key]; ok {
+		return id, nil
+	}
+	th, err := queue.CreateChatThread(ctx, client, projectID, r.ThreadTitle)
+	if err != nil {
+		return 0, err
+	}
+	it.created[key] = th.ID
+	return th.ID, nil
 }
 
 func parseFlexibleTime(s string) (time.Time, error) {

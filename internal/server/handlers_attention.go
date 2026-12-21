@@ -57,7 +57,8 @@ func (s *Server) handleAckAttention(c *fiber.Ctx) error {
 // The CLI has `sheep reset` but the API had no counterpart, so the panel's
 // "서킷 초기화" button had nothing to call. Body is optional:
 //
-//	{"clear_session": true} additionally clears the sheep's session id.
+//	{"clear_session": true} additionally clears the session of the thread
+//	the sheep ran last.
 //
 // Reset refuses (409/400) when the sheep still owns a live running task; the
 // error text explains why. On success the processor is nudged so a freshly

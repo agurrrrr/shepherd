@@ -69,6 +69,8 @@ const (
 	EdgeProject = "project"
 	// EdgeIssue holds the string denoting the issue edge name in mutations.
 	EdgeIssue = "issue"
+	// EdgeThread holds the string denoting the thread edge name in mutations.
+	EdgeThread = "thread"
 	// Table holds the table name of the task in the database.
 	Table = "tasks"
 	// SheepTable is the table that holds the sheep relation/edge.
@@ -92,6 +94,13 @@ const (
 	IssueInverseTable = "issues"
 	// IssueColumn is the table column denoting the issue relation/edge.
 	IssueColumn = "issue_tasks"
+	// ThreadTable is the table that holds the thread relation/edge.
+	ThreadTable = "tasks"
+	// ThreadInverseTable is the table name for the Thread entity.
+	// It exists in this package in order to avoid circular dependency with the "thread" package.
+	ThreadInverseTable = "threads"
+	// ThreadColumn is the table column denoting the thread relation/edge.
+	ThreadColumn = "thread_tasks"
 )
 
 // Columns holds all SQL columns for task fields.
@@ -129,6 +138,7 @@ var ForeignKeys = []string{
 	"issue_tasks",
 	"project_tasks",
 	"sheep_tasks",
+	"thread_tasks",
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -332,6 +342,13 @@ func ByIssueField(field string, opts ...sql.OrderTermOption) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newIssueStep(), sql.OrderByField(field, opts...))
 	}
 }
+
+// ByThreadField orders the results by thread field.
+func ByThreadField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newThreadStep(), sql.OrderByField(field, opts...))
+	}
+}
 func newSheepStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
@@ -351,5 +368,12 @@ func newIssueStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(IssueInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.M2O, true, IssueTable, IssueColumn),
+	)
+}
+func newThreadStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(ThreadInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, true, ThreadTable, ThreadColumn),
 	)
 }

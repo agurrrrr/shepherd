@@ -24,6 +24,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/shepherdrequest"
 	"github.com/agurrrrr/shepherd/ent/skill"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/agurrrrr/shepherd/ent/wikipageversion"
 )
@@ -49,6 +50,7 @@ const (
 	TypeShepherdRequest = "ShepherdRequest"
 	TypeSkill           = "Skill"
 	TypeTask            = "Task"
+	TypeThread          = "Thread"
 	TypeWikiPage        = "WikiPage"
 	TypeWikiPageVersion = "WikiPageVersion"
 )
@@ -712,6 +714,8 @@ type IssueMutation struct {
 	tasks                map[int]struct{}
 	removedtasks         map[int]struct{}
 	clearedtasks         bool
+	thread               *int
+	clearedthread        bool
 	parent               *int
 	clearedparent        bool
 	children             map[int]struct{}
@@ -1626,6 +1630,45 @@ func (m *IssueMutation) ResetTasks() {
 	m.removedtasks = nil
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by id.
+func (m *IssueMutation) SetThreadID(id int) {
+	m.thread = &id
+}
+
+// ClearThread clears the "thread" edge to the Thread entity.
+func (m *IssueMutation) ClearThread() {
+	m.clearedthread = true
+}
+
+// ThreadCleared reports if the "thread" edge to the Thread entity was cleared.
+func (m *IssueMutation) ThreadCleared() bool {
+	return m.clearedthread
+}
+
+// ThreadID returns the "thread" edge ID in the mutation.
+func (m *IssueMutation) ThreadID() (id int, exists bool) {
+	if m.thread != nil {
+		return *m.thread, true
+	}
+	return
+}
+
+// ThreadIDs returns the "thread" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ThreadID instead. It exists only for internal usage by the builders.
+func (m *IssueMutation) ThreadIDs() (ids []int) {
+	if id := m.thread; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetThread resets all changes to the "thread" edge.
+func (m *IssueMutation) ResetThread() {
+	m.thread = nil
+	m.clearedthread = false
+}
+
 // ClearParent clears the "parent" edge to the Issue entity.
 func (m *IssueMutation) ClearParent() {
 	m.clearedparent = true
@@ -2167,12 +2210,15 @@ func (m *IssueMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *IssueMutation) AddedEdges() []string {
-	edges := make([]string, 0, 4)
+	edges := make([]string, 0, 5)
 	if m.project != nil {
 		edges = append(edges, issue.EdgeProject)
 	}
 	if m.tasks != nil {
 		edges = append(edges, issue.EdgeTasks)
+	}
+	if m.thread != nil {
+		edges = append(edges, issue.EdgeThread)
 	}
 	if m.parent != nil {
 		edges = append(edges, issue.EdgeParent)
@@ -2197,6 +2243,10 @@ func (m *IssueMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case issue.EdgeThread:
+		if id := m.thread; id != nil {
+			return []ent.Value{*id}
+		}
 	case issue.EdgeParent:
 		if id := m.parent; id != nil {
 			return []ent.Value{*id}
@@ -2213,7 +2263,7 @@ func (m *IssueMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *IssueMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 4)
+	edges := make([]string, 0, 5)
 	if m.removedtasks != nil {
 		edges = append(edges, issue.EdgeTasks)
 	}
@@ -2245,12 +2295,15 @@ func (m *IssueMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *IssueMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 4)
+	edges := make([]string, 0, 5)
 	if m.clearedproject {
 		edges = append(edges, issue.EdgeProject)
 	}
 	if m.clearedtasks {
 		edges = append(edges, issue.EdgeTasks)
+	}
+	if m.clearedthread {
+		edges = append(edges, issue.EdgeThread)
 	}
 	if m.clearedparent {
 		edges = append(edges, issue.EdgeParent)
@@ -2269,6 +2322,8 @@ func (m *IssueMutation) EdgeCleared(name string) bool {
 		return m.clearedproject
 	case issue.EdgeTasks:
 		return m.clearedtasks
+	case issue.EdgeThread:
+		return m.clearedthread
 	case issue.EdgeParent:
 		return m.clearedparent
 	case issue.EdgeChildren:
@@ -2283,6 +2338,9 @@ func (m *IssueMutation) ClearEdge(name string) error {
 	switch name {
 	case issue.EdgeProject:
 		m.ClearProject()
+		return nil
+	case issue.EdgeThread:
+		m.ClearThread()
 		return nil
 	case issue.EdgeParent:
 		m.ClearParent()
@@ -2300,6 +2358,9 @@ func (m *IssueMutation) ResetEdge(name string) error {
 		return nil
 	case issue.EdgeTasks:
 		m.ResetTasks()
+		return nil
+	case issue.EdgeThread:
+		m.ResetThread()
 		return nil
 	case issue.EdgeParent:
 		m.ResetParent()
@@ -3329,6 +3390,9 @@ type ProjectMutation struct {
 	issues               map[int]struct{}
 	removedissues        map[int]struct{}
 	clearedissues        bool
+	threads              map[int]struct{}
+	removedthreads       map[int]struct{}
+	clearedthreads       bool
 	done                 bool
 	oldValue             func(context.Context) (*Project, error)
 	predicates           []predicate.Project
@@ -4181,6 +4245,60 @@ func (m *ProjectMutation) ResetIssues() {
 	m.removedissues = nil
 }
 
+// AddThreadIDs adds the "threads" edge to the Thread entity by ids.
+func (m *ProjectMutation) AddThreadIDs(ids ...int) {
+	if m.threads == nil {
+		m.threads = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.threads[ids[i]] = struct{}{}
+	}
+}
+
+// ClearThreads clears the "threads" edge to the Thread entity.
+func (m *ProjectMutation) ClearThreads() {
+	m.clearedthreads = true
+}
+
+// ThreadsCleared reports if the "threads" edge to the Thread entity was cleared.
+func (m *ProjectMutation) ThreadsCleared() bool {
+	return m.clearedthreads
+}
+
+// RemoveThreadIDs removes the "threads" edge to the Thread entity by IDs.
+func (m *ProjectMutation) RemoveThreadIDs(ids ...int) {
+	if m.removedthreads == nil {
+		m.removedthreads = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.threads, ids[i])
+		m.removedthreads[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedThreads returns the removed IDs of the "threads" edge to the Thread entity.
+func (m *ProjectMutation) RemovedThreadsIDs() (ids []int) {
+	for id := range m.removedthreads {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ThreadsIDs returns the "threads" edge IDs in the mutation.
+func (m *ProjectMutation) ThreadsIDs() (ids []int) {
+	for id := range m.threads {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetThreads resets all changes to the "threads" edge.
+func (m *ProjectMutation) ResetThreads() {
+	m.threads = nil
+	m.clearedthreads = false
+	m.removedthreads = nil
+}
+
 // Where appends a list predicates to the ProjectMutation builder.
 func (m *ProjectMutation) Where(ps ...predicate.Project) {
 	m.predicates = append(m.predicates, ps...)
@@ -4500,7 +4618,7 @@ func (m *ProjectMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *ProjectMutation) AddedEdges() []string {
-	edges := make([]string, 0, 6)
+	edges := make([]string, 0, 7)
 	if m.tasks != nil {
 		edges = append(edges, project.EdgeTasks)
 	}
@@ -4518,6 +4636,9 @@ func (m *ProjectMutation) AddedEdges() []string {
 	}
 	if m.issues != nil {
 		edges = append(edges, project.EdgeIssues)
+	}
+	if m.threads != nil {
+		edges = append(edges, project.EdgeThreads)
 	}
 	return edges
 }
@@ -4562,13 +4683,19 @@ func (m *ProjectMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case project.EdgeThreads:
+		ids := make([]ent.Value, 0, len(m.threads))
+		for id := range m.threads {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *ProjectMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 6)
+	edges := make([]string, 0, 7)
 	if m.removedtasks != nil {
 		edges = append(edges, project.EdgeTasks)
 	}
@@ -4586,6 +4713,9 @@ func (m *ProjectMutation) RemovedEdges() []string {
 	}
 	if m.removedissues != nil {
 		edges = append(edges, project.EdgeIssues)
+	}
+	if m.removedthreads != nil {
+		edges = append(edges, project.EdgeThreads)
 	}
 	return edges
 }
@@ -4630,13 +4760,19 @@ func (m *ProjectMutation) RemovedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case project.EdgeThreads:
+		ids := make([]ent.Value, 0, len(m.removedthreads))
+		for id := range m.removedthreads {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *ProjectMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 6)
+	edges := make([]string, 0, 7)
 	if m.clearedtasks {
 		edges = append(edges, project.EdgeTasks)
 	}
@@ -4654,6 +4790,9 @@ func (m *ProjectMutation) ClearedEdges() []string {
 	}
 	if m.clearedissues {
 		edges = append(edges, project.EdgeIssues)
+	}
+	if m.clearedthreads {
+		edges = append(edges, project.EdgeThreads)
 	}
 	return edges
 }
@@ -4674,6 +4813,8 @@ func (m *ProjectMutation) EdgeCleared(name string) bool {
 		return m.clearedwiki_versions
 	case project.EdgeIssues:
 		return m.clearedissues
+	case project.EdgeThreads:
+		return m.clearedthreads
 	}
 	return false
 }
@@ -4708,6 +4849,9 @@ func (m *ProjectMutation) ResetEdge(name string) error {
 	case project.EdgeIssues:
 		m.ResetIssues()
 		return nil
+	case project.EdgeThreads:
+		m.ResetThreads()
+		return nil
 	}
 	return fmt.Errorf("unknown Project edge %s", name)
 }
@@ -4732,6 +4876,8 @@ type ScheduleMutation struct {
 	clearedFields       map[string]struct{}
 	project             *int
 	clearedproject      bool
+	thread              *int
+	clearedthread       bool
 	done                bool
 	oldValue            func(context.Context) (*Schedule, error)
 	predicates          []predicate.Schedule
@@ -5307,6 +5453,45 @@ func (m *ScheduleMutation) ResetProject() {
 	m.clearedproject = false
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by id.
+func (m *ScheduleMutation) SetThreadID(id int) {
+	m.thread = &id
+}
+
+// ClearThread clears the "thread" edge to the Thread entity.
+func (m *ScheduleMutation) ClearThread() {
+	m.clearedthread = true
+}
+
+// ThreadCleared reports if the "thread" edge to the Thread entity was cleared.
+func (m *ScheduleMutation) ThreadCleared() bool {
+	return m.clearedthread
+}
+
+// ThreadID returns the "thread" edge ID in the mutation.
+func (m *ScheduleMutation) ThreadID() (id int, exists bool) {
+	if m.thread != nil {
+		return *m.thread, true
+	}
+	return
+}
+
+// ThreadIDs returns the "thread" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ThreadID instead. It exists only for internal usage by the builders.
+func (m *ScheduleMutation) ThreadIDs() (ids []int) {
+	if id := m.thread; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetThread resets all changes to the "thread" edge.
+func (m *ScheduleMutation) ResetThread() {
+	m.thread = nil
+	m.clearedthread = false
+}
+
 // Where appends a list predicates to the ScheduleMutation builder.
 func (m *ScheduleMutation) Where(ps ...predicate.Schedule) {
 	m.predicates = append(m.predicates, ps...)
@@ -5635,9 +5820,12 @@ func (m *ScheduleMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *ScheduleMutation) AddedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.project != nil {
 		edges = append(edges, schedule.EdgeProject)
+	}
+	if m.thread != nil {
+		edges = append(edges, schedule.EdgeThread)
 	}
 	return edges
 }
@@ -5650,13 +5838,17 @@ func (m *ScheduleMutation) AddedIDs(name string) []ent.Value {
 		if id := m.project; id != nil {
 			return []ent.Value{*id}
 		}
+	case schedule.EdgeThread:
+		if id := m.thread; id != nil {
+			return []ent.Value{*id}
+		}
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *ScheduleMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	return edges
 }
 
@@ -5668,9 +5860,12 @@ func (m *ScheduleMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *ScheduleMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.clearedproject {
 		edges = append(edges, schedule.EdgeProject)
+	}
+	if m.clearedthread {
+		edges = append(edges, schedule.EdgeThread)
 	}
 	return edges
 }
@@ -5681,6 +5876,8 @@ func (m *ScheduleMutation) EdgeCleared(name string) bool {
 	switch name {
 	case schedule.EdgeProject:
 		return m.clearedproject
+	case schedule.EdgeThread:
+		return m.clearedthread
 	}
 	return false
 }
@@ -5692,6 +5889,9 @@ func (m *ScheduleMutation) ClearEdge(name string) error {
 	case schedule.EdgeProject:
 		m.ClearProject()
 		return nil
+	case schedule.EdgeThread:
+		m.ClearThread()
+		return nil
 	}
 	return fmt.Errorf("unknown Schedule unique edge %s", name)
 }
@@ -5702,6 +5902,9 @@ func (m *ScheduleMutation) ResetEdge(name string) error {
 	switch name {
 	case schedule.EdgeProject:
 		m.ResetProject()
+		return nil
+	case schedule.EdgeThread:
+		m.ResetThread()
 		return nil
 	}
 	return fmt.Errorf("unknown Schedule edge %s", name)
@@ -5715,7 +5918,6 @@ type SheepMutation struct {
 	id                      *int
 	name                    *string
 	status                  *sheep.Status
-	session_id              *string
 	provider                *sheep.Provider
 	model                   *string
 	consecutive_failures    *int
@@ -5901,55 +6103,6 @@ func (m *SheepMutation) OldStatus(ctx context.Context) (v sheep.Status, err erro
 // ResetStatus resets all changes to the "status" field.
 func (m *SheepMutation) ResetStatus() {
 	m.status = nil
-}
-
-// SetSessionID sets the "session_id" field.
-func (m *SheepMutation) SetSessionID(s string) {
-	m.session_id = &s
-}
-
-// SessionID returns the value of the "session_id" field in the mutation.
-func (m *SheepMutation) SessionID() (r string, exists bool) {
-	v := m.session_id
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldSessionID returns the old "session_id" field's value of the Sheep entity.
-// If the Sheep object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *SheepMutation) OldSessionID(ctx context.Context) (v string, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldSessionID is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldSessionID requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldSessionID: %w", err)
-	}
-	return oldValue.SessionID, nil
-}
-
-// ClearSessionID clears the value of the "session_id" field.
-func (m *SheepMutation) ClearSessionID() {
-	m.session_id = nil
-	m.clearedFields[sheep.FieldSessionID] = struct{}{}
-}
-
-// SessionIDCleared returns if the "session_id" field was cleared in this mutation.
-func (m *SheepMutation) SessionIDCleared() bool {
-	_, ok := m.clearedFields[sheep.FieldSessionID]
-	return ok
-}
-
-// ResetSessionID resets all changes to the "session_id" field.
-func (m *SheepMutation) ResetSessionID() {
-	m.session_id = nil
-	delete(m.clearedFields, sheep.FieldSessionID)
 }
 
 // SetProvider sets the "provider" field.
@@ -6292,15 +6445,12 @@ func (m *SheepMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SheepMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 7)
 	if m.name != nil {
 		fields = append(fields, sheep.FieldName)
 	}
 	if m.status != nil {
 		fields = append(fields, sheep.FieldStatus)
-	}
-	if m.session_id != nil {
-		fields = append(fields, sheep.FieldSessionID)
 	}
 	if m.provider != nil {
 		fields = append(fields, sheep.FieldProvider)
@@ -6329,8 +6479,6 @@ func (m *SheepMutation) Field(name string) (ent.Value, bool) {
 		return m.Name()
 	case sheep.FieldStatus:
 		return m.Status()
-	case sheep.FieldSessionID:
-		return m.SessionID()
 	case sheep.FieldProvider:
 		return m.Provider()
 	case sheep.FieldModel:
@@ -6354,8 +6502,6 @@ func (m *SheepMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldName(ctx)
 	case sheep.FieldStatus:
 		return m.OldStatus(ctx)
-	case sheep.FieldSessionID:
-		return m.OldSessionID(ctx)
 	case sheep.FieldProvider:
 		return m.OldProvider(ctx)
 	case sheep.FieldModel:
@@ -6388,13 +6534,6 @@ func (m *SheepMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetStatus(v)
-		return nil
-	case sheep.FieldSessionID:
-		v, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetSessionID(v)
 		return nil
 	case sheep.FieldProvider:
 		v, ok := value.(sheep.Provider)
@@ -6476,9 +6615,6 @@ func (m *SheepMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *SheepMutation) ClearedFields() []string {
 	var fields []string
-	if m.FieldCleared(sheep.FieldSessionID) {
-		fields = append(fields, sheep.FieldSessionID)
-	}
 	if m.FieldCleared(sheep.FieldModel) {
 		fields = append(fields, sheep.FieldModel)
 	}
@@ -6496,9 +6632,6 @@ func (m *SheepMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *SheepMutation) ClearField(name string) error {
 	switch name {
-	case sheep.FieldSessionID:
-		m.ClearSessionID()
-		return nil
 	case sheep.FieldModel:
 		m.ClearModel()
 		return nil
@@ -6515,9 +6648,6 @@ func (m *SheepMutation) ResetField(name string) error {
 		return nil
 	case sheep.FieldStatus:
 		m.ResetStatus()
-		return nil
-	case sheep.FieldSessionID:
-		m.ResetSessionID()
 		return nil
 	case sheep.FieldProvider:
 		m.ResetProvider()
@@ -10208,6 +10338,8 @@ type TaskMutation struct {
 	clearedproject       bool
 	issue                *int
 	clearedissue         bool
+	thread               *int
+	clearedthread        bool
 	done                 bool
 	oldValue             func(context.Context) (*Task, error)
 	predicates           []predicate.Task
@@ -11723,6 +11855,45 @@ func (m *TaskMutation) ResetIssue() {
 	m.clearedissue = false
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by id.
+func (m *TaskMutation) SetThreadID(id int) {
+	m.thread = &id
+}
+
+// ClearThread clears the "thread" edge to the Thread entity.
+func (m *TaskMutation) ClearThread() {
+	m.clearedthread = true
+}
+
+// ThreadCleared reports if the "thread" edge to the Thread entity was cleared.
+func (m *TaskMutation) ThreadCleared() bool {
+	return m.clearedthread
+}
+
+// ThreadID returns the "thread" edge ID in the mutation.
+func (m *TaskMutation) ThreadID() (id int, exists bool) {
+	if m.thread != nil {
+		return *m.thread, true
+	}
+	return
+}
+
+// ThreadIDs returns the "thread" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ThreadID instead. It exists only for internal usage by the builders.
+func (m *TaskMutation) ThreadIDs() (ids []int) {
+	if id := m.thread; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetThread resets all changes to the "thread" edge.
+func (m *TaskMutation) ResetThread() {
+	m.thread = nil
+	m.clearedthread = false
+}
+
 // Where appends a list predicates to the TaskMutation builder.
 func (m *TaskMutation) Where(ps ...predicate.Task) {
 	m.predicates = append(m.predicates, ps...)
@@ -12451,7 +12622,7 @@ func (m *TaskMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *TaskMutation) AddedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
 	if m.sheep != nil {
 		edges = append(edges, task.EdgeSheep)
 	}
@@ -12460,6 +12631,9 @@ func (m *TaskMutation) AddedEdges() []string {
 	}
 	if m.issue != nil {
 		edges = append(edges, task.EdgeIssue)
+	}
+	if m.thread != nil {
+		edges = append(edges, task.EdgeThread)
 	}
 	return edges
 }
@@ -12480,13 +12654,17 @@ func (m *TaskMutation) AddedIDs(name string) []ent.Value {
 		if id := m.issue; id != nil {
 			return []ent.Value{*id}
 		}
+	case task.EdgeThread:
+		if id := m.thread; id != nil {
+			return []ent.Value{*id}
+		}
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *TaskMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
 	return edges
 }
 
@@ -12498,7 +12676,7 @@ func (m *TaskMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *TaskMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
 	if m.clearedsheep {
 		edges = append(edges, task.EdgeSheep)
 	}
@@ -12507,6 +12685,9 @@ func (m *TaskMutation) ClearedEdges() []string {
 	}
 	if m.clearedissue {
 		edges = append(edges, task.EdgeIssue)
+	}
+	if m.clearedthread {
+		edges = append(edges, task.EdgeThread)
 	}
 	return edges
 }
@@ -12521,6 +12702,8 @@ func (m *TaskMutation) EdgeCleared(name string) bool {
 		return m.clearedproject
 	case task.EdgeIssue:
 		return m.clearedissue
+	case task.EdgeThread:
+		return m.clearedthread
 	}
 	return false
 }
@@ -12537,6 +12720,9 @@ func (m *TaskMutation) ClearEdge(name string) error {
 		return nil
 	case task.EdgeIssue:
 		m.ClearIssue()
+		return nil
+	case task.EdgeThread:
+		m.ClearThread()
 		return nil
 	}
 	return fmt.Errorf("unknown Task unique edge %s", name)
@@ -12555,8 +12741,1245 @@ func (m *TaskMutation) ResetEdge(name string) error {
 	case task.EdgeIssue:
 		m.ResetIssue()
 		return nil
+	case task.EdgeThread:
+		m.ResetThread()
+		return nil
 	}
 	return fmt.Errorf("unknown Task edge %s", name)
+}
+
+// ThreadMutation represents an operation that mutates the Thread nodes in the graph.
+type ThreadMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	title            *string
+	kind             *thread.Kind
+	status           *thread.Status
+	session_id       *string
+	session_provider *string
+	session_dir      *string
+	merge_state      *thread.MergeState
+	merge_detail     *string
+	created_at       *time.Time
+	updated_at       *time.Time
+	closed_at        *time.Time
+	clearedFields    map[string]struct{}
+	project          *int
+	clearedproject   bool
+	issue            *int
+	clearedissue     bool
+	schedule         *int
+	clearedschedule  bool
+	tasks            map[int]struct{}
+	removedtasks     map[int]struct{}
+	clearedtasks     bool
+	done             bool
+	oldValue         func(context.Context) (*Thread, error)
+	predicates       []predicate.Thread
+}
+
+var _ ent.Mutation = (*ThreadMutation)(nil)
+
+// threadOption allows management of the mutation configuration using functional options.
+type threadOption func(*ThreadMutation)
+
+// newThreadMutation creates new mutation for the Thread entity.
+func newThreadMutation(c config, op Op, opts ...threadOption) *ThreadMutation {
+	m := &ThreadMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeThread,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withThreadID sets the ID field of the mutation.
+func withThreadID(id int) threadOption {
+	return func(m *ThreadMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *Thread
+		)
+		m.oldValue = func(ctx context.Context) (*Thread, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().Thread.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withThread sets the old Thread of the mutation.
+func withThread(node *Thread) threadOption {
+	return func(m *ThreadMutation) {
+		m.oldValue = func(context.Context) (*Thread, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ThreadMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ThreadMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ThreadMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ThreadMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().Thread.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetTitle sets the "title" field.
+func (m *ThreadMutation) SetTitle(s string) {
+	m.title = &s
+}
+
+// Title returns the value of the "title" field in the mutation.
+func (m *ThreadMutation) Title() (r string, exists bool) {
+	v := m.title
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTitle returns the old "title" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldTitle(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTitle is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTitle requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTitle: %w", err)
+	}
+	return oldValue.Title, nil
+}
+
+// ResetTitle resets all changes to the "title" field.
+func (m *ThreadMutation) ResetTitle() {
+	m.title = nil
+}
+
+// SetKind sets the "kind" field.
+func (m *ThreadMutation) SetKind(t thread.Kind) {
+	m.kind = &t
+}
+
+// Kind returns the value of the "kind" field in the mutation.
+func (m *ThreadMutation) Kind() (r thread.Kind, exists bool) {
+	v := m.kind
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKind returns the old "kind" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldKind(ctx context.Context) (v thread.Kind, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKind is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKind requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKind: %w", err)
+	}
+	return oldValue.Kind, nil
+}
+
+// ResetKind resets all changes to the "kind" field.
+func (m *ThreadMutation) ResetKind() {
+	m.kind = nil
+}
+
+// SetStatus sets the "status" field.
+func (m *ThreadMutation) SetStatus(t thread.Status) {
+	m.status = &t
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *ThreadMutation) Status() (r thread.Status, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldStatus(ctx context.Context) (v thread.Status, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *ThreadMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetSessionID sets the "session_id" field.
+func (m *ThreadMutation) SetSessionID(s string) {
+	m.session_id = &s
+}
+
+// SessionID returns the value of the "session_id" field in the mutation.
+func (m *ThreadMutation) SessionID() (r string, exists bool) {
+	v := m.session_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSessionID returns the old "session_id" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldSessionID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSessionID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSessionID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSessionID: %w", err)
+	}
+	return oldValue.SessionID, nil
+}
+
+// ClearSessionID clears the value of the "session_id" field.
+func (m *ThreadMutation) ClearSessionID() {
+	m.session_id = nil
+	m.clearedFields[thread.FieldSessionID] = struct{}{}
+}
+
+// SessionIDCleared returns if the "session_id" field was cleared in this mutation.
+func (m *ThreadMutation) SessionIDCleared() bool {
+	_, ok := m.clearedFields[thread.FieldSessionID]
+	return ok
+}
+
+// ResetSessionID resets all changes to the "session_id" field.
+func (m *ThreadMutation) ResetSessionID() {
+	m.session_id = nil
+	delete(m.clearedFields, thread.FieldSessionID)
+}
+
+// SetSessionProvider sets the "session_provider" field.
+func (m *ThreadMutation) SetSessionProvider(s string) {
+	m.session_provider = &s
+}
+
+// SessionProvider returns the value of the "session_provider" field in the mutation.
+func (m *ThreadMutation) SessionProvider() (r string, exists bool) {
+	v := m.session_provider
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSessionProvider returns the old "session_provider" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldSessionProvider(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSessionProvider is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSessionProvider requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSessionProvider: %w", err)
+	}
+	return oldValue.SessionProvider, nil
+}
+
+// ClearSessionProvider clears the value of the "session_provider" field.
+func (m *ThreadMutation) ClearSessionProvider() {
+	m.session_provider = nil
+	m.clearedFields[thread.FieldSessionProvider] = struct{}{}
+}
+
+// SessionProviderCleared returns if the "session_provider" field was cleared in this mutation.
+func (m *ThreadMutation) SessionProviderCleared() bool {
+	_, ok := m.clearedFields[thread.FieldSessionProvider]
+	return ok
+}
+
+// ResetSessionProvider resets all changes to the "session_provider" field.
+func (m *ThreadMutation) ResetSessionProvider() {
+	m.session_provider = nil
+	delete(m.clearedFields, thread.FieldSessionProvider)
+}
+
+// SetSessionDir sets the "session_dir" field.
+func (m *ThreadMutation) SetSessionDir(s string) {
+	m.session_dir = &s
+}
+
+// SessionDir returns the value of the "session_dir" field in the mutation.
+func (m *ThreadMutation) SessionDir() (r string, exists bool) {
+	v := m.session_dir
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSessionDir returns the old "session_dir" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldSessionDir(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSessionDir is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSessionDir requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSessionDir: %w", err)
+	}
+	return oldValue.SessionDir, nil
+}
+
+// ClearSessionDir clears the value of the "session_dir" field.
+func (m *ThreadMutation) ClearSessionDir() {
+	m.session_dir = nil
+	m.clearedFields[thread.FieldSessionDir] = struct{}{}
+}
+
+// SessionDirCleared returns if the "session_dir" field was cleared in this mutation.
+func (m *ThreadMutation) SessionDirCleared() bool {
+	_, ok := m.clearedFields[thread.FieldSessionDir]
+	return ok
+}
+
+// ResetSessionDir resets all changes to the "session_dir" field.
+func (m *ThreadMutation) ResetSessionDir() {
+	m.session_dir = nil
+	delete(m.clearedFields, thread.FieldSessionDir)
+}
+
+// SetMergeState sets the "merge_state" field.
+func (m *ThreadMutation) SetMergeState(ts thread.MergeState) {
+	m.merge_state = &ts
+}
+
+// MergeState returns the value of the "merge_state" field in the mutation.
+func (m *ThreadMutation) MergeState() (r thread.MergeState, exists bool) {
+	v := m.merge_state
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMergeState returns the old "merge_state" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldMergeState(ctx context.Context) (v thread.MergeState, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMergeState is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMergeState requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMergeState: %w", err)
+	}
+	return oldValue.MergeState, nil
+}
+
+// ResetMergeState resets all changes to the "merge_state" field.
+func (m *ThreadMutation) ResetMergeState() {
+	m.merge_state = nil
+}
+
+// SetMergeDetail sets the "merge_detail" field.
+func (m *ThreadMutation) SetMergeDetail(s string) {
+	m.merge_detail = &s
+}
+
+// MergeDetail returns the value of the "merge_detail" field in the mutation.
+func (m *ThreadMutation) MergeDetail() (r string, exists bool) {
+	v := m.merge_detail
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMergeDetail returns the old "merge_detail" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldMergeDetail(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMergeDetail is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMergeDetail requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMergeDetail: %w", err)
+	}
+	return oldValue.MergeDetail, nil
+}
+
+// ClearMergeDetail clears the value of the "merge_detail" field.
+func (m *ThreadMutation) ClearMergeDetail() {
+	m.merge_detail = nil
+	m.clearedFields[thread.FieldMergeDetail] = struct{}{}
+}
+
+// MergeDetailCleared returns if the "merge_detail" field was cleared in this mutation.
+func (m *ThreadMutation) MergeDetailCleared() bool {
+	_, ok := m.clearedFields[thread.FieldMergeDetail]
+	return ok
+}
+
+// ResetMergeDetail resets all changes to the "merge_detail" field.
+func (m *ThreadMutation) ResetMergeDetail() {
+	m.merge_detail = nil
+	delete(m.clearedFields, thread.FieldMergeDetail)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *ThreadMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *ThreadMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *ThreadMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *ThreadMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *ThreadMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *ThreadMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetClosedAt sets the "closed_at" field.
+func (m *ThreadMutation) SetClosedAt(t time.Time) {
+	m.closed_at = &t
+}
+
+// ClosedAt returns the value of the "closed_at" field in the mutation.
+func (m *ThreadMutation) ClosedAt() (r time.Time, exists bool) {
+	v := m.closed_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldClosedAt returns the old "closed_at" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldClosedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldClosedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldClosedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldClosedAt: %w", err)
+	}
+	return oldValue.ClosedAt, nil
+}
+
+// ClearClosedAt clears the value of the "closed_at" field.
+func (m *ThreadMutation) ClearClosedAt() {
+	m.closed_at = nil
+	m.clearedFields[thread.FieldClosedAt] = struct{}{}
+}
+
+// ClosedAtCleared returns if the "closed_at" field was cleared in this mutation.
+func (m *ThreadMutation) ClosedAtCleared() bool {
+	_, ok := m.clearedFields[thread.FieldClosedAt]
+	return ok
+}
+
+// ResetClosedAt resets all changes to the "closed_at" field.
+func (m *ThreadMutation) ResetClosedAt() {
+	m.closed_at = nil
+	delete(m.clearedFields, thread.FieldClosedAt)
+}
+
+// SetProjectID sets the "project" edge to the Project entity by id.
+func (m *ThreadMutation) SetProjectID(id int) {
+	m.project = &id
+}
+
+// ClearProject clears the "project" edge to the Project entity.
+func (m *ThreadMutation) ClearProject() {
+	m.clearedproject = true
+}
+
+// ProjectCleared reports if the "project" edge to the Project entity was cleared.
+func (m *ThreadMutation) ProjectCleared() bool {
+	return m.clearedproject
+}
+
+// ProjectID returns the "project" edge ID in the mutation.
+func (m *ThreadMutation) ProjectID() (id int, exists bool) {
+	if m.project != nil {
+		return *m.project, true
+	}
+	return
+}
+
+// ProjectIDs returns the "project" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ProjectID instead. It exists only for internal usage by the builders.
+func (m *ThreadMutation) ProjectIDs() (ids []int) {
+	if id := m.project; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetProject resets all changes to the "project" edge.
+func (m *ThreadMutation) ResetProject() {
+	m.project = nil
+	m.clearedproject = false
+}
+
+// SetIssueID sets the "issue" edge to the Issue entity by id.
+func (m *ThreadMutation) SetIssueID(id int) {
+	m.issue = &id
+}
+
+// ClearIssue clears the "issue" edge to the Issue entity.
+func (m *ThreadMutation) ClearIssue() {
+	m.clearedissue = true
+}
+
+// IssueCleared reports if the "issue" edge to the Issue entity was cleared.
+func (m *ThreadMutation) IssueCleared() bool {
+	return m.clearedissue
+}
+
+// IssueID returns the "issue" edge ID in the mutation.
+func (m *ThreadMutation) IssueID() (id int, exists bool) {
+	if m.issue != nil {
+		return *m.issue, true
+	}
+	return
+}
+
+// IssueIDs returns the "issue" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// IssueID instead. It exists only for internal usage by the builders.
+func (m *ThreadMutation) IssueIDs() (ids []int) {
+	if id := m.issue; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetIssue resets all changes to the "issue" edge.
+func (m *ThreadMutation) ResetIssue() {
+	m.issue = nil
+	m.clearedissue = false
+}
+
+// SetScheduleID sets the "schedule" edge to the Schedule entity by id.
+func (m *ThreadMutation) SetScheduleID(id int) {
+	m.schedule = &id
+}
+
+// ClearSchedule clears the "schedule" edge to the Schedule entity.
+func (m *ThreadMutation) ClearSchedule() {
+	m.clearedschedule = true
+}
+
+// ScheduleCleared reports if the "schedule" edge to the Schedule entity was cleared.
+func (m *ThreadMutation) ScheduleCleared() bool {
+	return m.clearedschedule
+}
+
+// ScheduleID returns the "schedule" edge ID in the mutation.
+func (m *ThreadMutation) ScheduleID() (id int, exists bool) {
+	if m.schedule != nil {
+		return *m.schedule, true
+	}
+	return
+}
+
+// ScheduleIDs returns the "schedule" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ScheduleID instead. It exists only for internal usage by the builders.
+func (m *ThreadMutation) ScheduleIDs() (ids []int) {
+	if id := m.schedule; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetSchedule resets all changes to the "schedule" edge.
+func (m *ThreadMutation) ResetSchedule() {
+	m.schedule = nil
+	m.clearedschedule = false
+}
+
+// AddTaskIDs adds the "tasks" edge to the Task entity by ids.
+func (m *ThreadMutation) AddTaskIDs(ids ...int) {
+	if m.tasks == nil {
+		m.tasks = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.tasks[ids[i]] = struct{}{}
+	}
+}
+
+// ClearTasks clears the "tasks" edge to the Task entity.
+func (m *ThreadMutation) ClearTasks() {
+	m.clearedtasks = true
+}
+
+// TasksCleared reports if the "tasks" edge to the Task entity was cleared.
+func (m *ThreadMutation) TasksCleared() bool {
+	return m.clearedtasks
+}
+
+// RemoveTaskIDs removes the "tasks" edge to the Task entity by IDs.
+func (m *ThreadMutation) RemoveTaskIDs(ids ...int) {
+	if m.removedtasks == nil {
+		m.removedtasks = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.tasks, ids[i])
+		m.removedtasks[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedTasks returns the removed IDs of the "tasks" edge to the Task entity.
+func (m *ThreadMutation) RemovedTasksIDs() (ids []int) {
+	for id := range m.removedtasks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// TasksIDs returns the "tasks" edge IDs in the mutation.
+func (m *ThreadMutation) TasksIDs() (ids []int) {
+	for id := range m.tasks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetTasks resets all changes to the "tasks" edge.
+func (m *ThreadMutation) ResetTasks() {
+	m.tasks = nil
+	m.clearedtasks = false
+	m.removedtasks = nil
+}
+
+// Where appends a list predicates to the ThreadMutation builder.
+func (m *ThreadMutation) Where(ps ...predicate.Thread) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ThreadMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ThreadMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.Thread, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ThreadMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ThreadMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (Thread).
+func (m *ThreadMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ThreadMutation) Fields() []string {
+	fields := make([]string, 0, 11)
+	if m.title != nil {
+		fields = append(fields, thread.FieldTitle)
+	}
+	if m.kind != nil {
+		fields = append(fields, thread.FieldKind)
+	}
+	if m.status != nil {
+		fields = append(fields, thread.FieldStatus)
+	}
+	if m.session_id != nil {
+		fields = append(fields, thread.FieldSessionID)
+	}
+	if m.session_provider != nil {
+		fields = append(fields, thread.FieldSessionProvider)
+	}
+	if m.session_dir != nil {
+		fields = append(fields, thread.FieldSessionDir)
+	}
+	if m.merge_state != nil {
+		fields = append(fields, thread.FieldMergeState)
+	}
+	if m.merge_detail != nil {
+		fields = append(fields, thread.FieldMergeDetail)
+	}
+	if m.created_at != nil {
+		fields = append(fields, thread.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, thread.FieldUpdatedAt)
+	}
+	if m.closed_at != nil {
+		fields = append(fields, thread.FieldClosedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ThreadMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case thread.FieldTitle:
+		return m.Title()
+	case thread.FieldKind:
+		return m.Kind()
+	case thread.FieldStatus:
+		return m.Status()
+	case thread.FieldSessionID:
+		return m.SessionID()
+	case thread.FieldSessionProvider:
+		return m.SessionProvider()
+	case thread.FieldSessionDir:
+		return m.SessionDir()
+	case thread.FieldMergeState:
+		return m.MergeState()
+	case thread.FieldMergeDetail:
+		return m.MergeDetail()
+	case thread.FieldCreatedAt:
+		return m.CreatedAt()
+	case thread.FieldUpdatedAt:
+		return m.UpdatedAt()
+	case thread.FieldClosedAt:
+		return m.ClosedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ThreadMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case thread.FieldTitle:
+		return m.OldTitle(ctx)
+	case thread.FieldKind:
+		return m.OldKind(ctx)
+	case thread.FieldStatus:
+		return m.OldStatus(ctx)
+	case thread.FieldSessionID:
+		return m.OldSessionID(ctx)
+	case thread.FieldSessionProvider:
+		return m.OldSessionProvider(ctx)
+	case thread.FieldSessionDir:
+		return m.OldSessionDir(ctx)
+	case thread.FieldMergeState:
+		return m.OldMergeState(ctx)
+	case thread.FieldMergeDetail:
+		return m.OldMergeDetail(ctx)
+	case thread.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case thread.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	case thread.FieldClosedAt:
+		return m.OldClosedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown Thread field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ThreadMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case thread.FieldTitle:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTitle(v)
+		return nil
+	case thread.FieldKind:
+		v, ok := value.(thread.Kind)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKind(v)
+		return nil
+	case thread.FieldStatus:
+		v, ok := value.(thread.Status)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case thread.FieldSessionID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSessionID(v)
+		return nil
+	case thread.FieldSessionProvider:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSessionProvider(v)
+		return nil
+	case thread.FieldSessionDir:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSessionDir(v)
+		return nil
+	case thread.FieldMergeState:
+		v, ok := value.(thread.MergeState)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMergeState(v)
+		return nil
+	case thread.FieldMergeDetail:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMergeDetail(v)
+		return nil
+	case thread.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case thread.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	case thread.FieldClosedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetClosedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown Thread field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ThreadMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ThreadMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ThreadMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown Thread numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ThreadMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(thread.FieldSessionID) {
+		fields = append(fields, thread.FieldSessionID)
+	}
+	if m.FieldCleared(thread.FieldSessionProvider) {
+		fields = append(fields, thread.FieldSessionProvider)
+	}
+	if m.FieldCleared(thread.FieldSessionDir) {
+		fields = append(fields, thread.FieldSessionDir)
+	}
+	if m.FieldCleared(thread.FieldMergeDetail) {
+		fields = append(fields, thread.FieldMergeDetail)
+	}
+	if m.FieldCleared(thread.FieldClosedAt) {
+		fields = append(fields, thread.FieldClosedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ThreadMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ThreadMutation) ClearField(name string) error {
+	switch name {
+	case thread.FieldSessionID:
+		m.ClearSessionID()
+		return nil
+	case thread.FieldSessionProvider:
+		m.ClearSessionProvider()
+		return nil
+	case thread.FieldSessionDir:
+		m.ClearSessionDir()
+		return nil
+	case thread.FieldMergeDetail:
+		m.ClearMergeDetail()
+		return nil
+	case thread.FieldClosedAt:
+		m.ClearClosedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown Thread nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ThreadMutation) ResetField(name string) error {
+	switch name {
+	case thread.FieldTitle:
+		m.ResetTitle()
+		return nil
+	case thread.FieldKind:
+		m.ResetKind()
+		return nil
+	case thread.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case thread.FieldSessionID:
+		m.ResetSessionID()
+		return nil
+	case thread.FieldSessionProvider:
+		m.ResetSessionProvider()
+		return nil
+	case thread.FieldSessionDir:
+		m.ResetSessionDir()
+		return nil
+	case thread.FieldMergeState:
+		m.ResetMergeState()
+		return nil
+	case thread.FieldMergeDetail:
+		m.ResetMergeDetail()
+		return nil
+	case thread.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case thread.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	case thread.FieldClosedAt:
+		m.ResetClosedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown Thread field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ThreadMutation) AddedEdges() []string {
+	edges := make([]string, 0, 4)
+	if m.project != nil {
+		edges = append(edges, thread.EdgeProject)
+	}
+	if m.issue != nil {
+		edges = append(edges, thread.EdgeIssue)
+	}
+	if m.schedule != nil {
+		edges = append(edges, thread.EdgeSchedule)
+	}
+	if m.tasks != nil {
+		edges = append(edges, thread.EdgeTasks)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ThreadMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case thread.EdgeProject:
+		if id := m.project; id != nil {
+			return []ent.Value{*id}
+		}
+	case thread.EdgeIssue:
+		if id := m.issue; id != nil {
+			return []ent.Value{*id}
+		}
+	case thread.EdgeSchedule:
+		if id := m.schedule; id != nil {
+			return []ent.Value{*id}
+		}
+	case thread.EdgeTasks:
+		ids := make([]ent.Value, 0, len(m.tasks))
+		for id := range m.tasks {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ThreadMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 4)
+	if m.removedtasks != nil {
+		edges = append(edges, thread.EdgeTasks)
+	}
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ThreadMutation) RemovedIDs(name string) []ent.Value {
+	switch name {
+	case thread.EdgeTasks:
+		ids := make([]ent.Value, 0, len(m.removedtasks))
+		for id := range m.removedtasks {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ThreadMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 4)
+	if m.clearedproject {
+		edges = append(edges, thread.EdgeProject)
+	}
+	if m.clearedissue {
+		edges = append(edges, thread.EdgeIssue)
+	}
+	if m.clearedschedule {
+		edges = append(edges, thread.EdgeSchedule)
+	}
+	if m.clearedtasks {
+		edges = append(edges, thread.EdgeTasks)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ThreadMutation) EdgeCleared(name string) bool {
+	switch name {
+	case thread.EdgeProject:
+		return m.clearedproject
+	case thread.EdgeIssue:
+		return m.clearedissue
+	case thread.EdgeSchedule:
+		return m.clearedschedule
+	case thread.EdgeTasks:
+		return m.clearedtasks
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ThreadMutation) ClearEdge(name string) error {
+	switch name {
+	case thread.EdgeProject:
+		m.ClearProject()
+		return nil
+	case thread.EdgeIssue:
+		m.ClearIssue()
+		return nil
+	case thread.EdgeSchedule:
+		m.ClearSchedule()
+		return nil
+	}
+	return fmt.Errorf("unknown Thread unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ThreadMutation) ResetEdge(name string) error {
+	switch name {
+	case thread.EdgeProject:
+		m.ResetProject()
+		return nil
+	case thread.EdgeIssue:
+		m.ResetIssue()
+		return nil
+	case thread.EdgeSchedule:
+		m.ResetSchedule()
+		return nil
+	case thread.EdgeTasks:
+		m.ResetTasks()
+		return nil
+	}
+	return fmt.Errorf("unknown Thread edge %s", name)
 }
 
 // WikiPageMutation represents an operation that mutates the WikiPage nodes in the graph.

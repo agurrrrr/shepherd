@@ -17,6 +17,7 @@ import (
 
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/names"
@@ -318,8 +319,9 @@ func TestHandleUpdateShepherdConfigMagiSavedKeepsOtherFields(t *testing.T) {
 
 // TestHandleUpdateShepherdConfigProviderChangeResetsSessionAndModel pins the
 // three side effects of a provider switch: the manager row's provider is
-// rewritten, its session ID is cleared (providers keep separate session
-// systems), and a model that the new provider does not offer is dropped.
+// rewritten, the shepherd thread's session stops being resumed (it belongs to
+// the old provider; providers keep separate session systems), and a model
+// that the new provider does not offer is dropped.
 //
 // It switches to pi rather than opencode on purpose: ListOpenCodeModels would
 // shell out to `opencode models` in the test binary, where the daemon's startup
@@ -335,8 +337,8 @@ func TestHandleUpdateShepherdConfigProviderChangeResetsSessionAndModel(t *testin
 	app, srv := newShepherdApp(t)
 	events := subscribeHub(t, srv)
 
-	client.Sheep.Update().Where(sheep.Name(names.ManagerName)).
-		SetSessionID("stale-claude-session").
+	shepherdThread := client.Thread.Create().SetKind(entThread.KindShepherd).
+		SetSessionID("stale-claude-session").SetSessionProvider("claude").
 		SaveX(ctx)
 	viper.Set("shepherd_model", "claude-opus-4-8")
 
@@ -351,8 +353,9 @@ func TestHandleUpdateShepherdConfigProviderChangeResetsSessionAndModel(t *testin
 	if string(got.Provider) != string(sheep.ProviderPi) {
 		t.Errorf("manager provider = %s, want pi", got.Provider)
 	}
-	if got.SessionID != "" {
-		t.Errorf("session_id = %q, want cleared", got.SessionID)
+	if th := client.Thread.GetX(ctx, shepherdThread.ID); th.SessionProvider == string(got.Provider) {
+		t.Errorf("shepherd thread session provider = %q: the %s run would resume another provider's session",
+			th.SessionProvider, got.Provider)
 	}
 	if viper.GetString("shepherd_model") != "" {
 		t.Errorf("shepherd_model = %q, want reset (claude model is not a pi model)", viper.GetString("shepherd_model"))

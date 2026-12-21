@@ -51,8 +51,9 @@
    └── MCP:   task_start 도구 호출
 
 2. 작업이 큐에 추가
+   ├── 프로젝트 작업은 그 프로젝트의 대화(thread) 하나에 속함 (대화 절 참고)
    └── 큐 프로세서가 대기 중인 작업을 양에게 배정
-       (프로젝트 작업 → 그 프로젝트의 양, 목자 작업 → 매니저 양)
+       (프로젝트 작업 → 작업의 프로바이더에 맞는 쉬는 양, 목자 작업 → 매니저 양)
 
 3. 워커가 실행
    ├── Claude Code CLI: claude --print --resume <session_id> -p <prompt>
@@ -62,7 +63,7 @@
 4. 결과 기록
    ├── 작업 상태: running → completed/failed
    ├── 요약, 수정된 파일, 에러 (있을 경우)
-   └── 대화 연속성을 위해 세션 ID 보존
+   └── 대화 연속성을 위해 세션 ID를 작업의 대화에 보존
 ```
 
 ### 임베디드 직접 실행 (CLI)
@@ -96,7 +97,8 @@ cmd/shepherd/
 
 ent/
 └── schema/              # 데이터베이스 엔티티
-    ├── sheep.go         # id, name, status, session_id, provider, project_id
+    ├── sheep.go         # id, name, status, provider, model
+    ├── thread.go        # id, title, kind, status, 세션(id, provider, dir), merge_state, project_id
     ├── project.go       # id, name, path, description
     ├── task.go          # id, prompt, status, summary, files_modified, error
     ├── skill.go         # id, name, content, tags, project_id (nullable)
@@ -209,6 +211,16 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 - **알려진 한계**: 스냅샷이 작업 트리 전체이므로 작업 중 다른 프로세스가 만든 변경도 함께 포함됩니다. 데몬이 작업 중 비정상 종료하면 종료 스냅샷이 없고, 복구된 작업에는 조용한 부분 diff 대신 `checkpoint_error`가 기록됩니다. 내보내기·가져오기는 체크포인트 메타데이터만 옮기고 ref는 옮기지 않으므로 다른 곳에서 복원하면 diff 이력이 없습니다.
 - **작업 삭제**: `queue.DeleteTask`가 행을 지우기 전에 체크포인트 ref를 지웁니다. 실패는 로그만 남기고 삭제를 막지 않습니다.
 
+## 대화 (thread)
+
+대화는 프로젝트의 대화 하나입니다(`ent/schema/thread.go`). 프로젝트 작업은 모두 대화 하나에 속하고, 목자 작업은 대화가 없습니다.
+
+- **어느 대화인가**: `internal/queue/thread.go`가 작업을 만들 때 정하고, 모든 경로(API, MCP, CLI, 이슈, 스케줄, 재시도)가 같은 규칙을 씁니다. `thread_id`를 주면 그 대화에 들어가고, 닫힌 대화나 다른 프로젝트의 대화면 거부합니다. 이슈 작업은 이슈의 대화, 스케줄 작업은 스케줄의 대화, 그 밖의 작업은 프로젝트의 기본 대화에 들어가며, 각 대화는 처음 쓸 때 만듭니다. 재시도, 여기서부터 재시도, 핸드오프 후속 작업은 원 작업의 대화에 남습니다.
+- **한 번에 하나**: 큐 처리기는 대화(지금은 프로젝트도)에 실행 중인 작업이 있으면 대기 작업을 건너뜁니다. 그 대화의 직전 작업을 실행한 양을 먼저 고릅니다.
+- **세션**: 프로바이더 세션은 양이 아니라 대화에 있습니다. `session_reuse`가 켜져 있고, 새 세션 강제가 아니며, 같은 프로바이더가 같은 실행 폴더에서 만든 세션이면 이어 쓰고(`docs/parallel-worktrees.md` A), 아니면 새 세션으로 시작합니다. 실행이 끝나면 그 세션이 대화의 세션을 바꿉니다. 목자 지시는 프로젝트가 없는 `shepherd` 대화 하나에 세션을 두고, 검토와 순찰은 항상 새 세션입니다.
+- **닫기**: chat과 schedule 대화는 대기·실행 중 작업이 없을 때 닫을 수 있고, default·issue·shepherd 대화는 닫지 않습니다. 스케줄의 다음 실행은 그 대화를 다시 엽니다.
+- **업그레이드**: 기동 때 `db.MigrateThreads`가 프로젝트마다 기본 대화를, 작업이 있는 이슈마다 이슈 대화를 만들고 기존 작업을 연결합니다. 프로젝트의 마지막 작업을 실행한 양이 그 뒤 다른 프로젝트 작업을 하지 않았으면 기본 대화가 그 양의 세션을 물려받아 업그레이드 뒤에도 대화가 이어집니다. 한 트랜잭션으로 실행하고, 다시 실행해도 바뀌는 것이 없습니다.
+
 ## 워크트리
 
 `internal/worktree`는 대화(스레드)마다 호출자가 정한 `Manager.Root` 아래 git worktree 하나를 관리합니다. `internal/checkpoint`와 표준 라이브러리만 import하고 `ent`, `queue`, `server`는 import하지 않습니다.
@@ -228,6 +240,10 @@ Sheep 1:1 Project       # 각 양은 정확히 하나의 프로젝트에 배정
 Project 1:N Task        # 프로젝트는 여러 작업을 가짐
 Sheep 1:N Task          # 양은 여러 작업을 실행
 Project 1:N Schedule    # 프로젝트는 여러 스케줄을 가짐
+Project 1:N Thread      # 프로젝트는 여러 대화(thread)를 가짐
+Thread 1:N Task         # 프로젝트 작업은 모두 대화 하나에 속함
+Issue 0:1 Thread        # 이슈의 작업은 대화 하나를 함께 씀
+Schedule 0:1 Thread     # 스케줄의 작업은 대화 하나를 함께 씀
 Project 0:N Skill       # 프로젝트는 프로젝트 범위 스킬을 가질 수 있음
 (global) 0:N Skill      # project_id가 없는 스킬은 글로벌
 ```
@@ -245,7 +261,7 @@ Project 0:N Skill       # 프로젝트는 프로젝트 범위 스킬을 가질 �
 | 임베디드 직접 실행 엔드포인트 | CLI `shepherd "..."`가 `/api/embedded/run`으로 cwd에서 에이전트를 실행해 매니저·양·큐를 우회 |
 | Rod로 브라우저 자동화 | Chromium DevTools Protocol, 외부 브라우저 드라이버 불필요 |
 | 설정 기반 인증 | 단일 사용자 도구; DB에 사용자 테이블 불필요 |
-| 1:1 양-프로젝트 매핑 | 세션 연속성; 각 양이 대화 컨텍스트 유지 |
+| 세션은 대화에 | 다음 작업을 어느 양이 실행해도 대화가 이어짐. 브라우저 세션과 양의 기억은 양 단위로 둠: 양 하나는 한 번에 작업 하나만 하므로 동시에 나눠 쓰는 일이 없음 |
 
 ## 멀티 프로바이더 아키텍처
 

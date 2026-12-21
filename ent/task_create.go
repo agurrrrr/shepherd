@@ -14,6 +14,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/project"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/ent/thread"
 )
 
 // TaskCreate is the builder for creating a Task entity.
@@ -392,6 +393,25 @@ func (_c *TaskCreate) SetIssue(v *Issue) *TaskCreate {
 	return _c.SetIssueID(v.ID)
 }
 
+// SetThreadID sets the "thread" edge to the Thread entity by ID.
+func (_c *TaskCreate) SetThreadID(id int) *TaskCreate {
+	_c.mutation.SetThreadID(id)
+	return _c
+}
+
+// SetNillableThreadID sets the "thread" edge to the Thread entity by ID if the given value is not nil.
+func (_c *TaskCreate) SetNillableThreadID(id *int) *TaskCreate {
+	if id != nil {
+		_c = _c.SetThreadID(*id)
+	}
+	return _c
+}
+
+// SetThread sets the "thread" edge to the Thread entity.
+func (_c *TaskCreate) SetThread(v *Thread) *TaskCreate {
+	return _c.SetThreadID(v.ID)
+}
+
 // Mutation returns the TaskMutation object of the builder.
 func (_c *TaskCreate) Mutation() *TaskMutation {
 	return _c.mutation
@@ -653,6 +673,23 @@ func (_c *TaskCreate) createSpec() (*Task, *sqlgraph.CreateSpec) {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
 		_node.issue_tasks = &nodes[0]
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.ThreadIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   task.ThreadTable,
+			Columns: []string{task.ThreadColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(thread.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_node.thread_tasks = &nodes[0]
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec

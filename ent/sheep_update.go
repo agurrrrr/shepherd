@@ -58,26 +58,6 @@ func (_u *SheepUpdate) SetNillableStatus(v *sheep.Status) *SheepUpdate {
 	return _u
 }
 
-// SetSessionID sets the "session_id" field.
-func (_u *SheepUpdate) SetSessionID(v string) *SheepUpdate {
-	_u.mutation.SetSessionID(v)
-	return _u
-}
-
-// SetNillableSessionID sets the "session_id" field if the given value is not nil.
-func (_u *SheepUpdate) SetNillableSessionID(v *string) *SheepUpdate {
-	if v != nil {
-		_u.SetSessionID(*v)
-	}
-	return _u
-}
-
-// ClearSessionID clears the value of the "session_id" field.
-func (_u *SheepUpdate) ClearSessionID() *SheepUpdate {
-	_u.mutation.ClearSessionID()
-	return _u
-}
-
 // SetProvider sets the "provider" field.
 func (_u *SheepUpdate) SetProvider(v sheep.Provider) *SheepUpdate {
 	_u.mutation.SetProvider(v)
@@ -279,12 +259,6 @@ func (_u *SheepUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(sheep.FieldStatus, field.TypeEnum, value)
 	}
-	if value, ok := _u.mutation.SessionID(); ok {
-		_spec.SetField(sheep.FieldSessionID, field.TypeString, value)
-	}
-	if _u.mutation.SessionIDCleared() {
-		_spec.ClearField(sheep.FieldSessionID, field.TypeString)
-	}
 	if value, ok := _u.mutation.Provider(); ok {
 		_spec.SetField(sheep.FieldProvider, field.TypeEnum, value)
 	}
@@ -422,26 +396,6 @@ func (_u *SheepUpdateOne) SetNillableStatus(v *sheep.Status) *SheepUpdateOne {
 	if v != nil {
 		_u.SetStatus(*v)
 	}
-	return _u
-}
-
-// SetSessionID sets the "session_id" field.
-func (_u *SheepUpdateOne) SetSessionID(v string) *SheepUpdateOne {
-	_u.mutation.SetSessionID(v)
-	return _u
-}
-
-// SetNillableSessionID sets the "session_id" field if the given value is not nil.
-func (_u *SheepUpdateOne) SetNillableSessionID(v *string) *SheepUpdateOne {
-	if v != nil {
-		_u.SetSessionID(*v)
-	}
-	return _u
-}
-
-// ClearSessionID clears the value of the "session_id" field.
-func (_u *SheepUpdateOne) ClearSessionID() *SheepUpdateOne {
-	_u.mutation.ClearSessionID()
 	return _u
 }
 
@@ -675,12 +629,6 @@ func (_u *SheepUpdateOne) sqlSave(ctx context.Context) (_node *Sheep, err error)
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(sheep.FieldStatus, field.TypeEnum, value)
-	}
-	if value, ok := _u.mutation.SessionID(); ok {
-		_spec.SetField(sheep.FieldSessionID, field.TypeString, value)
-	}
-	if _u.mutation.SessionIDCleared() {
-		_spec.ClearField(sheep.FieldSessionID, field.TypeString)
 	}
 	if value, ok := _u.mutation.Provider(); ok {
 		_spec.SetField(sheep.FieldProvider, field.TypeEnum, value)

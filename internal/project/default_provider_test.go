@@ -49,7 +49,6 @@ func TestMigrateLegacySheepLinks(t *testing.T) {
 			SetName("양순이").
 			SetProvider(sheep.ProviderClaude).
 			SetModel("sonnet").
-			SetSessionID("sess-1").
 			SetStatus(sheep.StatusError).
 			SetConsecutiveFailures(3).
 			SaveX(ctx)
@@ -89,13 +88,13 @@ func TestMigrateLegacySheepLinks(t *testing.T) {
 			t.Errorf("gamma default_provider = %q, want empty", p.DefaultProvider)
 		}
 
-		// Sheep rows keep name, provider, model, status, session and failures.
+		// Sheep rows keep name, provider, model, status and failures.
 		got, err := client.Sheep.Get(ctx, claudeSheep.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got.Name != "양순이" || got.Provider != sheep.ProviderClaude || got.Model != "sonnet" ||
-			got.Status != sheep.StatusError || got.SessionID != "sess-1" || got.ConsecutiveFailures != 3 {
+			got.Status != sheep.StatusError || got.ConsecutiveFailures != 3 {
 			t.Errorf("legacy migration altered sheep row: %+v", got)
 		}
 
