@@ -39,6 +39,7 @@ shepherd/
 │   └── schema/            # Entity definitions
 ├── internal/
 │   ├── agent/             # AI provider abstraction
+│   ├── assign/            # Provider/model resolution & idle sheep pick
 │   ├── browser/           # Browser automation (Rod)
 │   ├── config/            # YAML configuration
 │   ├── db/                # SQLite database
