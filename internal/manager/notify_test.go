@@ -2,6 +2,10 @@ package manager
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,6 +139,83 @@ func TestQuietShepherdReport_Review(t *testing.T) {
 	viper.Set("shepherd_notify_quiet_patrol", false)
 	if got := quietShepherdReport(ctx, quietTask.ID, KindReview); got != "" {
 		t.Errorf("quiet mode off should not suppress, got %q", got)
+	}
+}
+
+// AnnounceMergeConflict loads the conflict thread and hands its project,
+// title, id and conflicting files to the notification pair (#19).
+func TestAnnounceMergeConflict(t *testing.T) {
+	client := attentionTestDB(t)
+	ctx := context.Background()
+	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
+	th := client.Thread.Create().SetKind("chat").SetTitle("Fix auth").
+		SetProject(proj).SetMergeState("conflict").SetMergeDetail("a.txt\nb.txt\n").SaveX(ctx)
+
+	type notice struct {
+		project, title string
+		threadID       int
+		files          []string
+	}
+	var got []notice
+	orig := mergeConflictNotice
+	t.Cleanup(func() { mergeConflictNotice = orig })
+	mergeConflictNotice = func(projectName, title string, threadID int, files []string) {
+		got = append(got, notice{projectName, title, threadID, files})
+	}
+
+	AnnounceMergeConflict(th.ID)
+	if len(got) != 1 {
+		t.Fatalf("notices = %d, want 1", len(got))
+	}
+	n := got[0]
+	if n.project != "bori" || n.title != "Fix auth" || n.threadID != th.ID {
+		t.Errorf("notice = %+v", n)
+	}
+	if len(n.files) != 2 || n.files[0] != "a.txt" || n.files[1] != "b.txt" {
+		t.Errorf("notice files = %v, want [a.txt b.txt]", n.files)
+	}
+}
+
+// The default conflict notice goes to Discord only when its master switch is
+// on and the webhook is set; the body carries the project, conversation and
+// conflicting files from the i18n dictionary.
+func TestDefaultMergeConflictNoticeDiscord(t *testing.T) {
+	client := attentionTestDB(t)
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	viper.Set("webpush_enabled", false)
+
+	var calls int
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
+	th := client.Thread.Create().SetKind("chat").SetTitle("Fix auth").
+		SetProject(proj).SetMergeState("conflict").SetMergeDetail("a.txt\nb.txt").SaveX(ctx)
+
+	viper.Set("discord_notifications_enabled", false)
+	viper.Set("discord_webhook_url", srv.URL)
+	AnnounceMergeConflict(th.ID)
+	if calls != 0 {
+		t.Fatalf("discord called %d times with notifications disabled", calls)
+	}
+
+	viper.Set("discord_notifications_enabled", true)
+	AnnounceMergeConflict(th.ID)
+	if calls != 1 {
+		t.Fatalf("discord calls = %d, want 1", calls)
+	}
+	for _, want := range []string{"bori", "Fix auth", "a.txt", "b.txt", "병합 충돌"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("discord body missing %q: %s", want, body)
+		}
 	}
 }
 

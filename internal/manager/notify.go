@@ -26,15 +26,19 @@ package manager
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strings"
 
 	"github.com/agurrrrr/shepherd/ent"
 	entIssue "github.com/agurrrrr/shepherd/ent/issue"
 	entPatrol "github.com/agurrrrr/shepherd/ent/shepherdpatrol"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/discord"
+	"github.com/agurrrrr/shepherd/internal/i18n"
 	"github.com/agurrrrr/shepherd/internal/names"
 	"github.com/agurrrrr/shepherd/internal/push"
 	"github.com/agurrrrr/shepherd/internal/queue"
@@ -197,4 +201,59 @@ func MutedDelegatedCompletion(taskID int) bool {
 		return false
 	}
 	return iss.ShepherdWatch
+}
+
+// ---- merge-conflict notification (#19) -------------------------------------
+
+// mergeConflictNotice is the delivery seam for tests; production uses the
+// web-push + Discord pair.
+var mergeConflictNotice = defaultMergeConflictNotice
+
+// AnnounceMergeConflict sends the one-shot "merge conflict" notice through
+// Discord and Web Push when a thread enters conflict state. The queue calls it
+// once per transition; both channels use their existing master switches.
+func AnnounceMergeConflict(threadID int) {
+	ctx := context.Background()
+	th, err := db.Client().Thread.Query().
+		Where(entThread.ID(threadID)).
+		WithProject().
+		Only(ctx)
+	if err != nil {
+		log.Printf("[shepherd-notify] thread #%d conflict notify lookup: %v", threadID, err)
+		return
+	}
+	if th.Kind == entThread.KindShepherd || th.Edges.Project == nil {
+		return
+	}
+	mergeConflictNotice(th.Edges.Project.Name, th.Title, th.ID, queue.ParseMergeConflictFiles(th.MergeDetail))
+}
+
+func defaultMergeConflictNotice(projectName, threadTitle string, threadID int, files []string) {
+	title := i18n.T().Push.MergeConflictTitle
+	body := fmt.Sprintf(i18n.T().Push.MergeConflictBodyFmt,
+		projectName, threadTitle, len(files), strings.Join(files, ", "))
+
+	if config.GetBool("webpush_enabled") {
+		if _, err := push.SendToAll(push.Payload{
+			Title:  title,
+			Body:   body,
+			URL:    fmt.Sprintf("/projects/%s?thread=%d", projectName, threadID),
+			Tag:    fmt.Sprintf("merge-conflict-%d", threadID),
+			Status: "warning",
+		}, true); err != nil {
+			log.Printf("[shepherd-notify] merge-conflict web push thread #%d: %v", threadID, err)
+		}
+	}
+	if config.GetBool("discord_notifications_enabled") {
+		webhookURL := config.GetString("discord_webhook_url")
+		if webhookURL != "" {
+			if err := discord.New().Send(webhookURL, "", []discord.Embed{{
+				Title:       title,
+				Description: body,
+				Color:       0xFFA500,
+			}}); err != nil {
+				log.Printf("[shepherd-notify] merge-conflict discord thread #%d: %v", threadID, err)
+			}
+		}
+	}
 }
