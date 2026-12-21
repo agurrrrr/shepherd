@@ -140,17 +140,19 @@ type Messages struct {
 
 	// Push/Discord notifications (#665)
 	Push struct {
-		TaskComplete       string // 작업 완료 / Task completed
-		TaskFailed         string // 작업 실패 / Task failed
-		TestBody           string // 테스트 알림 본문
-		ShepherdReport     string // 목자 보고
-		ReportReview       string // 목자 보고 · 검토
-		ReportPatrol       string // 목자 보고 · 순찰
-		ReportCommand      string // 목자 보고 · 지시
-		RequestTitleFmt    string // "Shepherd · 목자 요청 #%d"
-		RequestAwaitingFmt string // "%s 승인/거절 대기 — %s"
-		CostCapTitle       string // "Shepherd · 하루 비용 상한 도달"
-		CostCapBodyFmt     string // cost-cap push body ($%.2f/$%.2f)
+		TaskComplete         string // 작업 완료 / Task completed
+		TaskFailed           string // 작업 실패 / Task failed
+		TestBody             string // 테스트 알림 본문
+		ShepherdReport       string // 목자 보고
+		ReportReview         string // 목자 보고 · 검토
+		ReportPatrol         string // 목자 보고 · 순찰
+		ReportCommand        string // 목자 보고 · 지시
+		RequestTitleFmt      string // "Shepherd · 목자 요청 #%d"
+		RequestAwaitingFmt   string // "%s 승인/거절 대기 — %s"
+		CostCapTitle         string // "Shepherd · 하루 비용 상한 도달"
+		CostCapBodyFmt       string // cost-cap push body ($%.2f/$%.2f)
+		MergeConflictTitle   string // "Shepherd · 병합 충돌"
+		MergeConflictBodyFmt string // project / conversation — conflicting files
 	}
 
 	// Patrol skip reasons — stored codes are language-neutral; the API
@@ -191,6 +193,8 @@ type Messages struct {
 		ShepherdBlockedMessage  string // reason suffix: " 설정의 목자 탭을 확인하세요."
 		CostCapTitleFmt         string // "하루 비용 상한에 닿았습니다 ($%.2f/$%.2f)"
 		CostCapMessage          string // 오늘 합산 비용이 상한을 넘었습니다...
+		MergeConflictTitleFmt   string // "%s 프로젝트 대화 %s — 병합 충돌"
+		MergeConflictMessageFmt string // "대화 #%d — 충돌 파일 %d개: %s. ..."
 		MinutesFmt              string // "%d분"
 		HoursFmt                string // "%d시간"
 		DaysFmt                 string // "%d일"
@@ -434,29 +438,33 @@ var ko = &Messages{
 	CLIFlagBrowserCapture: "캡처할 요소 선택자",
 
 	Push: struct {
-		TaskComplete       string
-		TaskFailed         string
-		TestBody           string
-		ShepherdReport     string
-		ReportReview       string
-		ReportPatrol       string
-		ReportCommand      string
-		RequestTitleFmt    string
-		RequestAwaitingFmt string
-		CostCapTitle       string
-		CostCapBodyFmt     string
+		TaskComplete         string
+		TaskFailed           string
+		TestBody             string
+		ShepherdReport       string
+		ReportReview         string
+		ReportPatrol         string
+		ReportCommand        string
+		RequestTitleFmt      string
+		RequestAwaitingFmt   string
+		CostCapTitle         string
+		CostCapBodyFmt       string
+		MergeConflictTitle   string
+		MergeConflictBodyFmt string
 	}{
-		TaskComplete:       "작업 완료",
-		TaskFailed:         "작업 실패",
-		TestBody:           "테스트 알림입니다. 작업이 끝나면 이런 식으로 알려 드립니다.",
-		ShepherdReport:     "목자 보고",
-		ReportReview:       "목자 보고 · 검토",
-		ReportPatrol:       "목자 보고 · 순찰",
-		ReportCommand:      "목자 보고 · 지시",
-		RequestTitleFmt:    "Shepherd · 목자 요청 #%d",
-		RequestAwaitingFmt: "%s 승인/거절 대기 — %s",
-		CostCapTitle:       "Shepherd · 하루 비용 상한 도달",
-		CostCapBodyFmt:     "오늘 목자+감시 작업 비용 $%.2f이 상한 $%.2f에 닿았습니다. 자동 깨우기와 위임이 멈춥니다.",
+		TaskComplete:         "작업 완료",
+		TaskFailed:           "작업 실패",
+		TestBody:             "테스트 알림입니다. 작업이 끝나면 이런 식으로 알려 드립니다.",
+		ShepherdReport:       "목자 보고",
+		ReportReview:         "목자 보고 · 검토",
+		ReportPatrol:         "목자 보고 · 순찰",
+		ReportCommand:        "목자 보고 · 지시",
+		RequestTitleFmt:      "Shepherd · 목자 요청 #%d",
+		RequestAwaitingFmt:   "%s 승인/거절 대기 — %s",
+		CostCapTitle:         "Shepherd · 하루 비용 상한 도달",
+		CostCapBodyFmt:       "오늘 목자+감시 작업 비용 $%.2f이 상한 $%.2f에 닿았습니다. 자동 깨우기와 위임이 멈춥니다.",
+		MergeConflictTitle:   "Shepherd · 병합 충돌",
+		MergeConflictBodyFmt: "%s 프로젝트 / 대화 \"%s\" — 충돌 파일 %d개: %s",
 	},
 
 	Patrol: struct {
@@ -501,6 +509,8 @@ var ko = &Messages{
 		ShepherdBlockedMessage  string
 		CostCapTitleFmt         string
 		CostCapMessage          string
+		MergeConflictTitleFmt   string
+		MergeConflictMessageFmt string
 		MinutesFmt              string
 		HoursFmt                string
 		DaysFmt                 string
@@ -530,6 +540,8 @@ var ko = &Messages{
 		ShepherdBlockedMessage:  " 설정의 목자 탭을 확인하세요.",
 		CostCapTitleFmt:         "하루 비용 상한에 닿았습니다 ($%.2f/$%.2f)",
 		CostCapMessage:          "목자 작업과 감시 이슈 작업의 오늘 합산 비용이 상한을 넘었습니다. 자동 깨우기와 목자의 이슈 적재가 거부됩니다. 자정이 지나면 자동으로 풀립니다.",
+		MergeConflictTitleFmt:   "%s 프로젝트 대화 %s — 병합 충돌",
+		MergeConflictMessageFmt: "대화 #%d — 충돌 파일 %d개: %s. 양에게 맡기거나, 직접 고친 뒤 다시 병합하거나, 변경을 버리세요.",
 		MinutesFmt:              "%d분",
 		HoursFmt:                "%d시간",
 		DaysFmt:                 "%d일",
@@ -830,29 +842,33 @@ var en = &Messages{
 	CLIFlagBrowserCapture: "Element selector to capture",
 
 	Push: struct {
-		TaskComplete       string
-		TaskFailed         string
-		TestBody           string
-		ShepherdReport     string
-		ReportReview       string
-		ReportPatrol       string
-		ReportCommand      string
-		RequestTitleFmt    string
-		RequestAwaitingFmt string
-		CostCapTitle       string
-		CostCapBodyFmt     string
+		TaskComplete         string
+		TaskFailed           string
+		TestBody             string
+		ShepherdReport       string
+		ReportReview         string
+		ReportPatrol         string
+		ReportCommand        string
+		RequestTitleFmt      string
+		RequestAwaitingFmt   string
+		CostCapTitle         string
+		CostCapBodyFmt       string
+		MergeConflictTitle   string
+		MergeConflictBodyFmt string
 	}{
-		TaskComplete:       "Task completed",
-		TaskFailed:         "Task failed",
-		TestBody:           "This is a test notification. Finished tasks will be announced like this.",
-		ShepherdReport:     "Shepherd report",
-		ReportReview:       "Shepherd report · review",
-		ReportPatrol:       "Shepherd report · patrol",
-		ReportCommand:      "Shepherd report · command",
-		RequestTitleFmt:    "Shepherd · shepherd request #%d",
-		RequestAwaitingFmt: "%s awaiting approval/rejection — %s",
-		CostCapTitle:       "Shepherd · daily cost cap reached",
-		CostCapBodyFmt:     "Today's shepherd+watched task spend $%.2f reached the cap $%.2f. Automatic waking and delegation stop.",
+		TaskComplete:         "Task completed",
+		TaskFailed:           "Task failed",
+		TestBody:             "This is a test notification. Finished tasks will be announced like this.",
+		ShepherdReport:       "Shepherd report",
+		ReportReview:         "Shepherd report · review",
+		ReportPatrol:         "Shepherd report · patrol",
+		ReportCommand:        "Shepherd report · command",
+		RequestTitleFmt:      "Shepherd · shepherd request #%d",
+		RequestAwaitingFmt:   "%s awaiting approval/rejection — %s",
+		CostCapTitle:         "Shepherd · daily cost cap reached",
+		CostCapBodyFmt:       "Today's shepherd+watched task spend $%.2f reached the cap $%.2f. Automatic waking and delegation stop.",
+		MergeConflictTitle:   "Shepherd · merge conflict",
+		MergeConflictBodyFmt: "Project %s / conversation \"%s\" — %d conflicting file(s): %s",
 	},
 
 	Patrol: struct {
@@ -897,6 +913,8 @@ var en = &Messages{
 		ShepherdBlockedMessage  string
 		CostCapTitleFmt         string
 		CostCapMessage          string
+		MergeConflictTitleFmt   string
+		MergeConflictMessageFmt string
 		MinutesFmt              string
 		HoursFmt                string
 		DaysFmt                 string
@@ -926,6 +944,8 @@ var en = &Messages{
 		ShepherdBlockedMessage:  " Check the Shepherd tab in Settings.",
 		CostCapTitleFmt:         "Daily cost cap reached ($%.2f/$%.2f)",
 		CostCapMessage:          "Today's combined spend of shepherd and watched-issue tasks passed the cap. Automatic waking and shepherd issue enqueue are refused. The cap lifts after midnight.",
+		MergeConflictTitleFmt:   "Project %s conversation %s — merge conflict",
+		MergeConflictMessageFmt: "Thread #%d — %d conflicting file(s): %s. Let a sheep resolve it, re-merge after fixing the project folder, or discard the changes.",
 		MinutesFmt:              "%dm",
 		HoursFmt:                "%dh",
 		DaysFmt:                 "%dd",

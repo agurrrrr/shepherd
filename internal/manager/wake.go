@@ -49,6 +49,9 @@ var appendMu sync.Mutex
 // loop instead of an immediate ProcessPendingNow).
 func RegisterHooks(processor *queue.Processor) {
 	queue.SetIssueTaskFinishedHook(handleIssueTaskFinished)
+	queue.SetMergeConflictHook(func(threadID int) {
+		go AnnounceMergeConflict(threadID)
+	})
 	wakeProcessor = processor
 }
 

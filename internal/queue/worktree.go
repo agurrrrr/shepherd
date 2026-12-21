@@ -20,7 +20,7 @@ import (
 	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
-// Thread merge-state transitions (one table, #18):
+// Thread merge-state transitions (one table, #18/#19):
 //
 //	from      event                                   to        merge_detail
 //	none      run succeeds, Merge applied changes     merged    —
@@ -30,11 +30,17 @@ import (
 //	none      run fails or stops, worktree dirty      pending   —
 //	pending   run succeeds, Merge applied changes     merged    —
 //	pending   Sync or Merge conflicted                conflict  conflicting files
-//	conflict  —                                       conflict  resolution lands in
-//	                                                          stage 3 (issue #19)
+//	conflict  resolve: markers merged, task created   pending   —
+//	conflict  Merge succeeded                         merged    —
+//	conflict  Merge found nothing left to apply       none      —
+//	conflict  merge attempt still conflicts           conflict  conflicting files
+//	conflict  Merge or Sync conflicted                conflict  conflicting files
+//	conflict  discard: worktree and branch removed    none      —
 //
 // A thread in conflict state is not dispatched: its tasks wait until the
-// conflict is resolved.
+// conflict is resolved. `resolve` creates a priority resolution task and
+// moves the thread to pending so that task runs first; a resolution run that
+// conflicts again returns to conflict and is not re-queued automatically.
 
 // threadWorktreeKey is the worktree (and branch shepherd/<key>) of a thread.
 func threadWorktreeKey(threadID int) string {
@@ -59,15 +65,34 @@ func projectWorktreeManager(projectDir string) worktree.Manager {
 
 // setThreadMergeState writes a thread's merge state and detail, then
 // announces the change so thread views refresh (thread_updated, #17/#18).
+// When the state and detail are already what is requested (a repeated merge
+// attempt that still conflicts) it leaves the row and its updated_at alone, so
+// the merge_conflict attention fingerprint stays stable. Entering conflict from
+// another state calls the one-shot conflict notification hook (#19).
 func setThreadMergeState(threadID int, state entThread.MergeState, detail string) {
-	update := db.Client().Thread.Update().Where(entThread.ID(threadID))
+	ctx := context.Background()
+	client := db.Client()
+	prev, err := client.Thread.Query().
+		Where(entThread.ID(threadID)).
+		Select(entThread.FieldMergeState, entThread.FieldMergeDetail).
+		Only(ctx)
+	if err != nil {
+		return
+	}
+	if prev.MergeState == state && (state != entThread.MergeStateConflict || prev.MergeDetail == detail) {
+		return
+	}
+	update := client.Thread.Update().Where(entThread.ID(threadID))
 	switch state {
 	case entThread.MergeStateConflict:
-		_, _ = update.SetMergeState(state).SetMergeDetail(detail).Save(context.Background())
+		_, _ = update.SetMergeState(state).SetMergeDetail(detail).Save(ctx)
 	default:
-		_, _ = update.SetMergeState(state).ClearMergeDetail().Save(context.Background())
+		_, _ = update.SetMergeState(state).ClearMergeDetail().Save(ctx)
 	}
-	NotifyThreadUpdated(context.Background(), db.Client(), threadID)
+	NotifyThreadUpdated(ctx, client, threadID)
+	if state == entThread.MergeStateConflict && prev.MergeState != entThread.MergeStateConflict && mergeConflictHook != nil {
+		mergeConflictHook(threadID)
+	}
 }
 
 // setThreadConflict records a Sync or Merge conflict on the thread.
@@ -112,6 +137,18 @@ func markThreadsPendingForRecoveredWorktrees(ctx context.Context, taskIDs []int)
 	}
 }
 
+// recordMergeResult writes a Merge outcome to the thread's merge state.
+func recordMergeResult(threadID int, res worktree.Result) {
+	switch res.State {
+	case worktree.Merged:
+		setThreadMergeState(threadID, entThread.MergeStateMerged, "")
+	case worktree.UpToDate:
+		setThreadMergeState(threadID, entThread.MergeStateNone, "")
+	case worktree.Conflict:
+		setThreadConflict(threadID, res.Conflicts)
+	}
+}
+
 // mergeWorktreeRun merges a finished run's worktree into the project folder
 // and records the outcome on the thread (transition table above). The result
 // line goes to the task output; the project folder stays unchanged on conflict.
@@ -129,20 +166,18 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 		markThreadPendingIfDirty(ctx, project.Path, threadID)
 		return
 	}
+	recordMergeResult(threadID, res)
 	switch res.State {
 	case worktree.Merged:
 		recordTaskMerge(ctx, project.Path, taskID, res.Pre, res.Post)
-		setThreadMergeState(threadID, entThread.MergeStateMerged, "")
 		if emit != nil {
 			emit(fmt.Sprintf("🔀 merged %d file(s) into the project folder\n", len(res.Files)))
 		}
 	case worktree.UpToDate:
-		setThreadMergeState(threadID, entThread.MergeStateNone, "")
 		if emit != nil {
 			emit("🔀 nothing to merge into the project folder\n")
 		}
 	case worktree.Conflict:
-		setThreadConflict(threadID, res.Conflicts)
 		if emit != nil {
 			emit(fmt.Sprintf("🔀 merge conflict in %d file(s): %s — the project folder is unchanged\n",
 				len(res.Conflicts), strings.Join(res.Conflicts, ", ")))
@@ -218,11 +253,14 @@ func ProjectMergeInProgress(projectDir string) bool {
 // folder and returns the folder the run works in. A missing worktree starts
 // from a snapshot of the project folder's current state (including the user's
 // uncommitted changes). A Sync conflict does not start the run: the thread
-// goes to conflict state and errWorktreeConflict is returned. When the project
+// goes to conflict state and errWorktreeConflict is returned. When withMarkers
+// is set (a conflict-resolution task), the project state is merged into the
+// worktree with git conflict markers instead of failing on conflicts and the
+// baseline advances so the resolution's later merge is clean. When the project
 // folder is not a git repository anymore, it announces the fallback in the
 // task output and reports fallback=true with the project folder; the caller
 // must then run like parallelism 1 with no merge and no dirty check.
-func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, emit func(string)) (string, bool, error) {
+func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, emit func(string), withMarkers bool) (string, bool, error) {
 	if ok, reason := worktree.Supported(ctx, project.Path); !ok {
 		// The project was a git repository when parallelism was set but its
 		// folder changed: run in the project folder like parallelism 1.
@@ -255,6 +293,18 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("find worktree: %w", err)
+	}
+
+	if withMarkers {
+		res, err := mgr.SyncWithMarkers(ctx, worktree.SyncSpec{ProjectDir: project.Path, Key: key})
+		if err != nil {
+			return "", false, fmt.Errorf("sync worktree with conflict markers: %w", err)
+		}
+		if emit != nil && res.State == worktree.Conflict {
+			emit(fmt.Sprintf("🌳 worktree updated with conflict markers in %d file(s): %s\n",
+				len(res.Conflicts), strings.Join(res.Conflicts, ", ")))
+		}
+		return wt.WorkDir, false, nil
 	}
 
 	sync, err := mgr.Sync(ctx, worktree.SyncSpec{ProjectDir: project.Path, Key: key})
@@ -301,7 +351,7 @@ func beginWorktreeRun(ctx context.Context, taskID int, emit func(string)) (*work
 	if proj == nil || proj.Parallelism < 2 || t.Edges.Thread == nil {
 		return nil, nil
 	}
-	dir, fallback, err := prepareWorktreeRun(ctx, proj, t.Edges.Thread.ID, emit)
+	dir, fallback, err := prepareWorktreeRun(ctx, proj, t.Edges.Thread.ID, emit, isMergeResolutionTask(t))
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +362,8 @@ func beginWorktreeRun(ctx context.Context, taskID int, emit func(string)) (*work
 }
 
 // conflictedThreadIDs returns the threads waiting on merge-conflict
-// resolution; their tasks stay pending until stage 3 (issue #19) resolves it.
+// resolution; their tasks stay pending until a resolution action (#19) moves
+// the thread out of conflict state.
 func conflictedThreadIDs() (map[int]bool, error) {
 	ids, err := db.Client().Thread.Query().
 		Where(entThread.MergeStateEQ(entThread.MergeStateConflict)).

@@ -502,6 +502,7 @@ var patrolActionCandidates = map[string]string{
 	AttentionReviewLimit:     "Candidate: if the issue's goal is met, close it (issue_upsert status=done); if not, create a follow-up issue with new scope. Resetting review rounds is a user action — mention it.",
 	AttentionUserStopped:     "Candidate: the user stopped this on purpose — do NOT re-enqueue; note it in your report only.",
 	AttentionShepherdBlocked: "Candidate: a settings problem (workspace/provider) blocks shepherd work — report which setting to fix; you cannot change settings yourself.",
+	AttentionMergeConflict:   "Candidate: the user chooses how to resolve the merge conflict (let a sheep resolve it, re-merge after manual edits, or discard the changes). Report the project, thread and conflicting files; do NOT resolve, discard or re-enqueue it yourself.",
 }
 
 // buildPatrolPrompt renders the NEW items only — the patrol task's own run
