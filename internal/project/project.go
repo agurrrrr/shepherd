@@ -2,15 +2,25 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
 
 	"github.com/agurrrrr/shepherd/ent"
 	entProject "github.com/agurrrrr/shepherd/ent/project"
+	entTask "github.com/agurrrrr/shepherd/ent/task"
 	entThread "github.com/agurrrrr/shepherd/ent/thread"
+	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/wiki"
 	"github.com/agurrrrr/shepherd/internal/worktree"
 )
+
+// ErrUnmergedChanges means a project still has threads whose changes are not
+// merged into the project folder; Remove needs force.
+var ErrUnmergedChanges = errors.New("project has threads with unmerged changes")
 
 // AddResult holds the result of adding a project.
 type AddResult struct {
@@ -64,9 +74,12 @@ func AddWithResult(name, path, description string) *AddResult {
 	return result
 }
 
-// Remove deletes a project by name. Sheep live in a shared pool and are not
-// deleted with a project.
-func Remove(name string) error {
+// Remove deletes a project by name, along with its thread worktrees and
+// shepherd/ branches. Sheep live in a shared pool and are not deleted with a
+// project. When force is false and a thread still has unmerged changes
+// (merge_state pending or conflict), nothing is deleted and ErrUnmergedChanges
+// is returned.
+func Remove(name string, force bool) error {
 	ctx := context.Background()
 	client := db.Client()
 
@@ -80,12 +93,116 @@ func Remove(name string) error {
 		return fmt.Errorf("failed to query project: %w", err)
 	}
 
+	threads, err := client.Thread.Query().
+		Where(entThread.HasProjectWith(entProject.ID(p.ID))).
+		Order(ent.Asc(entThread.FieldID)).
+		All(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to load project threads: %w", err)
+	}
+	if !force {
+		var unmerged []string
+		gitOK := false
+		var mgr worktree.Manager
+		if ok, _ := worktree.Supported(ctx, p.Path); ok {
+			gitOK = true
+			mgr = worktree.ManagerForProject(p.Path, filepath.Join(config.GetConfigDir(), "worktrees"))
+		}
+		for _, th := range threads {
+			pending := th.MergeState == entThread.MergeStatePending || th.MergeState == entThread.MergeStateConflict
+			if !pending && th.MergeState == entThread.MergeStateNone && gitOK {
+				u, err := mgr.HasUnmergedChanges(ctx, p.Path, fmt.Sprintf("thread-%d", th.ID))
+				if err != nil {
+					return fmt.Errorf("check thread #%d worktree: %w", th.ID, err)
+				}
+				pending = u
+			}
+			if pending {
+				title := th.Title
+				if title == "" {
+					title = string(th.Kind)
+				}
+				unmerged = append(unmerged, fmt.Sprintf("#%d %q (%s)", th.ID, title, th.MergeState))
+			}
+		}
+		if len(unmerged) > 0 {
+			return fmt.Errorf("%w: %s; pass force=true (--force) to delete the project anyway",
+				ErrUnmergedChanges, strings.Join(unmerged, ", "))
+		}
+	}
+
+	projectKeys := make(map[string]bool, len(threads))
+	for _, th := range threads {
+		projectKeys[fmt.Sprintf("thread-%d", th.ID)] = true
+	}
+	allThreadIDs, err := client.Thread.Query().IDs(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to load threads: %w", err)
+	}
+	otherKeys := map[string]bool{}
+	for _, id := range allThreadIDs {
+		key := fmt.Sprintf("thread-%d", id)
+		if !projectKeys[key] {
+			otherKeys[key] = true
+		}
+	}
+
+	if ok, _ := worktree.Supported(ctx, p.Path); ok {
+		mgr := worktree.ManagerForProject(p.Path, filepath.Join(config.GetConfigDir(), "worktrees"))
+		managed, err := mgr.List(ctx, p.Path)
+		if err != nil {
+			return fmt.Errorf("failed to list project worktrees: %w", err)
+		}
+		for _, wt := range managed {
+			key := strings.TrimPrefix(wt.Branch, "shepherd/")
+			if otherKeys[key] {
+				continue
+			}
+			if err := mgr.Remove(ctx, p.Path, key, worktree.RemoveOptions{
+				DeleteBranch: true,
+				Force:        true,
+			}); err != nil {
+				if errors.Is(err, worktree.ErrBranchInUse) {
+					log.Printf("[worktree] project %s: branch shepherd/%s is checked out in a user worktree; keeping the branch", name, key)
+					continue
+				}
+				return fmt.Errorf("remove project worktree %s: %w", key, err)
+			}
+		}
+		branches, err := mgr.Branches(ctx, p.Path)
+		if err != nil {
+			return fmt.Errorf("failed to list project branches: %w", err)
+		}
+		for _, key := range branches {
+			if otherKeys[key] {
+				continue
+			}
+			if err := mgr.Remove(ctx, p.Path, key, worktree.RemoveOptions{
+				DeleteBranch: true,
+				Force:        true,
+			}); err != nil {
+				if errors.Is(err, worktree.ErrBranchInUse) {
+					log.Printf("[worktree] project %s: branch shepherd/%s is checked out in a user worktree; keeping the branch", name, key)
+					continue
+				}
+				return fmt.Errorf("remove project branch shepherd/%s: %w", key, err)
+			}
+		}
+	}
+
 	// The project's threads go with it; their tasks keep their history
 	// without a thread. One transaction, so a project the database refuses to
 	// delete keeps its threads.
 	tx, err := client.Tx(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to start transaction: %w", err)
+	}
+	if _, err := tx.Task.Update().
+		Where(entTask.HasThreadWith(entThread.HasProjectWith(entProject.ID(p.ID)))).
+		ClearThread().
+		Save(ctx); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed to detach project thread tasks: %w", err)
 	}
 	if _, err := tx.Thread.Delete().Where(entThread.HasProjectWith(entProject.ID(p.ID))).Exec(ctx); err != nil {
 		_ = tx.Rollback()

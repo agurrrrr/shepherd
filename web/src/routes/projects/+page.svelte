@@ -111,7 +111,16 @@
 
 	async function removeProject(name) {
 		if (!confirm(`Remove project "${name}"?`)) return;
-		await apiDelete(`/api/projects/${encodeURIComponent(name)}`);
+		const url = `/api/projects/${encodeURIComponent(name)}`;
+		let res = await apiDelete(url);
+		if (!res?.success) {
+			if (!confirm(`${res?.message || 'Delete failed'}\n\nDelete anyway (force)?`)) return;
+			res = await apiDelete(`${url}?force=true`);
+			if (!res?.success) {
+				alert(res?.message || 'Delete failed');
+				return;
+			}
+		}
 		await loadProjects();
 	}
 

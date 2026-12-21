@@ -254,6 +254,37 @@ func (s *Server) handleDiscardThread(c *fiber.Ctx) error {
 	return s.respondThread(c, id)
 }
 
+// DELETE /api/threads/:id?force=true — deletes a closed thread, its worktree
+// and shepherd/ branch. Task history stays (the thread link is cleared). An
+// open thread or the default thread is refused with 409; unmerged changes need
+// force=true.
+func (s *Server) handleDeleteThread(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil {
+		return fail(c, fiber.StatusBadRequest, "invalid thread ID")
+	}
+	force := c.Query("force") == "true" || c.Query("force") == "1"
+	if !force && len(c.Body()) > 0 {
+		var body struct {
+			Force bool `json:"force"`
+		}
+		if err := c.BodyParser(&body); err == nil {
+			force = body.Force
+		}
+	}
+	if err := queue.DeleteThread(context.Background(), db.Client(), id, force); err != nil {
+		switch {
+		case ent.IsNotFound(err):
+			return fail(c, fiber.StatusNotFound, "thread not found")
+		case errors.Is(err, queue.ErrThreadNotDeletable), errors.Is(err, queue.ErrThreadUnmerged):
+			return fail(c, fiber.StatusConflict, err.Error())
+		default:
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
+	}
+	return success(c, map[string]interface{}{"deleted": id})
+}
+
 func failThreadAction(c *fiber.Ctx, err error) error {
 	switch {
 	case ent.IsNotFound(err):

@@ -102,6 +102,7 @@
 				if (configData.webpush_enabled == null) configData.webpush_enabled = true;
 				if (configData.webpush_notify_on_complete == null) configData.webpush_notify_on_complete = true;
 				if (configData.webpush_notify_on_fail == null) configData.webpush_notify_on_fail = true;
+				if (configData.worktree_retention_days == null) configData.worktree_retention_days = 7;
 				// Rate-limit handoff (#676). Empty provider means the feature is off.
 				if (configData.limit_handoff_provider == null) configData.limit_handoff_provider = '';
 				if (configData.limit_handoff_model == null) configData.limit_handoff_model = '';
@@ -200,6 +201,7 @@
 			wiki_auto_ingest: configData.wiki_auto_ingest,
 			task_checkpoint_enabled: configData.task_checkpoint_enabled,
 			task_checkpoint_retention_days: Number.isNaN(parseInt(configData.task_checkpoint_retention_days)) ? 30 : parseInt(configData.task_checkpoint_retention_days),
+			worktree_retention_days: Number.isNaN(parseInt(configData.worktree_retention_days)) ? 7 : parseInt(configData.worktree_retention_days),
 			wiki_max_context_pages: parseInt(configData.wiki_max_context_pages) || 2,
 			wiki_max_page_content_chars: parseInt(configData.wiki_max_page_content_chars) || 2000,
 			discord_notifications_enabled: configData.discord_notifications_enabled,
