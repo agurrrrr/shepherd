@@ -6,7 +6,7 @@
 
 1. **모든 AI 상호작용은 CLI 서브프로세스를 통해 수행** — 직접 API 호출 없음, API 키 관리 불필요
 2. **데몬이 모든 비즈니스 로직을 소유** — CLI, Web UI, MCP는 순수 프레젠테이션 계층
-3. **양 1마리 = 프로젝트 1개** — 각 프로젝트에 전담 Claude Code 워커가 세션을 유지
+3. **양은 공유 풀** — 양마다 프로바이더와 선택적 모델이 있고, 모든 작업은 조건에 맞는 쉬는 양이 실행
 4. **단일 바이너리 배포** — Web UI를 `go:embed`로 내장
 
 ## 시스템 개요
@@ -52,8 +52,14 @@
 
 2. 작업이 큐에 추가
    ├── 프로젝트 작업은 그 프로젝트의 대화(thread) 하나에 속함 (대화 절 참고)
-   └── 큐 프로세서가 대기 중인 작업을 양에게 배정
-       (프로젝트 작업 → 작업의 프로바이더에 맞는 쉬는 양, 목자 작업 → 매니저 양)
+   └── 큐 프로세서가 대기 작업을 우선순위, 그 다음 오래된 순서로 가져와
+       작업마다:
+       ├── 프로바이더·모델 결정 (작업 → 이슈 → 프로젝트 기본값 → 전역
+       │   기본값, 먼저 정해진 값이 이김; internal/assign)
+       ├── 그 프로바이더의 쉬는 양 고르기 (internal/assign; 작업의 대화에서
+       │   직전 작업을 실행한 양을 선호)
+       └── 프로젝트당·대화당 최대 1개 작업, max_concurrent_tasks와
+           concurrency_limits 준수
 
 3. 워커가 실행
    ├── Claude Code CLI: claude --print --resume <session_id> -p <prompt>
@@ -65,6 +71,28 @@
    ├── 요약, 수정된 파일, 에러 (있을 경우)
    └── 대화 연속성을 위해 세션 ID를 작업의 대화에 보존
 ```
+
+### 배정 규칙 (`internal/assign`)
+
+`internal/assign`은 큐 프로세서와 다른 호출자가 함께 쓰는 순수 규칙이다.
+표준 라이브러리만 import한다.
+
+**프로바이더·모델 결정**(`Resolve`)은 네 단계 — 작업, 이슈, 프로젝트 기본값,
+전역 기본값 — 를 순서대로 확인하고, 값을 정한 첫 단계에서 프로바이더를 가져
+온다. 모델은 그 단계나 그보다 높은 단계에서 가져온다. 프로바이더가 정해진
+단계 아래 단계의 모델은 다른 프로바이더 것일 수 있으므로 무시한다.
+
+**양 고르기**(`Pick`):
+
+- 양이 지정된 작업(`sheep_name`)은 그 양만 후보이다. 없으면 `PinnedMissing`,
+  바쁘면 `PinnedBusy`, 쉬지만 프로바이더가 다르면 `NoSheepForProvider`.
+  Pick은 다른 양으로 대체하지 않는다.
+- 지정되지 않은 작업은 프로바이더가 맞는 쉬는 양 중 고른다. 작업에 모델이
+  지정되면 후보 양은 같은 모델이거나 모델이 비어 있어야 한다(일반양).
+- 동률이면 호출자의 힌트(직전에 프로젝트의 이전 작업을 실행한 양), 그 다음
+  모델 정확히 일치, 그 다음 가장 오래쉼, 그 다음 이름순이다.
+- 그 프로바이더의 양이 하나도 없으면 작업은 프로바이더 이름을 적은 이유로
+  실패한다. 그 프로바이더의 양은 있지만 바쁘면 작업은 대기한다.
 
 ### 임베디드 직접 실행 (CLI)
 
@@ -99,7 +127,7 @@ ent/
 └── schema/              # 데이터베이스 엔티티
     ├── sheep.go         # id, name, status, provider, model
     ├── thread.go        # id, title, kind, status, 세션(id, provider, dir), merge_state, project_id
-    ├── project.go       # id, name, path, description
+    ├── project.go       # id, name, path, description, default_provider, default_model
     ├── task.go          # id, prompt, status, summary, files_modified, error
     ├── skill.go         # id, name, content, tags, project_id (nullable)
     └── schedule.go      # id, type, expression, prompt, enabled, project_id
@@ -144,7 +172,7 @@ internal/
 │   └── names.go         # 기본 이름 풀 + 커스텀 이름 CRUD
 │
 ├── project/             # 프로젝트 관리
-│   └── project.go       # 추가, 삭제, 목록, 양 배정 (1:1 매핑)
+│   └── project.go       # 추가, 삭제, 목록, 기본 프로바이더·모델
 │
 ├── queue/               # 작업 생명주기
 │   └── queue.go         # 생성, 처리, 완료, 실패, 목록
@@ -236,16 +264,16 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 ## 엔티티 관계
 
 ```
-Sheep 1:1 Project       # 각 양은 정확히 하나의 프로젝트에 배정
-Project 1:N Task        # 프로젝트는 여러 작업을 가짐
-Sheep 1:N Task          # 양은 여러 작업을 실행
-Project 1:N Schedule    # 프로젝트는 여러 스케줄을 가짐
-Project 1:N Thread      # 프로젝트는 여러 대화(thread)를 가짐
-Thread 1:N Task         # 프로젝트 작업은 모두 대화 하나에 속함
-Issue 0:1 Thread        # 이슈의 작업은 대화 하나를 함께 씀
-Schedule 0:1 Thread     # 스케줄의 작업은 대화 하나를 함께 씀
-Project 0:N Skill       # 프로젝트는 프로젝트 범위 스킬을 가질 수 있음
-(global) 0:N Skill      # project_id가 없는 스킬은 글로벌
+Sheep pool               # 양은 프로젝트에 묶이지 않고, 작업이 쉬는 양을 고름
+Project 1:N Task         # 프로젝트는 여러 작업을 가짐
+Sheep 1:N Task           # 양은 여러 작업을 실행 (한 번에 하나)
+Project 1:N Schedule     # 프로젝트는 여러 스케줄을 가짐
+Project 1:N Thread       # 프로젝트는 여러 대화(thread)를 가짐
+Thread 1:N Task          # 프로젝트 작업은 모두 대화 하나에 속함
+Issue 0:1 Thread         # 이슈의 작업은 대화 하나를 함께 씀
+Schedule 0:1 Thread      # 스케줄의 작업은 대화 하나를 함께 씀
+Project 0:N Skill        # 프로젝트는 프로젝트 범위 스킬을 가질 수 있음
+(global) 0:N Skill       # project_id가 없는 스킬은 글로벌
 ```
 
 ## 주요 기술적 결정
@@ -261,6 +289,7 @@ Project 0:N Skill       # 프로젝트는 프로젝트 범위 스킬을 가질 �
 | 임베디드 직접 실행 엔드포인트 | CLI `shepherd "..."`가 `/api/embedded/run`으로 cwd에서 에이전트를 실행해 매니저·양·큐를 우회 |
 | Rod로 브라우저 자동화 | Chromium DevTools Protocol, 외부 브라우저 드라이버 불필요 |
 | 설정 기반 인증 | 단일 사용자 도구; DB에 사용자 테이블 불필요 |
+| 양 풀, 작업 기준 배정 | 프로바이더·모델은 작업마다 결정(작업 → 이슈 → 프로젝트 → 전역). 양은 프로젝트 사이에서 재사용됨 |
 | 세션은 대화에 | 다음 작업을 어느 양이 실행해도 대화가 이어짐. 브라우저 세션과 양의 기억은 양 단위로 둠: 양 하나는 한 번에 작업 하나만 하므로 동시에 나눠 쓰는 일이 없음 |
 
 ## 멀티 프로바이더 아키텍처
@@ -273,7 +302,8 @@ AgentProvider (인터페이스)
                       # Rate limit 시 자동 폴백
 ```
 
-양별 프로바이더 선택: `claude` (기본), `opencode`, 또는 `auto`.
+양마다 프로바이더와 선택적 모델 하나를 가집니다. 작업마다 프로바이더·모델은
+작업 → 이슈 → 프로젝트 기본값 → 전역 기본값 순서로 결정됩니다(위 배정 규칙 참고).
 
 ## 보안 모델
 

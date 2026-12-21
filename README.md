@@ -1,6 +1,6 @@
 # Shepherd
 
-A self-hosted control room for a flock of AI coding agents. Each project gets its own agent (a "sheep"), and a manager agent (the "shepherd") hands out work, watches it, and reviews the results. You drive all of it from one Web UI.
+A self-hosted control room for a flock of AI coding agents. Sheep are a shared pool of workers, each with its own provider and model; a manager agent (the "shepherd") hands out work, watches it, and reviews the results. You drive all of it from one Web UI.
 
 > 한국어 문서는 [README_KO.md](README_KO.md)를 참고하세요.
 
@@ -8,8 +8,8 @@ A self-hosted control room for a flock of AI coding agents. Each project gets it
 
 ## Highlights
 
-- **One sheep per project.** Sheep run in parallel, each in its own repository, with live streamed output.
-- **A shepherd that manages the flock.** You tell the shepherd what you want. It writes issues, delegates them to project sheep, wakes up when the work finishes, and reviews the result.
+- **A shared sheep pool.** You create sheep and pick each one's provider and model. Every task runs on an idle sheep that fits, and sheep run in parallel with live streamed output.
+- **A shepherd that manages the flock.** You tell the shepherd what you want. It writes issues, runs them as tasks on the right project, wakes up when the work finishes, and reviews the result.
 - **Every change is reversible.** Shepherd snapshots the working tree before and after each task, so you can see exactly what a task changed and revert it.
 - **Many AI backends.** Claude Code, OpenCode, Pi, Grok, Codex, and Antigravity CLIs, local or hosted models through the built-in agent, and MAGI, a three-model consensus engine.
 - **Project memory.** Each project has an issue tracker and a wiki that the agents read and update.
@@ -26,7 +26,7 @@ The dashboard shows the whole flock at a glance: which sheep are working or rest
 The shepherd is a manager agent with no project of its own. It never edits code. It delegates through issues:
 
 1. You give it an instruction in the console.
-2. It creates or picks issues and runs them on the right project sheep, with **watch** turned on.
+2. It creates or picks issues and runs them as tasks on the right project, with **watch** turned on.
 3. When a watched task finishes, the shepherd wakes up and reviews it. It closes the issue, re-runs it with more guidance, or opens a follow-up issue.
 4. A periodic **patrol** checks all projects with plain code (no LLM) and wakes the shepherd only for new problems, such as failed or stuck tasks.
 
@@ -38,7 +38,7 @@ The shepherd screen also has its task history, the patrol log, a **cross-project
 
 ### Project workspace
 
-Each project has a workspace with these tabs: **Live Output**, **Task History**, **Files**, **Git**, **Schedules**, **Skills**, **Issues**, **Wiki**, and **Settings**. From Live Output you send tasks, add instructions to a running task, or stop it. You can change the sheep's provider and model in the header.
+Each project has a workspace with these tabs: **Live Output**, **Task History**, **Files**, **Git**, **Schedules**, **Skills**, **Issues**, **Wiki**, and **Settings**. From Live Output you send tasks, add instructions to a running task, or stop it. The header sets the project's default provider and model ("follow global default" is an option), and shows the sheep running the project's current task. Tasks carry no fixed sheep: an idle sheep of the matching provider runs each one.
 
 ![Project live output](assets/webui-project-output.png)
 
@@ -70,12 +70,12 @@ Each project has a markdown wiki for architecture notes, gotchas, and runbooks. 
 
 - **Skills**: reusable prompt templates, global or per project. Agents load the full text only when they need it.
 - **Notifications**: PWA Web Push and Discord webhooks for finished and failed tasks and for shepherd reports.
-- **Sheep names**: when you add a project, an LLM can give its new sheep a name that fits the project. You can rename sheep at any time.
+- **Sheep pool**: the `/sheep` screen (also **Settings → Sheep**) creates sheep with a name (or an auto-assigned one), provider and model, and shows each sheep's status and current task. An LLM can suggest names. You can rename sheep, change their provider and model, and remove them at any time.
 - **Account**: change the login name and password in **Settings → 공통 (Common)**. Changing them signs out all other sessions.
 
 ## Providers
 
-Each sheep uses one provider. You can mix providers in one flock and change a sheep's provider at any time.
+Each sheep has one provider and an optional model. You can mix providers in one flock and change a sheep's provider at any time. A task runs on a sheep whose provider matches the task's own setting, its issue's, its project's default, or the global default — first set wins.
 
 | Provider | Backend |
 |----------|---------|
@@ -122,7 +122,19 @@ The app needs Chrome, Edge, Brave, Chromium, or Vivaldi. Without one of these, S
 
 ### First project
 
-Open `http://localhost:8585`, sign in, and add your first project from **Projects → Add project**. Shepherd creates a sheep for it, and you can start sending tasks.
+Open `http://localhost:8585`, sign in, and set up your first project:
+
+1. Open **Settings → Sheep** (or `/sheep`) and create a sheep: pick a name (or leave it to the LLM), a provider, and a model. Sheep are a shared pool; adding a project never creates a sheep.
+2. Go to **Projects → Add project** and add your project folder.
+3. Open the project and send your first task from **Live Output**. An idle sheep whose provider matches runs it.
+
+The same flow works from the CLI:
+
+```bash
+shepherd spawn --provider claude          # create a sheep in the pool
+shepherd project add myapp ~/myapp        # register the project folder
+shepherd queue add myapp "Add a README"   # queue the first task; an idle sheep runs it
+```
 
 Settings are stored in `~/.shepherd/config.yaml`, and the task database is `~/.shepherd/shepherd.db`. You can change almost every option from the **Settings** page. Uploads accept 10 MB per file by default; set a new limit in **Settings → Common → Max Upload Size**. A shell (`bash`) command may run for 10 minutes by default; set a new limit in **Settings → Common → Bash Tool Timeout**. For access from outside your network, put a reverse proxy with HTTPS in front of the daemon, and give that proxy the same body-size limit as the upload setting.
 
