@@ -34,12 +34,12 @@ func shepherdContextFor(sheepName string) string {
 	return shepherdContextProvider()
 }
 
-// skillsSummaryFor returns the skill-summary section for a sheep. Ordinary
-// sheep get their project's skills (global + project scope). The manager has
+// skillsSummaryFor returns the skill-summary section for a run. Runs with a
+// project get that project's skills (global + project scope). The manager has
 // no project, so it only gets the enabled GLOBAL skills (#595): it needs to
 // know skills like discord-notify exist, and skill_load fetches the content.
-func skillsSummaryFor(sheepName string) string {
-	if text := getProjectSkillsSummary(sheepName); text != "" {
+func skillsSummaryFor(sheepName string, taskID int) string {
+	if text := getProjectSkillsSummary(sheepName, taskID); text != "" {
 		return text
 	}
 	if names.IsManager(sheepName) {

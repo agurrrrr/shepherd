@@ -8,7 +8,6 @@ import (
 
 	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/ent/schedule"
-	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/queue"
 	"github.com/robfig/cron/v3"
@@ -90,9 +89,7 @@ func (s *Scheduler) checkSchedules() {
 			schedule.NextRunNotNil(),
 			schedule.NextRunLTE(now),
 		).
-		WithProject(func(q *ent.ProjectQuery) {
-			q.WithSheep()
-		}).
+		WithProject().
 		All(ctx)
 	if err != nil {
 		log.Printf("[scheduler] failed to query due schedules: %v", err)
@@ -112,16 +109,9 @@ func (s *Scheduler) triggerSchedule(ctx context.Context, client *ent.Client, sch
 		return
 	}
 
-	// Find the sheep assigned to this project
-	sheepEntity := proj.Edges.Sheep
-	if sheepEntity == nil {
-		log.Printf("[scheduler] project '%s' has no sheep assigned, skipping schedule '%s'", proj.Name, sched.Name)
-		return
-	}
-
-	// Create task
+	// Create task. The processor assigns an idle sheep for it.
 	prompt := "[스케줄: " + sched.Name + "] " + sched.Prompt
-	task, err := queue.CreateTask(prompt, sheepEntity.ID, proj.ID)
+	task, err := queue.CreateTask(prompt, 0, proj.ID)
 	if err != nil {
 		log.Printf("[scheduler] failed to create task for schedule '%s': %v", sched.Name, err)
 		return
@@ -213,9 +203,7 @@ func RunNow(scheduleID int) (*ent.Task, error) {
 
 	sched, err := client.Schedule.Query().
 		Where(schedule.ID(scheduleID)).
-		WithProject(func(q *ent.ProjectQuery) {
-			q.WithSheep()
-		}).
+		WithProject().
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -229,15 +217,8 @@ func RunNow(scheduleID int) (*ent.Task, error) {
 		return nil, err
 	}
 
-	sheepEntity := proj.Edges.Sheep
-	if sheepEntity == nil || sheepEntity.Status != sheep.StatusIdle {
-		if sheepEntity == nil {
-			return nil, nil
-		}
-	}
-
 	prompt := "[스케줄: " + sched.Name + "] " + sched.Prompt
-	task, err := queue.CreateTask(prompt, sheepEntity.ID, proj.ID)
+	task, err := queue.CreateTask(prompt, 0, proj.ID)
 	if err != nil {
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/i18n"
+	"github.com/agurrrrr/shepherd/internal/names"
 	"github.com/agurrrrr/shepherd/internal/worker"
 )
 
@@ -146,20 +147,14 @@ func (p *Processor) tryRateLimitHandoff(sheepName, projectName string, taskID in
 		return false
 	}
 
-	s, err := worker.Get(sheepName)
-	if err != nil {
-		log.Printf("[processor] task #%d: rate limit handoff skipped (sheep lookup failed: %v); using backoff retry", taskID, err)
+	// The follow-up needs a sheep of the target provider. Without one it would
+	// fail at dispatch, so treat the target like a disabled one and retry here.
+	// A manager task keeps the manager pin and runs the override itself.
+	if !names.IsManager(sheepName) && !providerHasSheep(dec.Provider) {
+		log.Printf("[processor] task #%d: rate limit handoff skipped (no sheep for handoff target %q); using backoff retry", taskID, dec.Provider)
 		return false
 	}
 
-	// The task's own project edge wins over the sheep's assignment (MCP-specified
-	// projects, #629); the sheep's project is the fallback.
-	projectID := 0
-	if s.Edges.Project != nil {
-		projectID = s.Edges.Project.ID
-	}
-
-	depth := GetTaskHandoffDepth(taskID)
 	followUpPrompt := BuildLimitHandoffPrompt(prompt, dec.Provider, dec.Model, outputLines)
 
 	// Create the follow-up FIRST (without its issue edge), so the notice line
@@ -168,7 +163,7 @@ func (p *Processor) tryRateLimitHandoff(sheepName, projectName string, taskID in
 	// follow-up with a NULL issue cannot collide with the still-running parent
 	// under the partial unique index (#627). We link the issue only after the
 	// parent goes terminal.
-	followUp, err := CreateFollowUpTask(followUpPrompt, s.ID, projectID, depth+1, dec.Model, dec.Provider)
+	followUp, err := CreateFollowUpTask(taskID, followUpPrompt, dec.Model, dec.Provider)
 	if err != nil {
 		log.Printf("[processor] task #%d: rate limit handoff skipped (follow-up creation failed: %v); using backoff retry", taskID, err)
 		return false
@@ -217,6 +212,20 @@ func (p *Processor) tryRateLimitHandoff(sheepName, projectName string, taskID in
 		p.OnTaskComplete(taskID, sheepName, projectName, fmt.Sprintf(i18n.T().Handoff.StoppedReasonFmt, followUp.ID))
 	}
 	return true
+}
+
+// providerHasSheep reports whether any ordinary sheep runs provider.
+func providerHasSheep(provider string) bool {
+	list, err := worker.List()
+	if err != nil {
+		return false
+	}
+	for _, s := range list {
+		if canonicalProvider(string(s.Provider)) == canonicalProvider(provider) {
+			return true
+		}
+	}
+	return false
 }
 
 // handoffTargetLabel renders "provider" or "provider/model" for user-visible

@@ -427,7 +427,7 @@ func (s *Server) handleExecuteIssue(c *fiber.Ctx) error {
 		// turns on shepherd_watch for the whole cascade.
 		Watch bool `json:"watch,omitempty"`
 	}
-	// Empty body is allowed (sheep falls back to project assignment).
+	// Empty body is allowed (the queue assigns an idle sheep).
 	_ = c.BodyParser(&body)
 
 	result, err := issue.Execute(issue.ExecuteInput{

@@ -183,8 +183,8 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "prompt is required")
 	}
 
-	// Look up sheep and project
-	// If sheep_name is omitted but project_name is given, auto-resolve the assigned sheep
+	// sheep_name pins the task to that sheep. Without it the task is created
+	// unassigned and the processor picks an idle sheep for it.
 	var sheep *ent.Sheep
 	var err error
 
@@ -193,49 +193,37 @@ func (s *Server) handleCreateTask(c *fiber.Ctx) error {
 		if err != nil {
 			return fail(c, fiber.StatusNotFound, "sheep not found: "+err.Error())
 		}
+		// Block task creation when the pinned sheep's provider is disabled.
+		if !config.IsProviderEnabled(string(sheep.Provider)) {
+			return fail(c, fiber.StatusBadRequest, "provider '"+string(sheep.Provider)+"' is disabled in settings")
+		}
 	}
 
 	var projectID int
 	if body.ProjectName != "" {
-		ctx := context.Background()
 		p, err := db.Client().Project.Query().
 			Where(entProject.Name(body.ProjectName)).
-			WithSheep().
-			Only(ctx)
+			Only(context.Background())
 		if err != nil {
 			return fail(c, fiber.StatusNotFound, "project not found")
 		}
 		projectID = p.ID
-
-		// Auto-resolve sheep from project if not explicitly provided
-		if sheep == nil {
-			if p.Edges.Sheep == nil {
-				return fail(c, fiber.StatusBadRequest, "no sheep assigned to project '"+body.ProjectName+"', specify sheep_name explicitly")
-			}
-			sheep, err = worker.Get(p.Edges.Sheep.Name)
-			if err != nil {
-				return fail(c, fiber.StatusNotFound, "assigned sheep not found: "+err.Error())
-			}
-			body.SheepName = sheep.Name
-		}
 	} else if sheep != nil && sheep.Edges.Project != nil {
 		projectID = sheep.Edges.Project.ID
 	}
 
-	if sheep == nil {
-		return fail(c, fiber.StatusBadRequest, "sheep_name or project_name is required")
-	}
-
-	// Block task creation when the sheep's provider is disabled in settings.
-	if !config.IsProviderEnabled(string(sheep.Provider)) {
-		return fail(c, fiber.StatusBadRequest, "provider '"+string(sheep.Provider)+"' is disabled in settings")
-	}
-
 	var t *ent.Task
-	if projectID > 0 {
-		t, err = queue.CreateTask(body.Prompt, sheep.ID, projectID)
-	} else {
+	switch {
+	case projectID > 0:
+		sheepID := 0
+		if sheep != nil {
+			sheepID = sheep.ID
+		}
+		t, err = queue.CreateTask(body.Prompt, sheepID, projectID)
+	case sheep != nil:
 		t, err = queue.CreateManagerTask(body.Prompt, sheep.ID)
+	default:
+		return fail(c, fiber.StatusBadRequest, "sheep_name or project_name is required")
 	}
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
@@ -528,48 +516,23 @@ func (s *Server) handleRetryTask(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "only failed or stopped tasks can be retried")
 	}
 
-	if t.Edges.Sheep == nil {
-		return fail(c, fiber.StatusInternalServerError, "task has no assigned sheep")
-	}
-
 	// Reset circuit breaker on manual retry
-	queue.ResetCircuitBreaker(t.Edges.Sheep.Name)
-
-	var projectID int
-	if t.Edges.Project != nil {
-		projectID = t.Edges.Project.ID
+	if t.Edges.Sheep != nil {
+		queue.ResetCircuitBreaker(t.Edges.Sheep.Name)
 	}
 
-	// #627: inherit the issue link so the retry copy stays attached to its
-	// issue (results update issue status, wake hooks fire). CreateTaskForIssue
-	// links in the same INSERT and the partial unique index refuses a second
-	// active task for the same issue — a retry that would double-enqueue gets
-	// ErrDuplicateActiveTask instead of an orphaned duplicate row.
-	var newTask *ent.Task
+	// #627: the retry copy inherits the issue link so it stays attached to its
+	// issue (results update issue status, wake hooks fire). The partial unique
+	// index refuses a second active task for the same issue.
 	if t.Edges.Issue != nil {
 		if active, aerr := queue.HasActiveIssueTask(t.Edges.Issue.ID); aerr == nil && active {
 			return fail(c, fiber.StatusConflict, fmt.Sprintf("issue #%d already has a pending/running task", t.Edges.Issue.ID))
 		}
-		newTask, err = queue.CreateTaskForIssue(t.Prompt, t.Edges.Sheep.ID, projectID, t.Edges.Issue.ID)
-		if err != nil {
-			return fail(c, fiber.StatusInternalServerError, err.Error())
-		}
-	} else if projectID > 0 {
-		newTask, err = queue.CreateTask(t.Prompt, t.Edges.Sheep.ID, projectID)
-	} else if t.ShepherdKind != "" {
-		// Shepherd task retry (#594): keep the kind and the priority so the
-		// retry is dispatched by dispatchShepherd with the same semantics.
-		newTask, err = queue.CreateManagerTaskWithKind(t.Prompt, t.Edges.Sheep.ID, t.Priority, t.ShepherdKind)
-	} else {
-		newTask, err = queue.CreateManagerTask(t.Prompt, t.Edges.Sheep.ID)
 	}
+	newTask, err := queue.CreateRetryTask(t)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
-
-	// Carry the per-task model override over to the retry so it lands in the
-	// same concurrency group and runs on the same model.
-	queue.SetTaskModel(newTask.ID, t.Model)
 
 	if s.processor != nil {
 		s.processor.ProcessPendingNow()
@@ -578,7 +541,6 @@ func (s *Server) handleRetryTask(c *fiber.Ctx) error {
 	return success(c, map[string]interface{}{
 		"task_id":          newTask.ID,
 		"original_task_id": id,
-		"sheep_name":       t.Edges.Sheep.Name,
 	})
 }
 
@@ -626,37 +588,20 @@ func (s *Server) handleRetryFromTask(c *fiber.Ctx) error {
 
 	var createdIDs []int
 	for _, ft := range failedTasks {
-		if ft.Edges.Sheep == nil {
-			continue
-		}
-		var projectID int
-		if ft.Edges.Project != nil {
-			projectID = ft.Edges.Project.ID
-		}
-
 		// #627: this bulk retry was the source of the 2026-10-24 incident — it
 		// created six unlinked copies (#11000~#11005, all within ~18ms) that
 		// no hasActiveTask check or cascade delay could see. The copy must
 		// inherit the issue link, and an issue that already has a live task
 		// must not get a second one.
-		var newTask *ent.Task
 		if ft.Edges.Issue != nil {
 			if active, aerr := queue.HasActiveIssueTask(ft.Edges.Issue.ID); aerr == nil && active {
 				continue
 			}
-			newTask, err = queue.CreateTaskForIssue(ft.Prompt, ft.Edges.Sheep.ID, projectID, ft.Edges.Issue.ID)
-			if err != nil {
-				continue
-			}
-		} else if projectID > 0 {
-			newTask, err = queue.CreateTask(ft.Prompt, ft.Edges.Sheep.ID, projectID)
-		} else {
-			newTask, err = queue.CreateManagerTask(ft.Prompt, ft.Edges.Sheep.ID)
 		}
+		newTask, err := queue.CreateRetryTask(ft)
 		if err != nil {
 			continue
 		}
-		queue.SetTaskModel(newTask.ID, ft.Model)
 		createdIDs = append(createdIDs, newTask.ID)
 	}
 

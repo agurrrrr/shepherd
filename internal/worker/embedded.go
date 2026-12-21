@@ -164,7 +164,7 @@ func BuildSystemPromptForEmbedded(sheepName, projectPath, mcpGuide string, taskI
 	// get_history via MCP tools when needed (include_task_history config key).
 
 	// Project skills (manager gets global skills only — it has no project row)
-	if skillsText := skillsSummaryFor(sheepName); skillsText != "" {
+	if skillsText := skillsSummaryFor(sheepName, taskID); skillsText != "" {
 		sections = append(sections, fmt.Sprintf("[Project Skills - use skill_load MCP tool for full content]\n%s", skillsText))
 	}
 
@@ -267,8 +267,10 @@ func embeddedBehaviorDiscipline() string {
 // MAGI-specific identity.
 //
 // The mcpGuide parameter is the project-specific MCP tool guide (pre-built by
-// the caller). If empty, the default hardcoded guide is used.
-func BuildSystemPromptForMagi(sheepName, projectPath, mcpGuide string) string {
+// the caller). If empty, the default hardcoded guide is used. taskID is the
+// queue task of this run; its project supplies the skills (0 outside the
+// queue).
+func BuildSystemPromptForMagi(sheepName, projectPath, mcpGuide string, taskID int) string {
 	var sections []string
 
 	// MAGI deliberator identity — with read-only tools.
@@ -301,7 +303,7 @@ func BuildSystemPromptForMagi(sheepName, projectPath, mcpGuide string) string {
 	}
 
 	// Project skills (manager gets global skills only — it has no project row)
-	if skillsText := skillsSummaryFor(sheepName); skillsText != "" {
+	if skillsText := skillsSummaryFor(sheepName, taskID); skillsText != "" {
 		sections = append(sections, fmt.Sprintf("[Project Skills - use skill_load MCP tool for full content]\n%s", skillsText))
 	}
 

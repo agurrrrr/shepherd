@@ -186,7 +186,7 @@ func (s *Server) handleRunScheduleNow(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	if task == nil {
-		return fail(c, fiber.StatusBadRequest, "no sheep assigned to project or project not found")
+		return fail(c, fiber.StatusBadRequest, "schedule has no project")
 	}
 
 	// Trigger immediate processing

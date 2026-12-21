@@ -1053,7 +1053,7 @@ var schedRunCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		if t == nil {
-			fmt.Println("Schedule triggered but no task was created (no sheep assigned?)")
+			fmt.Println("Schedule triggered but no task was created (the schedule has no project)")
 			return
 		}
 		fmt.Printf("Schedule '%s' triggered, task #%d created\n", name, t.ID)
@@ -1112,7 +1112,7 @@ var queueCmd = &cobra.Command{
 var queueAddCmd = &cobra.Command{
 	Use:   "add <project> <prompt>",
 	Short: "Add a task to the queue",
-	Long:  "Adds a task to the queue for the specified project's sheep. The processor will execute it automatically.",
+	Long:  "Adds a task to the queue of the specified project. The processor assigns an idle sheep and executes it automatically.",
 	Args:  cobra.MinimumNArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		projectName := args[0]
@@ -1125,26 +1125,16 @@ var queueAddCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		// Check if project has an assigned sheep
-		if proj.Edges.Sheep == nil {
-			fmt.Fprintf(os.Stderr, "No sheep assigned to project '%s'\n", projectName)
-			os.Exit(1)
-		}
-
-		sheepID := proj.Edges.Sheep.ID
-		sheepName := proj.Edges.Sheep.Name
-
 		// Create task
-		t, err := queue.CreateTask(prompt, sheepID, proj.ID)
+		t, err := queue.CreateTask(prompt, 0, proj.ID)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to create task: %v\n", err)
 			os.Exit(1)
 		}
 
-		pendingCount, _ := queue.CountPendingTasksBySheep(sheepID)
+		pendingCount, _ := queue.CountPendingTasksByProject(proj.ID)
 		fmt.Printf("📋 Task #%d added to queue\n", t.ID)
 		fmt.Printf("   Project: %s\n", projectName)
-		fmt.Printf("   Sheep: %s\n", sheepName)
 		fmt.Printf("   Pending: %d\n", pendingCount)
 		fmt.Println("   Will be executed automatically in the TUI.")
 	},
@@ -1214,7 +1204,6 @@ Examples:
 			os.Exit(1)
 		}
 
-		sheepID := proj.Edges.Sheep.ID
 		sheepName := proj.Edges.Sheep.Name
 
 		fmt.Printf("🔍 Fetching YouTrack issues... (project: %s", youtrackProject)
@@ -1256,8 +1245,8 @@ Report the list of fetched issues and how many tasks were added.`, youtrackProje
 		fmt.Println(result.Result)
 
 		// Check pending task count
-		pendingCount, _ := queue.CountPendingTasksBySheep(sheepID)
-		fmt.Printf("\n📋 Sheep '%s' pending tasks: %d\n", sheepName, pendingCount)
+		pendingCount, _ := queue.CountPendingTasksByProject(proj.ID)
+		fmt.Printf("\n📋 Project '%s' pending tasks: %d\n", projectName, pendingCount)
 	},
 }
 
