@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -9,10 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/viper"
+
+	"github.com/agurrrrr/shepherd/ent"
+	entSheep "github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
 	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/db"
+	"github.com/agurrrrr/shepherd/internal/queue"
+	"github.com/agurrrrr/shepherd/internal/worker"
 )
 
 // An unmerged worktree task whose worktree was already removed has nothing
@@ -343,5 +350,130 @@ func TestHandleRevertTask_MergedWorktreeBlockedByProjectFolderRun(t *testing.T) 
 	}
 	if got := readFile(t, filepath.Join(repo, "a.txt")); got != "a1\n" {
 		t.Errorf("blocked revert changed a.txt = %q", got)
+	}
+}
+
+func waitServerTaskSettled(t *testing.T, id int) *ent.Task {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		row, err := db.Client().Task.Get(context.Background(), id)
+		if err == nil && (row.Status == entTask.StatusCompleted ||
+			row.Status == entTask.StatusFailed || row.Status == entTask.StatusStopped) {
+			return row
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("task #%d did not settle", id)
+	return nil
+}
+
+// A failed task leaves its change in the worktree; the next task of the same
+// conversation merges both. The earlier task gets merged_at and a revert after
+// the conversation state changes still changes the project folder only.
+func TestHandleRevertTask_EarlierFailedTaskMergedByNextRevertsProject(t *testing.T) {
+	withServerTestDB(t)
+	ctx := context.Background()
+	for key, val := range map[string]any{
+		"default_provider":          "embedded",
+		"max_concurrent_tasks":      0,
+		"concurrency_limits":        map[string]int{},
+		"provider_enabled_embedded": true,
+		"task_checkpoint_enabled":   true,
+		"wiki_auto_ingest":          false,
+	} {
+		prev := viper.Get(key)
+		viper.Set(key, val)
+		t.Cleanup(func() { viper.Set(key, prev) })
+	}
+
+	repo := newWorktreeTaskRepo(t)
+	client := db.Client()
+	proj := client.Project.Create().
+		SetName("failed-next-merged").SetPath(repo).SetParallelism(2).SaveX(ctx)
+	client.Sheep.Create().
+		SetName("양순이").SetStatus(entSheep.StatusIdle).
+		SetProvider(entSheep.ProviderEmbedded).SaveX(ctx)
+	th := client.Thread.Create().
+		SetKind(entThread.KindChat).SetTitle("A").SetProject(proj).SaveX(ctx)
+	first := client.Task.Create().SetPrompt("will fail").
+		SetStatus(entTask.StatusPending).SetProject(proj).SetThread(th).SaveX(ctx)
+	second := client.Task.Create().SetPrompt("will merge").
+		SetStatus(entTask.StatusPending).SetProject(proj).SetThread(th).SaveX(ctx)
+
+	worker.SetEmbeddedExecutor(func(ctx context.Context, sheepName, projectPath, prompt string, opts worker.InteractiveOptions, _ context.CancelFunc, _ <-chan string) (*worker.ExecuteResult, error) {
+		switch opts.TaskID {
+		case first.ID:
+			if err := os.WriteFile(filepath.Join(projectPath, "a.txt"), []byte("a1\n"), 0o644); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("first failed")
+		case second.ID:
+			if err := os.WriteFile(filepath.Join(projectPath, "b.txt"), []byte("b1\n"), 0o644); err != nil {
+				return nil, err
+			}
+		}
+		return &worker.ExecuteResult{Result: "done"}, nil
+	})
+	t.Cleanup(func() { worker.SetEmbeddedExecutor(nil) })
+
+	p := queue.NewProcessor(time.Second)
+	p.ProcessPendingNow()
+	firstRow := waitServerTaskSettled(t, first.ID)
+	if firstRow.Status != entTask.StatusFailed {
+		t.Fatalf("first task status = %s, want failed", firstRow.Status)
+	}
+	if !firstRow.MergedAt.IsZero() {
+		t.Fatalf("failed task merged_at = %v before any merge, want unset", firstRow.MergedAt)
+	}
+
+	p.ProcessPendingNow()
+	secondRow := waitServerTaskSettled(t, second.ID)
+	if secondRow.Status != entTask.StatusCompleted {
+		t.Fatalf("second task status = %s (err %q), want completed", secondRow.Status, secondRow.Error)
+	}
+	firstRow = client.Task.GetX(ctx, first.ID)
+	secondRow = client.Task.GetX(ctx, second.ID)
+	for _, row := range []*ent.Task{firstRow, secondRow} {
+		if row.MergedAt.IsZero() || row.MergePre == "" || row.MergePost == "" {
+			t.Errorf("task #%d merge record = merged_at:%v pre:%q post:%q, want all set",
+				row.ID, row.MergedAt, row.MergePre, row.MergePost)
+		}
+	}
+	if got := readFile(t, filepath.Join(repo, "a.txt")); got != "a1\n" {
+		t.Fatalf("project a.txt before revert = %q, want a1", got)
+	}
+	if got := readFile(t, filepath.Join(repo, "b.txt")); got != "b1\n" {
+		t.Fatalf("project b.txt before revert = %q, want b1", got)
+	}
+
+	app := newRevertApp(t)
+	for _, state := range []entThread.MergeState{entThread.MergeStateNone, entThread.MergeStateConflict} {
+		update := client.Thread.UpdateOneID(th.ID).SetMergeState(state)
+		if state == entThread.MergeStateConflict {
+			update = update.SetMergeDetail("b.txt")
+		} else {
+			update = update.ClearMergeDetail()
+		}
+		update.ExecX(ctx)
+
+		code, _, body := postRevert(t, app, first.ID, "revert", `{"dry_run":false}`)
+		if code != http.StatusOK {
+			t.Fatalf("revert with thread state %s: status = %d body=%s", state, code, body)
+		}
+		if got := readFile(t, filepath.Join(repo, "a.txt")); got != "a0\n" {
+			t.Errorf("thread state %s: project a.txt after revert = %q, want a0", state, got)
+		}
+		if got := readFile(t, filepath.Join(repo, "b.txt")); got != "b1\n" {
+			t.Errorf("thread state %s: project b.txt after revert = %q, want the later task's change kept", state, got)
+		}
+
+		code, _, body = postRevert(t, app, first.ID, "revert/undo", `{}`)
+		if code != http.StatusOK {
+			t.Fatalf("undo with thread state %s: status = %d body=%s", state, code, body)
+		}
+		if got := readFile(t, filepath.Join(repo, "a.txt")); got != "a1\n" {
+			t.Errorf("thread state %s: project a.txt after undo = %q, want a1", state, got)
+		}
 	}
 }

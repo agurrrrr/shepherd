@@ -386,8 +386,9 @@ func TestDispatchParallelMergeConflict(t *testing.T) {
 	}
 }
 
-// A failed run is not merged: the project folder is unchanged and the thread
-// shows pending because its worktree still holds the changes.
+// A failed run's worktree changes are not merged yet; a later successful task
+// of the same conversation merges them together and records merged_at and the
+// merge snapshots on both tasks.
 func TestDispatchParallelFailedTaskKeepsWorktreePending(t *testing.T) {
 	client := assignTestEnv(t)
 	fake := installWorktreeExecutors(t, false)
@@ -418,6 +419,66 @@ func TestDispatchParallelFailedTaskKeepsWorktreePending(t *testing.T) {
 	th = client.Thread.GetX(ctx, th.ID)
 	if th.MergeState != entThread.MergeStatePending {
 		t.Errorf("thread merge_state = %q, want pending", th.MergeState)
+	}
+}
+
+func TestDispatchParallelFailedTaskMergedWithNextRun(t *testing.T) {
+	setCheckpointEnabled(t, true)
+	client := assignTestEnv(t)
+	fake := installWorktreeExecutors(t, false)
+	ctx := context.Background()
+
+	proj := newGitProject(t, client, "failed-then-merged", 2)
+	newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
+	th := newThread(t, client, proj, "one")
+	first := newPendingInThread(t, client, "will fail", proj, th)
+	second := newPendingInThread(t, client, "will merge", proj, th)
+	fake.fails[first.ID] = errFake
+	fake.acts[first.ID] = func(runDir string) {
+		if err := os.WriteFile(filepath.Join(runDir, "first.txt"), []byte("first\n"), 0o644); err != nil {
+			t.Errorf("write first file: %v", err)
+		}
+	}
+	fake.acts[second.ID] = func(runDir string) {
+		if err := os.WriteFile(filepath.Join(runDir, "second.txt"), []byte("second\n"), 0o644); err != nil {
+			t.Errorf("write second file: %v", err)
+		}
+	}
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	firstRow := waitTaskSettled(t, client, assignedSheep(t, client, first.ID), first.ID)
+	if firstRow.Status != enttask.StatusFailed {
+		t.Fatalf("first task status = %s, want failed", firstRow.Status)
+	}
+	if !firstRow.MergedAt.IsZero() {
+		t.Fatalf("failed task merged_at = %v before any merge, want unset", firstRow.MergedAt)
+	}
+
+	p.checkAndExecutePendingTasks()
+	secondRow := waitTaskSettled(t, client, assignedSheep(t, client, second.ID), second.ID)
+	if secondRow.Status != enttask.StatusCompleted {
+		t.Fatalf("second task status = %s (err %q), want completed", secondRow.Status, secondRow.Error)
+	}
+	for _, name := range []string{"first.txt", "second.txt"} {
+		if _, err := os.Stat(filepath.Join(proj.Path, name)); err != nil {
+			t.Errorf("project folder missing %s after merge: %v", name, err)
+		}
+	}
+
+	firstRow = client.Task.GetX(ctx, first.ID)
+	secondRow = client.Task.GetX(ctx, second.ID)
+	for _, row := range []*ent.Task{firstRow, secondRow} {
+		if row.MergedAt.IsZero() || row.MergePre == "" || row.MergePost == "" {
+			t.Errorf("task #%d merge record = merged_at:%v pre:%q post:%q, want all set",
+				row.ID, row.MergedAt, row.MergePre, row.MergePost)
+		}
+		if _, ok := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(row.ID, "merge-pre")); !ok {
+			t.Errorf("task #%d missing merge-pre ref", row.ID)
+		}
+		if _, ok := checkpoint.ResolveRef(ctx, proj.Path, checkpoint.TaskRef(row.ID, "merge-post")); !ok {
+			t.Errorf("task #%d missing merge-post ref", row.ID)
+		}
 	}
 }
 

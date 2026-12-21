@@ -137,10 +137,14 @@ func markThreadsPendingForRecoveredWorktrees(ctx context.Context, taskIDs []int)
 	}
 }
 
-// recordMergeResult writes a Merge outcome to the thread's merge state.
-func recordMergeResult(threadID int, res worktree.Result) {
+// recordMergeResult writes a Merge outcome to the thread's merge state and,
+// on a successful merge, links every task of the thread whose changes came
+// from that worktree to the project-folder snapshots and time.
+func recordMergeResult(ctx context.Context, projectDir string, threadID, currentTaskID int, res worktree.Result) {
 	switch res.State {
 	case worktree.Merged:
+		recordMergedThreadTasks(ctx, projectDir, threadID, currentTaskID,
+			threadWorktreeKey(threadID), res.Pre, res.Post)
 		setThreadMergeState(threadID, entThread.MergeStateMerged, "")
 	case worktree.UpToDate:
 		setThreadMergeState(threadID, entThread.MergeStateNone, "")
@@ -166,10 +170,9 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 		markThreadPendingIfDirty(ctx, project.Path, threadID)
 		return
 	}
-	recordMergeResult(threadID, res)
+	recordMergeResult(ctx, project.Path, threadID, taskID, res)
 	switch res.State {
 	case worktree.Merged:
-		recordTaskMerge(ctx, project.Path, taskID, res.Pre, res.Post)
 		if emit != nil {
 			emit(fmt.Sprintf("🔀 merged %d file(s) into the project folder\n", len(res.Files)))
 		}
@@ -185,10 +188,69 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 	}
 }
 
+// recordMergedThreadTasks links a successful worktree merge to every task of
+// the thread whose changes were in that worktree and not recorded yet: the
+// running task that produced the merge and any earlier finished task left
+// unmerged in the same worktree (a failed run or a conflict that a later run
+// resolved). The task detail reads merged_at and the merge refs back to decide
+// whether a revert changes the project folder or the thread's worktree.
+func recordMergedThreadTasks(ctx context.Context, projectDir string, threadID, currentTaskID int, key, pre, post string) {
+	workDir := ""
+	if wt, err := projectWorktreeManager(projectDir).Find(ctx, projectDir, key); err == nil {
+		workDir = wt.WorkDir
+	} else {
+		log.Printf("[queue] thread #%d merge record: find worktree: %v", threadID, err)
+	}
+	tasks, err := db.Client().Task.Query().
+		Where(
+			enttask.HasThreadWith(entThread.ID(threadID)),
+			enttask.MergedAtIsNil(),
+		).
+		All(ctx)
+	if err != nil {
+		log.Printf("[queue] thread #%d merge record: list tasks: %v", threadID, err)
+	}
+	now := time.Now()
+	recordedCurrent := false
+	for _, t := range tasks {
+		if t.ID == currentTaskID {
+			recordTaskMerge(ctx, projectDir, t.ID, pre, post, now)
+			recordedCurrent = true
+			continue
+		}
+		if workDir == "" || t.CheckpointDir == "" || !sameWorktreeDir(t.CheckpointDir, workDir) {
+			continue
+		}
+		if !isTerminalTaskStatus(t.Status) {
+			continue
+		}
+		recordTaskMerge(ctx, projectDir, t.ID, pre, post, now)
+	}
+	if currentTaskID != 0 && !recordedCurrent {
+		recordTaskMerge(ctx, projectDir, currentTaskID, pre, post, now)
+	}
+}
+
+func isTerminalTaskStatus(status enttask.Status) bool {
+	switch status {
+	case enttask.StatusCompleted, enttask.StatusFailed, enttask.StatusStopped:
+		return true
+	}
+	return false
+}
+
+func sameWorktreeDir(a, b string) bool {
+	aa, errA := filepath.Abs(a)
+	bb, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return filepath.Clean(aa) == filepath.Clean(bb)
+}
+
 // recordTaskMerge links the project-folder snapshots and time of a merge to
-// the task that produced it. The task detail reads them back to decide whether
-// a revert changes the project folder or the thread's worktree.
-func recordTaskMerge(ctx context.Context, projectDir string, taskID int, pre, post string) {
+// one task.
+func recordTaskMerge(ctx context.Context, projectDir string, taskID int, pre, post string, mergedAt time.Time) {
 	if pre != "" {
 		if err := checkpoint.RecordTaskRef(ctx, projectDir, taskID, "merge-pre", pre); err != nil {
 			log.Printf("[queue] task #%d record merge-pre ref: %v", taskID, err)
@@ -199,7 +261,7 @@ func recordTaskMerge(ctx context.Context, projectDir string, taskID int, pre, po
 			log.Printf("[queue] task #%d record merge-post ref: %v", taskID, err)
 		}
 	}
-	update := db.Client().Task.UpdateOneID(taskID).SetMergedAt(time.Now())
+	update := db.Client().Task.UpdateOneID(taskID).SetMergedAt(mergedAt)
 	if pre != "" {
 		update = update.SetMergePre(pre)
 	}
