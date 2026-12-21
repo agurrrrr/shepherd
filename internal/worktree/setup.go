@@ -353,8 +353,10 @@ func emitSetupLine(emit func(string), format string, args ...interface{}) {
 // list unless Force is set. A failed run leaves Done false so the next task
 // reruns every step from the beginning. Only paths outside the worktree
 // baseline tree are recorded in the worktree's git admin directory and excluded
-// from worktree snapshots and merges; a copy/link target or a run change that
-// touches a baseline path fails the setup with that path in the reason.
+// from worktree snapshots and merges. A copy/link target already in the
+// baseline tree is skipped with a log line and left out of the excludes, so it
+// keeps merging like any other baseline file; a run change that touches a
+// baseline path fails the setup with that path in the reason.
 func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	if opts.WorkDir == "" {
 		return false, errors.New("worktree setup: work directory is required")
@@ -447,7 +449,8 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 				emitSetupLine(opts.Emit, "🧰 worktree setup: [%d/%d] copy %s skipped (source not found)", i+1, n, clean)
 				continue
 			} else if setupPathConflictsWithTracked(clean, tracked) {
-				stepErr = fmt.Errorf("path %s is tracked in the worktree baseline tree; setup cannot replace tracked files", clean)
+				emitSetupLine(opts.Emit, "🧰 worktree setup: [%d/%d] copy %s skipped (already in the worktree from the project folder snapshot)", i+1, n, clean)
+				continue
 			} else {
 				emitSetupLine(opts.Emit, "%s %s", prefix, clean)
 				stepErr = copySetupPath(opts.ProjectDir, opts.WorkDir, clean)
@@ -461,7 +464,8 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 				emitSetupLine(opts.Emit, "🧰 worktree setup: [%d/%d] link %s skipped (source not found)", i+1, n, clean)
 				continue
 			} else if setupPathConflictsWithTracked(clean, tracked) {
-				stepErr = fmt.Errorf("path %s is tracked in the worktree baseline tree; setup cannot replace tracked files", clean)
+				emitSetupLine(opts.Emit, "🧰 worktree setup: [%d/%d] link %s skipped (already in the worktree from the project folder snapshot)", i+1, n, clean)
+				continue
 			} else {
 				emitSetupLine(opts.Emit, "%s %s", prefix, clean)
 				stepErr = linkSetupPath(opts.ProjectDir, opts.WorkDir, clean)

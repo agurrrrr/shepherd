@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
 )
 
 func TestValidateSetupStepsRejectsEscapesAndBadShapes(t *testing.T) {
@@ -314,9 +316,10 @@ func TestMergeExcludesSetupOutputs(t *testing.T) {
 	}
 }
 
-// A copy or link target in the worktree baseline tree fails the setup: tracked
-// files must never be hidden from snapshots or merges by setup excludes.
-func TestSetupRejectsCopyAndLinkOfTrackedPaths(t *testing.T) {
+// A copy or link target already in the worktree baseline tree (from tracked
+// files or from the project folder snapshot) is skipped and never excluded, so
+// an agent edit to the same path still merges into the project folder.
+func TestSetupSkipsCopyAndLinkOfBaselinePaths(t *testing.T) {
 	requireGit(t)
 	for _, tc := range []struct {
 		name string
@@ -325,38 +328,76 @@ func TestSetupRejectsCopyAndLinkOfTrackedPaths(t *testing.T) {
 	}{
 		{"link tracked folder", SetupStep{Kind: SetupLink, Path: "shared"}, "shared"},
 		{"copy tracked file", SetupStep{Kind: SetupCopy, Path: "config/app.ini"}, "config/app.ini"},
+		{"copy untracked snapshot file", SetupStep{Kind: SetupCopy, Path: ".env"}, ".env"},
+		{"link untracked snapshot folder", SetupStep{Kind: SetupLink, Path: "vendor"}, "vendor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)
 			writeFile(t, dir, "shared/data.txt", "project data\n")
 			writeFile(t, dir, "config/app.ini", "mode=1\n")
 			commitAll(t, dir, "initial")
+			// Untracked and not gitignored: the project folder snapshot puts
+			// them into the worktree baseline tree.
+			writeFile(t, dir, ".env", "SECRET=1\n")
+			writeFile(t, dir, "vendor/pkg/readme.txt", "vendor\n")
 			m := newManager(t)
-			wt := ensureThread(t, m, dir, "proj", "thread-1", gitRun(t, dir, "rev-parse", "HEAD"))
-			if tc.step.Kind == SetupLink {
-				writeFile(t, dir, "shared/data.txt", "changed\n")
-			} else {
-				writeFile(t, dir, tc.path, "changed\n")
+			start, err := checkpoint.Take(context.Background(), dir, "", "snapshot")
+			if err != nil {
+				t.Fatalf("checkpoint.Take: %v", err)
 			}
+			wt := ensureThread(t, m, dir, "proj", "thread-1", start.Commit)
+			agentFile := tc.path
+			if tc.path == "shared" {
+				agentFile = "shared/data.txt"
+			} else if tc.path == "vendor" {
+				agentFile = "vendor/pkg/readme.txt"
+			}
+			original := readFile(t, wt.WorkDir, agentFile)
+			// The project folder changed after the snapshot: skip must keep
+			// the worktree baseline value, not overwrite it.
+			writeFile(t, dir, agentFile, "changed\n")
 
-			_, err := RunSetup(context.Background(), SetupOptions{
+			var out strings.Builder
+			if _, err := RunSetup(context.Background(), SetupOptions{
 				ProjectDir: dir,
 				WorkDir:    wt.WorkDir,
 				Steps:      []SetupStep{tc.step},
-			})
-			if err == nil || !strings.Contains(err.Error(), "tracked") || !strings.Contains(err.Error(), tc.path) {
-				t.Fatalf("RunSetup error = %v, want tracked path %s rejected", err, tc.path)
+				Emit:       func(s string) { out.WriteString(s) },
+			}); err != nil {
+				t.Fatalf("RunSetup: %v\n%s", err, out.String())
+			}
+			wantSkip := "skipped (already in the worktree from the project folder snapshot)"
+			if !strings.Contains(out.String(), tc.path) || !strings.Contains(out.String(), wantSkip) {
+				t.Errorf("setup output = %q, want skip line for %s", out.String(), tc.path)
 			}
 			if paths := setupExcludes(context.Background(), wt.WorkDir); containsPath(paths, tc.path) {
-				t.Errorf("setup excludes = %v, must not exclude tracked %s", paths, tc.path)
+				t.Errorf("setup excludes = %v, must not exclude baseline %s", paths, tc.path)
 			}
 			if tc.step.Kind == SetupLink {
 				info, err := os.Lstat(filepath.Join(wt.WorkDir, "shared"))
-				if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				if tc.path == "shared" && (err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
 					t.Errorf("worktree shared = %v err %v, want unchanged real folder", info, err)
 				}
-			} else if got := readFile(t, wt.WorkDir, "config/app.ini"); got != "mode=1\n" {
-				t.Errorf("worktree config/app.ini = %q, want baseline unchanged", got)
+				if tc.path == "vendor" {
+					if info, err := os.Lstat(filepath.Join(wt.WorkDir, "vendor")); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+						t.Errorf("worktree vendor = %v err %v, want snapshot folder, not a link", info, err)
+					}
+				}
+			}
+
+			if got := readFile(t, wt.WorkDir, agentFile); got != original {
+				t.Errorf("worktree %s = %q, want baseline %q unchanged by skip", agentFile, got, original)
+			}
+			// Put the project folder back to the baseline value so only the
+			// agent edit differs: the merge must keep that edit.
+			writeFile(t, dir, agentFile, original)
+			writeFile(t, wt.WorkDir, agentFile, "agent edit\n")
+			res := mergeThread(t, m, dir, "thread-1")
+			if res.State != Merged {
+				t.Fatalf("Merge state = %s, want merged", res.State)
+			}
+			if got := readFile(t, dir, agentFile); got != "agent edit\n" {
+				t.Errorf("project %s = %q, want agent edit merged", agentFile, got)
 			}
 		})
 	}

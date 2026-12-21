@@ -273,3 +273,61 @@ func TestWorktreeSetupEmptyDoesNothing(t *testing.T) {
 		t.Errorf("empty setup steps emitted setup output:\n%s", strings.Join(row.Output, "\n"))
 	}
 }
+
+// The worktree starts from a snapshot of the project folder, so an untracked,
+// not-gitignored .env already lives in the baseline tree. copy .env must skip
+// with a log line instead of failing, and an agent edit to .env must still
+// merge back into the project folder.
+func TestWorktreeSetupSkipsCopyFromProjectSnapshot(t *testing.T) {
+	client := assignTestEnv(t)
+	fake := installWorktreeExecutors(t, false)
+	ctx := context.Background()
+
+	proj := newGitProject(t, client, "setupsnap", 2)
+	if err := os.WriteFile(filepath.Join(proj.Path, ".env"), []byte("SECRET=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client.Project.UpdateOneID(proj.ID).SetWorktreeSetup([]worktree.SetupStep{
+		{Kind: worktree.SetupCopy, Path: ".env"},
+		{Kind: worktree.SetupRun, Command: "echo ok > .setup-ok"},
+	}).ExecX(ctx)
+
+	newSheep(t, client, "양순이", sheep.ProviderEmbedded, "")
+	th := newThread(t, client, proj, "one")
+	task := newPendingInThread(t, client, "do work", proj, th)
+	fake.acts[task.ID] = func(runDir string) {
+		if b, err := os.ReadFile(filepath.Join(runDir, ".env")); err != nil || string(b) != "SECRET=1\n" {
+			t.Errorf("worktree .env = %q err %v, want snapshot value before task", b, err)
+		}
+		if _, err := os.Stat(filepath.Join(runDir, ".setup-ok")); err != nil {
+			t.Errorf("run step did not run before task: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(runDir, ".env"), []byte("SECRET=2\n"), 0o644); err != nil {
+			t.Errorf("write .env: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(runDir, "agent.txt"), []byte("agent change\n"), 0o644); err != nil {
+			t.Errorf("write agent.txt: %v", err)
+		}
+	}
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	row := waitTaskSettled(t, client, assignedSheep(t, client, task.ID), task.ID)
+	if row.Status != entTask.StatusCompleted {
+		t.Fatalf("task status = %s (err %q), want completed", row.Status, row.Error)
+	}
+	out := strings.Join(row.Output, "\n")
+	wantSkip := "copy .env skipped (already in the worktree from the project folder snapshot)"
+	if !strings.Contains(out, wantSkip) {
+		t.Errorf("task output missing %q:\n%s", wantSkip, out)
+	}
+	if !strings.Contains(out, "worktree setup complete (2 steps)") {
+		t.Errorf("task output missing setup completion:\n%s", out)
+	}
+	if b, err := os.ReadFile(filepath.Join(proj.Path, ".env")); err != nil || string(b) != "SECRET=2\n" {
+		t.Errorf("project .env = %q err %v, want agent edit merged", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(proj.Path, ".setup-ok")); !os.IsNotExist(err) {
+		t.Errorf("setup output .setup-ok appeared in the project folder (err %v)", err)
+	}
+}
