@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Fetch and pull in the project Git tab, next to push. Fetch refreshes the ahead/behind counters from the remote without touching the working tree. Pull updates the current branch from its upstream: fast-forward by default, and when the branches diverge the screen offers rebase or merge. A conflicted rebase or merge is aborted, so the working tree returns to its pre-pull state and the conflicted files are listed. Pull is refused while a task is running in the same repository; fetch stays allowed
+
 ## [0.4.5] - 2026-12-17
 
 ### Fixed

@@ -1,5 +1,6 @@
 <script>
 	import { apiGet, apiPost } from '$lib/api.js';
+	import { t } from '$lib/i18n/index.js';
 	import DiffView from './DiffView.svelte';
 
 	let { projectName = '' } = $props();
@@ -26,14 +27,21 @@
 	let changesLoading = $state(false);
 	let changesLoaded = $state(false);
 
-	// Commit/push state
+	// Commit/push/fetch/pull state
 	let commitMessage = $state('');
 	let commitSignoff = $state(false);
 	let commitBusy = $state(false);
 	let commitError = $state('');
 	let pushBusy = $state(false);
-	let pushResult = $state(''); // success or error message
-	let pushIsError = $state(false);
+	let fetchBusy = $state(false);
+	let pullBusy = $state(false);
+	// One result line shared by push, fetch, and pull — the latest action wins.
+	let gitResult = $state('');
+	let gitResultIsError = $state(false);
+	// Diverged pull: the user picks rebase or merge. Conflicted pull: the files
+	// the aborted merge/rebase left unmerged.
+	let pullChoice = $state(false);
+	let pullConflicts = $state([]);
 	let stageBusy = $state(false);
 
 	// Diff viewer
@@ -153,10 +161,19 @@
 		}
 	}
 
+	// After a push, fetch, or pull the remote-tracking refs or the branch moved;
+	// reload the changes (ahead/behind) and the log (origin/* badges) together.
+	async function refreshGitState() {
+		await loadChanges();
+		commits = [];
+		commitsLoaded = false;
+		await loadCommits();
+	}
+
 	async function doPush() {
 		pushBusy = true;
-		pushResult = '';
-		pushIsError = false;
+		gitResult = '';
+		gitResultIsError = false;
 		const body = {};
 		// First-time push: set upstream when there isn't one yet.
 		if (!changesData.upstream && changesData.branch && !changesData.detached) {
@@ -165,19 +182,65 @@
 		const res = await apiPost(`/api/projects/${encodeURIComponent(projectName)}/git/push`, body);
 		pushBusy = false;
 		if (res?.data?.output !== undefined) {
-			pushResult = `Pushed ${res.data.branch} → ${res.data.remote}`;
-			await loadChanges();
-			// Push advances the remote-tracking ref; reload the log so the
-			// origin/* badges on the graph follow it instead of staying on the
-			// previous commit.
-			commits = [];
-			commitsLoaded = false;
-			await loadCommits();
+			gitResult = $t('gitTab.pushed', { branch: res.data.branch, remote: res.data.remote });
+			await refreshGitState();
 		} else {
-			pushIsError = true;
-			pushResult = res?.message || 'Push failed';
+			gitResultIsError = true;
+			gitResult = res?.message || $t('gitTab.pushFailed');
 		}
 	}
+
+	async function doFetch() {
+		fetchBusy = true;
+		gitResult = '';
+		gitResultIsError = false;
+		const res = await apiPost(`/api/projects/${encodeURIComponent(projectName)}/git/fetch`, {});
+		fetchBusy = false;
+		if (res?.success) {
+			gitResult = $t('gitTab.fetched', { remote: res.data?.remote || 'origin' });
+			await refreshGitState();
+		} else {
+			gitResultIsError = true;
+			gitResult = res?.message || $t('gitTab.fetchFailed');
+		}
+	}
+
+	// mode is 'ff-only', 'rebase', or 'merge' — the choice the diverged pull offers.
+	async function doPull(mode) {
+		pullBusy = true;
+		gitResult = '';
+		gitResultIsError = false;
+		pullChoice = false;
+		pullConflicts = [];
+		const body = mode === 'ff-only' ? {} : { mode };
+		const res = await apiPost(`/api/projects/${encodeURIComponent(projectName)}/git/pull`, body);
+		pullBusy = false;
+		if (res?.success) {
+			gitResult = $t('gitTab.pulled', { upstream: res.data?.upstream || '' });
+			await refreshGitState();
+		} else if (res?.diverged) {
+			gitResultIsError = true;
+			gitResult = $t('gitTab.diverged');
+			pullChoice = true;
+		} else if (Array.isArray(res?.conflicts)) {
+			gitResultIsError = true;
+			gitResult = $t('gitTab.conflicts');
+			pullConflicts = res.conflicts;
+		} else {
+			gitResultIsError = true;
+			gitResult = res?.message || $t('gitTab.pullFailed');
+		}
+	}
+
+	const gitBusy = $derived(pushBusy || fetchBusy || pullBusy);
+	const pullDisabledTitle = $derived(
+		changesData.detached ? $t('gitTab.pullDetached') :
+		!changesData.upstream ? $t('gitTab.pullNoUpstream') :
+		$t('gitTab.pullTitle', { upstream: changesData.upstream })
+	);
+	const pushTitle = $derived(
+		changesData.upstream ? $t('gitTab.pushTitle', { upstream: changesData.upstream }) : $t('gitTab.pushSetUpstream')
+	);
 
 	// porcelain v2 uses '.' (not ' ') to mean "unmodified on this side"
 	function isStaged(f) {
@@ -540,7 +603,7 @@
 		{@const unstagedPaths = unstagedFiles.map(f => f.path)}
 		<div class="changes-panel">
 
-			<!-- Branch banner with push -->
+			<!-- Branch banner with fetch/pull/push -->
 			<div class="branch-banner">
 				<div class="branch-banner-info">
 					{#if changesData.detached}
@@ -563,17 +626,52 @@
 					{/if}
 				</div>
 				<div class="branch-banner-actions">
-					{#if pushResult}
-						<span class="push-result" class:error={pushIsError}>{pushResult}</span>
+					{#if gitResult}
+						<span class="push-result" class:error={gitResultIsError}>{gitResult}</span>
+					{/if}
+					{#if pullChoice}
+						<button class="btn-action"
+							onclick={() => doPull('rebase')}
+							disabled={gitBusy}
+							title={$t('gitTab.rebaseTitle')}>
+							{$t('gitTab.rebase')}
+						</button>
+						<button class="btn-action"
+							onclick={() => doPull('merge')}
+							disabled={gitBusy}
+							title={$t('gitTab.mergeTitle')}>
+							{$t('gitTab.merge')}
+						</button>
 					{/if}
 					<button class="btn-action"
+						onclick={doFetch}
+						disabled={gitBusy}
+						title={$t('gitTab.fetchTitle')}>
+						{fetchBusy ? $t('gitTab.fetching') : $t('gitTab.fetch')}
+					</button>
+					<button class="btn-action"
+						onclick={() => doPull('ff-only')}
+						disabled={gitBusy || changesData.detached || !changesData.branch || !changesData.upstream}
+						title={pullDisabledTitle}>
+						{pullBusy ? $t('gitTab.pulling') : $t('gitTab.pull')}
+					</button>
+					<button class="btn-action"
 						onclick={doPush}
-						disabled={pushBusy || changesData.detached || !changesData.branch}
-						title={changesData.upstream ? `Push to ${changesData.upstream}` : 'Push (set upstream)'}>
-						{pushBusy ? 'Pushing…' : 'Push'}
+						disabled={gitBusy || changesData.detached || !changesData.branch}
+						title={pushTitle}>
+						{pushBusy ? $t('gitTab.pushing') : $t('gitTab.push')}
 					</button>
 				</div>
 			</div>
+
+			{#if pullConflicts.length}
+				<div class="pull-conflicts">
+					<div class="pull-conflicts-title">{$t('gitTab.conflictFiles', { count: pullConflicts.length })}</div>
+					{#each pullConflicts as file}
+						<div class="pull-conflict-file mono">{file}</div>
+					{/each}
+				</div>
+			{/if}
 
 			{#if changesLoading && !changesLoaded}
 				<p class="text-muted">Loading changes...</p>
@@ -1099,6 +1197,23 @@
 
 	.push-result.error {
 		color: var(--danger-text);
+	}
+
+	.pull-conflicts {
+		border: 1px solid var(--danger-text);
+		padding: 8px 10px;
+		margin-bottom: 8px;
+	}
+
+	.pull-conflicts-title {
+		font-size: var(--fs-2xs);
+		color: var(--danger-text);
+		margin-bottom: 4px;
+	}
+
+	.pull-conflict-file {
+		font-size: var(--fs-2xs);
+		color: var(--text-secondary);
 	}
 
 	.changes-sections {

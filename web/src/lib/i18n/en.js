@@ -762,5 +762,32 @@ export default {
 
 	// Wiki sidebar toggle (routes/projects/[name]/+page.svelte)
 	'wiki.expandNav': 'Expand the page list',
-	'wiki.collapseNav': 'Collapse the page list'
+	'wiki.collapseNav': 'Collapse the page list',
+
+	// Git tab (GitGraph.svelte) — fetch/pull/push on the branch banner
+	'gitTab.fetch': 'Fetch',
+	'gitTab.fetching': 'Fetching…',
+	'gitTab.pull': 'Pull',
+	'gitTab.pulling': 'Pulling…',
+	'gitTab.push': 'Push',
+	'gitTab.pushing': 'Pushing…',
+	'gitTab.pushed': 'Pushed {branch} → {remote}',
+	'gitTab.pushFailed': 'Push failed',
+	'gitTab.fetched': 'Fetched {remote}',
+	'gitTab.fetchFailed': 'Fetch failed',
+	'gitTab.pulled': 'Pulled {upstream}',
+	'gitTab.pullFailed': 'Pull failed',
+	'gitTab.diverged': 'Local and remote branches have diverged. Choose rebase or merge.',
+	'gitTab.rebase': 'Rebase',
+	'gitTab.rebaseTitle': 'Rebase the local commits onto the remote branch',
+	'gitTab.merge': 'Merge',
+	'gitTab.mergeTitle': 'Merge the remote branch into the local branch',
+	'gitTab.conflicts': 'The pull hit conflicts and was rolled back to its pre-pull state.',
+	'gitTab.conflictFiles': 'Conflicted files ({count})',
+	'gitTab.fetchTitle': 'Fetch from the remote',
+	'gitTab.pullTitle': 'Pull from {upstream}',
+	'gitTab.pullDetached': 'Detached HEAD — pull needs a branch with an upstream',
+	'gitTab.pullNoUpstream': 'This branch has no upstream to pull from',
+	'gitTab.pushTitle': 'Push to {upstream}',
+	'gitTab.pushSetUpstream': 'Push (set upstream)'
 };

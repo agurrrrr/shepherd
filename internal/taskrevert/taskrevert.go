@@ -169,13 +169,43 @@ func ensureNoRunningTask(ctx context.Context, t *ent.Task) error {
 	if err != nil {
 		return &Error{Status: 400, Message: i18n.T().Revert.NotGitRepo}
 	}
-
-	running, err := queue.ListTasksByStatus(entTask.StatusRunning)
+	id, err := findRunningTaskInRepo(ctx, top, t.ID)
 	if err != nil {
 		return &Error{Status: 500, Message: fmt.Sprintf(i18n.T().Revert.RunningCheckFailedFmt, err)}
 	}
+	if id != 0 {
+		return &Error{
+			Status:  409,
+			Message: fmt.Sprintf(i18n.T().Revert.OtherTaskRunningFmt, id),
+		}
+	}
+	return nil
+}
+
+// RunningTaskInRepo returns the ID of a running task whose working directory
+// shares a repository top level with dir, or 0 when none is running there.
+// Working-tree mutations outside the revert flow (git pull) use it to refuse
+// changes while an agent is editing the same folder. A dir that is not inside
+// a git working tree has no task in it, so it reports 0 without an error.
+func RunningTaskInRepo(ctx context.Context, dir string) (int, error) {
+	top, _, err := checkpoint.Probe(ctx, dir)
+	if err != nil {
+		return 0, nil
+	}
+	return findRunningTaskInRepo(ctx, top, 0)
+}
+
+// findRunningTaskInRepo returns the ID of a running task working in the
+// repository whose top level is top, skipping skipTaskID, or 0 when none is.
+// A task's working directory is its checkpoint dir, falling back to its
+// project path.
+func findRunningTaskInRepo(ctx context.Context, top string, skipTaskID int) (int, error) {
+	running, err := queue.ListTasksByStatus(entTask.StatusRunning)
+	if err != nil {
+		return 0, err
+	}
 	for _, other := range running {
-		if other.ID == t.ID {
+		if other.ID == skipTaskID {
 			continue
 		}
 		dir := other.CheckpointDir
@@ -187,13 +217,10 @@ func ensureNoRunningTask(ctx context.Context, t *ent.Task) error {
 		}
 		otherTop, _, probeErr := checkpoint.Probe(ctx, dir)
 		if probeErr == nil && otherTop == top {
-			return &Error{
-				Status:  409,
-				Message: fmt.Sprintf(i18n.T().Revert.OtherTaskRunningFmt, other.ID),
-			}
+			return other.ID, nil
 		}
 	}
-	return nil
+	return 0, nil
 }
 
 func mapTransplantError(dir string, err error) error {
