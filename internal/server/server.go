@@ -292,6 +292,9 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	api.Get("/threads/:id", s.handleGetThread)
 	api.Patch("/threads/:id", s.handleUpdateThread)
 	api.Post("/threads/:id/setup", s.handleThreadSetup)
+	api.Post("/threads/:id/merge", s.handleMergeThread)
+	api.Post("/threads/:id/resolve", s.handleResolveThread)
+	api.Post("/threads/:id/discard", s.handleDiscardThread)
 
 	api.Get("/projects/:name/docs", s.handleListDocs)
 	api.Get("/projects/:name/docs-download/*", s.handleDownloadDoc)

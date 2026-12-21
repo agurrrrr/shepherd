@@ -30,6 +30,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	entshepherdack "github.com/agurrrrr/shepherd/ent/shepherdack"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/i18n"
@@ -48,6 +49,7 @@ const (
 	AttentionUserStopped     = "user_stopped"
 	AttentionShepherdBlocked = "shepherd_blocked"
 	AttentionCostLimit       = "cost_limit"
+	AttentionMergeConflict   = "merge_conflict"
 )
 
 // Defaults for the two new settings (#599). A stored value <= 0 falls back to
@@ -156,6 +158,12 @@ func CollectAttention(now time.Time) ([]AttentionItem, error) {
 			return nil, err
 		}
 		items = append(items, failures...)
+
+		mergeConflicts, err := attentionMergeConflicts(ctx, projectIDs)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, mergeConflicts...)
 
 		longRunning, err := attentionLongRunningTasks(ctx, projectIDs, now)
 		if err != nil {
@@ -278,6 +286,56 @@ func attentionFailedTasks(ctx context.Context, projectIDs []int, now time.Time) 
 			it.Project = p.Name
 		}
 		items = append(items, it)
+	}
+	return items, nil
+}
+
+// ---- kind: merge_conflict (severity 8) -----------------------------------
+// A thread whose worktree Merge or Sync conflicted. Its queued tasks wait
+// until the user resolves it (let a sheep resolve it, re-merge, or discard),
+// so it ranks above failed tasks. One query covers every conflict thread in
+// scope. Fingerprint: merge_conflict:<thread id>:<updated_at ns> — stable
+// while the same conflict stays (repeated merge attempts that still conflict
+// do not rewrite the row), and new when a resolved thread conflicts again.
+
+func attentionMergeConflicts(ctx context.Context, projectIDs []int) ([]AttentionItem, error) {
+	countQuery(AttentionMergeConflict)
+	threads, err := db.Client().Thread.Query().
+		Where(
+			entThread.MergeStateEQ(entThread.MergeStateConflict),
+			entThread.HasProjectWith(project.IDIn(projectIDs...)),
+		).
+		WithProject().
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("merge_conflict query: %w", err)
+	}
+
+	items := make([]AttentionItem, 0, len(threads))
+	for _, th := range threads {
+		p := th.Edges.Project
+		if p == nil {
+			continue
+		}
+		files := queue.ParseMergeConflictFiles(th.MergeDetail)
+		items = append(items, AttentionItem{
+			Kind:        AttentionMergeConflict,
+			Severity:    8,
+			Fingerprint: fmt.Sprintf("%s:%d:%d", AttentionMergeConflict, th.ID, th.UpdatedAt.UnixNano()),
+			Title:       fmt.Sprintf(i18n.T().Attention.MergeConflictTitleFmt, p.Name, th.Title),
+			Message: fmt.Sprintf(i18n.T().Attention.MergeConflictMessageFmt,
+				th.ID, len(files), strings.Join(files, ", ")),
+			ActionKind: "resolve_merge_conflict",
+			TargetID:   th.ID,
+			TargetName: th.Title,
+			Project:    p.Name,
+			CreatedAt:  th.UpdatedAt,
+			Detail: map[string]interface{}{
+				"thread_id":      th.ID,
+				"thread_title":   th.Title,
+				"conflict_files": files,
+			},
+		})
 	}
 	return items, nil
 }

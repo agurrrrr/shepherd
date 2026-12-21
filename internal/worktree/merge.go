@@ -222,6 +222,79 @@ func (m Manager) Sync(ctx context.Context, spec SyncSpec) (Result, error) {
 	}, nil
 }
 
+// SyncWithMarkers brings the project folder's current state into the
+// conversation worktree like Sync, but a conflict does not stop it: the merge
+// result is applied with git's conflict markers in the conflicting files so an
+// agent can resolve them in place. The baseline advances to the project
+// snapshot afterward, so a later Merge carries only the resolved worktree
+// changes. The project folder is never changed. DryRun reports the outcome
+// without touching folders or refs.
+func (m Manager) SyncWithMarkers(ctx context.Context, spec SyncSpec) (Result, error) {
+	top, workDir, unlock, err := m.openWorktree(ctx, spec.ProjectDir, spec.Key)
+	if err != nil {
+		return Result{}, err
+	}
+	defer unlock()
+
+	base, err := resolveBaseline(ctx, top, spec.Key)
+	if err != nil {
+		return Result{}, err
+	}
+	pre, err := checkpoint.TakeLocked(ctx, workDir, "", "shepherd worktree sync markers pre")
+	if err != nil {
+		return Result{}, err
+	}
+	project, err := checkpoint.TakeLocked(ctx, spec.ProjectDir, "", "shepherd worktree sync markers project")
+	if err != nil {
+		return Result{}, err
+	}
+
+	resultTree, conflicts, mergeErr := checkpoint.MergeTree(ctx, workDir, base, pre.Commit, project.Commit)
+	if mergeErr != nil && !isConflict(mergeErr) {
+		return Result{}, mergeErr
+	}
+	if conflicts == nil {
+		conflicts = []string{}
+	}
+	files, err := checkpoint.Changes(ctx, workDir, pre.Commit, resultTree)
+	if err != nil {
+		return Result{}, err
+	}
+	if files == nil {
+		files = []FileChange{}
+	}
+	state := Merged
+	switch {
+	case len(conflicts) > 0:
+		state = Conflict
+	case resultTree == pre.Tree:
+		state = UpToDate
+	}
+	if spec.DryRun {
+		return Result{State: state, Files: files, Conflicts: conflicts, Pre: pre.Commit}, nil
+	}
+
+	if resultTree != pre.Tree {
+		if err := applyTree(ctx, workDir, pre.Commit, resultTree); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := setBaseline(ctx, top, spec.Key, project.Commit); err != nil {
+		return Result{}, err
+	}
+	post, err := checkpoint.TakeLocked(ctx, workDir, "", "shepherd worktree sync markers post")
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{
+		State:     state,
+		Files:     files,
+		Conflicts: conflicts,
+		Pre:       pre.Commit,
+		Post:      post.Commit,
+	}, nil
+}
+
 func (m Manager) openWorktree(ctx context.Context, projectDir, key string) (top, workDir string, unlock func(), err error) {
 	root, err := m.root()
 	if err != nil {

@@ -50,6 +50,18 @@ func SetIssueTaskFinishedHook(hook func(IssueTaskEvent)) {
 	issueTaskFinishedHook = hook
 }
 
+// mergeConflictHook is nil until the daemon registers it (manager.RegisterHooks).
+// It is called once when a thread enters merge conflict state (#19). That hook
+// is the only notification trigger: a conflict that stays in state does not
+// call it again.
+var mergeConflictHook func(threadID int)
+
+// SetMergeConflictHook installs the one-shot conflict notification hook. Call
+// with nil to remove it (tests).
+func SetMergeConflictHook(hook func(threadID int)) {
+	mergeConflictHook = hook
+}
+
 // isUserStopReason reports whether a stopped task's error column marks a
 // user-initiated stop/cancel (#597 wake rule 3). These paths never wake the
 // shepherd: the user intervened on purpose, and stage #599 surfaces the issue
