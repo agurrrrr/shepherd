@@ -2961,6 +2961,7 @@ func runServeForeground() {
 	server.Version = version
 	srv := server.New(processor, sched, server.WebDistFS(), serveCORSOrigin)
 	srv.WireProcessorCallbacks()
+	srv.WireThreadEventCallbacks()
 	srv.WireSchedulerCallbacks()
 
 	// Shepherd user-confirmation requests (#601): a new request or a decision

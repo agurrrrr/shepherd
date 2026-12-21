@@ -208,15 +208,15 @@ func TestTryRateLimitHandoff_CreatesFollowUpAndCompletesParent(t *testing.T) {
 
 	idleCalls, completeCalls := 0, 0
 	p := &Processor{
-		OnStatusChange: func(_, status string) {
-			if status == "idle" {
+		OnStatusChange: func(ev StatusEvent) {
+			if ev.Status == "idle" {
 				idleCalls++
 			}
 		},
-		OnTaskComplete: func(_ int, _, _, _ string) { completeCalls++ },
+		OnTaskComplete: func(ev TaskCompleteEvent) { completeCalls++ },
 	}
 
-	ok := p.tryRateLimitHandoff("hamzzi", "demo", parent.ID, "do the thing", outputLines, coalescer, "")
+	ok := p.tryRateLimitHandoff("hamzzi", parent.ID, "do the thing", outputLines, coalescer, "", EventIdentity{TaskID: parent.ID, SheepName: "hamzzi", ProjectName: "demo"})
 	if !ok {
 		t.Fatal("expected handoff to succeed")
 	}
@@ -287,7 +287,7 @@ func TestTryRateLimitHandoff_SkipsWhenSameProvider(t *testing.T) {
 	coalescer := worker.NewLineCoalescer(func(line string) { outputLines = append(outputLines, line) })
 	p := &Processor{}
 
-	if p.tryRateLimitHandoff("hamzzi", "demo", parent.ID, "x", outputLines, coalescer, "") {
+	if p.tryRateLimitHandoff("hamzzi", parent.ID, "x", outputLines, coalescer, "", EventIdentity{TaskID: parent.ID, SheepName: "hamzzi"}) {
 		t.Fatal("same provider must fall back to retry (return false)")
 	}
 	if got := client.Task.GetX(ctx, parent.ID).Status; got != task.StatusRunning {
@@ -321,7 +321,7 @@ func TestTryRateLimitHandoff_InheritsIssue(t *testing.T) {
 	coalescer := worker.NewLineCoalescer(func(line string) { outputLines = append(outputLines, line) })
 	p := &Processor{}
 
-	if !p.tryRateLimitHandoff("hamzzi", "demo", parent.ID, "x", outputLines, coalescer, "") {
+	if !p.tryRateLimitHandoff("hamzzi", parent.ID, "x", outputLines, coalescer, "", EventIdentity{TaskID: parent.ID, SheepName: "hamzzi"}) {
 		t.Fatal("expected handoff")
 	}
 
@@ -360,7 +360,7 @@ func TestTryRateLimitHandoff_SkipsWhenTargetHasNoSheep(t *testing.T) {
 	coalescer := worker.NewLineCoalescer(func(line string) { outputLines = append(outputLines, line) })
 	p := &Processor{}
 
-	if p.tryRateLimitHandoff("hamzzi", "demo", parent.ID, "x", outputLines, coalescer, "") {
+	if p.tryRateLimitHandoff("hamzzi", parent.ID, "x", outputLines, coalescer, "", EventIdentity{TaskID: parent.ID, SheepName: "hamzzi"}) {
 		t.Fatal("a target provider without sheep must fall back to retry")
 	}
 	if got := client.Task.GetX(ctx, parent.ID).Status; got != task.StatusRunning {

@@ -249,6 +249,31 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 - **닫기**: chat과 schedule 대화는 대기·실행 중 작업이 없을 때 닫을 수 있고, default·issue·shepherd 대화는 닫지 않습니다. 스케줄의 다음 실행은 그 대화를 다시 엽니다.
 - **업그레이드**: 기동 때 `db.MigrateThreads`가 프로젝트마다 기본 대화를, 작업이 있는 이슈마다 이슈 대화를 만들고 기존 작업을 연결합니다. 프로젝트의 마지막 작업을 실행한 양이 그 뒤 다른 프로젝트 작업을 하지 않았으면 기본 대화가 그 양의 세션을 물려받아 업그레이드 뒤에도 대화가 이어집니다. 한 트랜잭션으로 실행하고, 다시 실행해도 바뀌는 것이 없습니다.
 
+## 실시간 이벤트 (SSE)
+
+`GET /api/events`는 데몬의 모든 이벤트를 모든 구독자에게 보냅니다(`internal/server/sse.go`; 구독자별 걸러 보내기는 없습니다). 큐 처리기는 작은 이벤트 구조체로 작업 이벤트를 보고(`internal/queue/processor.go`), 서버가 페이로드로 바꾸고(`internal/server/server.go`의 `WireProcessorCallbacks`), 대화 만들기와 변경은 큐의 대화 훅으로 구독자에게 도달합니다(`WireThreadEventCallbacks`).
+
+모든 페이로드는 옛 필드(`sheep_name`, `project_name`)를 이름과 뜻 그대로 유지하고, 작업과 그 대화의 신원을 더합니다:
+
+| 이벤트 | 때 | 더하는 필드 |
+|---|---|---|
+| `output` | 실행 중 작업의 출력 한 줄 | `task_id`, `thread_id`, `text` |
+| `task_start` | 작업이 실행 시작 | `task_id`, `thread_id`, `prompt` |
+| `task_complete` | 작업 완료 | `task_id`, `thread_id`, `summary` |
+| `task_fail` | 작업 실패(복구한 패닉 포함) | `task_id`, `thread_id`, `error` |
+| `task_stop` | 작업 정지(사용자 정지, 질문) | `task_id`, `thread_id`, `reason` |
+| `task_update` | 작업의 되돌리기 상태 변경 | `task_id`, `thread_id`, `reverted_at` |
+| `status_change` | 양의 상태 변경 | `status`; 작업이 원인일 때 `task_id`, `thread_id` |
+| `thread_created` | 대화 만들기(작업 결정, 대화 API, 첫 사용) | `thread_id`, `project_name`, `title`, `kind`, `status` |
+| `thread_updated` | 대화의 제목이나 열림·닫힘 변경 | `thread_id`, `project_name`, `title`, `status` |
+
+신원 규칙:
+
+- `task_id`와 `thread_id`는 0이면 빼서 보냅니다: 대화가 없는 목자 작업은 `thread_id`를 빼고, 작업과 무관한 `status_change`(오류→idle 자동 복구)는 둘 다 뺍니다.
+- `thread_updated`는 지금은 제목과 열림·닫힘 변경만 다룹니다. 병합 상태 변경은 워크트리 병합 단계가 들어오면 함께 보냅니다.
+- 프로젝트가 없는 `shepherd` 대화는 대화 이벤트를 내지 않습니다 — 안의 세션 저장소일 뿐입니다.
+- 나머지 이벤트(`provider_change`, `sheep_renamed`, `schedule_*`, `skill_*`)는 그대로입니다.
+
 ## 워크트리
 
 `internal/worktree`는 대화(스레드)마다 호출자가 정한 `Manager.Root` 아래 git worktree 하나를 관리합니다. `internal/checkpoint`와 표준 라이브러리만 import하고 `ent`, `queue`, `server`는 import하지 않습니다.

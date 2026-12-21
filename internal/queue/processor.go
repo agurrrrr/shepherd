@@ -153,16 +153,67 @@ type Processor struct {
 	// once on the transition instead of every tick. Guarded by dispatchMu.
 	shepherdWorkspaceWarned string
 
-	// Callbacks: called on task start/complete/fail/stop
-	OnTaskStart    func(taskID int, sheepName, projectName, prompt string)
-	OnTaskComplete func(taskID int, sheepName, projectName, summary string)
-	OnTaskFail     func(taskID int, sheepName, projectName, errMsg string)
-	OnTaskStop     func(taskID int, sheepName, projectName, reason string)
+	// Callbacks: each event carries the task's identity. ThreadID is 0 when
+	// the task has no thread (shepherd review and patrol tasks).
+	OnTaskStart    func(TaskStartEvent)
+	OnTaskComplete func(TaskCompleteEvent)
+	OnTaskFail     func(TaskFailEvent)
+	OnTaskStop     func(TaskStopEvent)
 
-	// Callback: output streaming (projectName is the project assigned to the task)
-	OnOutput func(sheepName, projectName, text string)
-	// Callback: status change (working, idle, error)
-	OnStatusChange func(sheepName, status string)
+	// Callback: output streaming (ProjectName is the project of the task)
+	OnOutput func(OutputEvent)
+	// Callback: status change (working, idle, error). TaskID and ThreadID
+	// are 0 on changes no task caused, e.g. the error→idle auto-heal.
+	OnStatusChange func(StatusEvent)
+}
+
+// EventIdentity is the identity shared by every processor event: the task the
+// event belongs to, that task's thread (0 when the task has no thread), and
+// the sheep and project the event names.
+type EventIdentity struct {
+	TaskID      int
+	ThreadID    int
+	SheepName   string
+	ProjectName string
+}
+
+type TaskStartEvent struct {
+	EventIdentity
+	Prompt string
+}
+
+type TaskCompleteEvent struct {
+	EventIdentity
+	Summary string
+}
+
+type TaskFailEvent struct {
+	EventIdentity
+	ErrMsg string
+}
+
+type TaskStopEvent struct {
+	EventIdentity
+	Reason string
+}
+
+type OutputEvent struct {
+	EventIdentity
+	Text string
+}
+
+type StatusEvent struct {
+	EventIdentity
+	Status string
+}
+
+// taskThreadID is the thread a task belongs to, or 0 when it has none
+// (shepherd review and patrol tasks).
+func taskThreadID(t *ent.Task) int {
+	if t.Edges.Thread != nil {
+		return t.Edges.Thread.ID
+	}
+	return 0
 }
 
 // shouldAutoHealError is true when a sheep stuck in StatusError has no live
@@ -480,7 +531,7 @@ func (p *Processor) checkAndExecutePendingTasks() {
 		pool.take(choice.Sheep)
 		running.occupy(t)
 
-		go p.executeTask(choice.Sheep, projectName, workDir, t.ID, t.Prompt)
+		go p.executeTask(choice.Sheep, projectName, workDir, t.ID, t.Prompt, taskThreadID(t))
 		dispatched++
 		dispatchedByGroup[gKey]++
 	}
@@ -558,7 +609,7 @@ func (p *Processor) sheepCandidate(s *ent.Sheep) (assign.Sheep, bool) {
 		if err := worker.UpdateStatus(s.Name, sheep.StatusIdle); err == nil {
 			s.Status = sheep.StatusIdle
 			if p.OnStatusChange != nil {
-				p.OnStatusChange(s.Name, "idle")
+				p.OnStatusChange(StatusEvent{EventIdentity: EventIdentity{SheepName: s.Name}, Status: "idle"})
 			}
 			log.Printf("[processor] auto-healed sheep %s from error → idle", s.Name)
 		} else {
@@ -597,7 +648,10 @@ func (p *Processor) failUndispatchable(t *ent.Task, reason string) {
 		if t.Edges.Project != nil {
 			projectName = t.Edges.Project.Name
 		}
-		p.OnTaskFail(t.ID, sheepName, projectName, reason)
+		p.OnTaskFail(TaskFailEvent{
+			EventIdentity: EventIdentity{TaskID: t.ID, ThreadID: taskThreadID(t), SheepName: sheepName, ProjectName: projectName},
+			ErrMsg:        reason,
+		})
 	}
 }
 
@@ -656,12 +710,14 @@ func (p *Processor) shepherdWorkspace() (string, string) {
 
 // executeTask executes a single task with rate limit retry and circuit breaker.
 // projectName is the project name stored in the Task (value specified by MCP).
-// Caller must ClaimDispatch(sheepName, taskID) and set sheep working before go.
+// threadID is the task's thread (0 when it has none). Caller must
+// ClaimDispatch(sheepName, taskID) and set sheep working before go.
 //
 // A panic inside a task goroutine must never take down the whole daemon
 // (tasks #7812/#7845/#7854: unrecovered panics kill every sheep). Recover,
 // mark the task failed, restore the sheep to idle, and keep the process alive.
-func (p *Processor) executeTask(sheepName, projectName, projectPath string, taskID int, prompt string) {
+func (p *Processor) executeTask(sheepName, projectName, projectPath string, taskID int, prompt string, threadID int) {
+	id := EventIdentity{TaskID: taskID, ThreadID: threadID, SheepName: sheepName, ProjectName: projectName}
 	// Drop ClaimDispatch placeholder if execute exits without registerRunningTask
 	// (early StartTask failure, or ExecuteInteractive error before process start).
 	// No-op once a real RunningTask (with Cancel/Cmd) replaced the placeholder
@@ -692,10 +748,10 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 			finishCheckpointFn()
 			_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
 			if p.OnStatusChange != nil {
-				p.OnStatusChange(sheepName, "idle")
+				p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 			}
 			if p.OnTaskFail != nil {
-				p.OnTaskFail(taskID, sheepName, projectName, errMsg)
+				p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 			}
 			// Best-effort: FailTask if still running; ignore if already terminal.
 			_ = FailTask(taskID, errMsg)
@@ -705,36 +761,36 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 				if len(stack) > 2000 {
 					stack = stack[:2000] + "\n…(truncated)"
 				}
-				p.OnOutput(sheepName, projectName, "⚠️ "+errMsg+"\n"+stack+"\n")
+				p.OnOutput(OutputEvent{EventIdentity: id, Text: "⚠️ " + errMsg + "\n" + stack + "\n"})
 			}
 		}
 	}()
 
 	// Change status: working (DB already claimed by dispatcher; notify SSE)
 	if p.OnStatusChange != nil {
-		p.OnStatusChange(sheepName, "working")
+		p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "working"})
 	}
 
 	// Invoke callback
 	if p.OnTaskStart != nil {
-		p.OnTaskStart(taskID, sheepName, projectName, prompt)
+		p.OnTaskStart(TaskStartEvent{EventIdentity: id, Prompt: prompt})
 	}
 
 	// Start task
 	if err := StartTask(taskID); err != nil {
 		_ = worker.UpdateStatus(sheepName, sheep.StatusIdle)
 		if p.OnStatusChange != nil {
-			p.OnStatusChange(sheepName, "idle")
+			p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 		}
 		// Cancelled between dispatch and start: keep the recorded outcome.
 		if errors.Is(err, ErrTaskNotPending) {
 			if p.OnTaskStop != nil {
-				p.OnTaskStop(taskID, sheepName, projectName, err.Error())
+				p.OnTaskStop(TaskStopEvent{EventIdentity: id, Reason: err.Error()})
 			}
 			return
 		}
 		if p.OnTaskFail != nil {
-			p.OnTaskFail(taskID, sheepName, projectName, err.Error())
+			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: err.Error()})
 		}
 		_ = FailTask(taskID, err.Error())
 		return
@@ -778,7 +834,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		// Also save output to RunningTask (used on interruption)
 		worker.AppendOutput(sheepName, line)
 		if p.OnOutput != nil {
-			p.OnOutput(sheepName, projectName, line)
+			p.OnOutput(OutputEvent{EventIdentity: id, Text: line})
 		}
 	})
 
@@ -858,11 +914,11 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		// every review round. command follows the global session_reuse config.
 		opts.FreshSession = shepherdKind != "command"
 	}
-	threadID, err := sessionThread(context.Background(), db.Client(), taskID, shepherdKind)
+	threadSessionID, err := sessionThread(context.Background(), db.Client(), taskID, shepherdKind)
 	if err != nil {
 		log.Printf("[processor] task #%d: no thread session (%v); the run starts a fresh session", taskID, err)
 	}
-	opts.ThreadID = threadID
+	opts.ThreadID = threadSessionID
 
 	// Execute with rate limit retry
 	var result *worker.ExecuteResult
@@ -896,7 +952,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		// or follow-up creation itself fails), the existing backoff retry path
 		// below runs unchanged.
 		if IsRateLimitError(execErr.Error()) {
-			if p.tryRateLimitHandoff(sheepName, projectName, taskID, prompt, outputLines, coalescer, taskProviderOverride) {
+			if p.tryRateLimitHandoff(sheepName, taskID, prompt, outputLines, coalescer, taskProviderOverride, id) {
 				return
 			}
 
@@ -944,10 +1000,10 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		// Question or cancel error: task stops, sheep goes idle (not error)
 		if worker.IsQuestionError(execErr) || worker.IsCancelledError(execErr) {
 			if p.OnStatusChange != nil {
-				p.OnStatusChange(sheepName, "idle")
+				p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 			}
 			if p.OnTaskStop != nil {
-				p.OnTaskStop(taskID, sheepName, projectName, execErr.Error())
+				p.OnTaskStop(TaskStopEvent{EventIdentity: id, Reason: execErr.Error()})
 			}
 			_ = StopTaskWithOutput(taskID, execErr.Error(), outputLines)
 			return
@@ -961,7 +1017,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		// pick up the next pending task. Pause is via consecutive_failures
 		// only (#7633 — remove sticky StatusError gate).
 		if p.OnStatusChange != nil {
-			p.OnStatusChange(sheepName, "idle")
+			p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 		}
 
 		errMsg := execErr.Error()
@@ -974,13 +1030,13 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 		if failures >= CircuitBreakerThreshold {
 			circuitMsg := fmt.Sprintf("🔴 Circuit breaker tripped: %s has %d consecutive failures, pausing task execution", sheepName, failures)
 			if p.OnOutput != nil {
-				p.OnOutput(sheepName, projectName, circuitMsg+"\n")
+				p.OnOutput(OutputEvent{EventIdentity: id, Text: circuitMsg + "\n"})
 			}
 			log.Printf("[processor] %s", circuitMsg)
 		}
 
 		if p.OnTaskFail != nil {
-			p.OnTaskFail(taskID, sheepName, projectName, errMsg)
+			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 		}
 		// Save output even on failure
 		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
@@ -992,7 +1048,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 
 	// Change status: idle
 	if p.OnStatusChange != nil {
-		p.OnStatusChange(sheepName, "idle")
+		p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 	}
 
 	// Complete task with cost and tokens. Guard nil result: a provider that
@@ -1001,7 +1057,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	if result == nil {
 		errMsg := "provider returned nil result without error"
 		if p.OnTaskFail != nil {
-			p.OnTaskFail(taskID, sheepName, projectName, errMsg)
+			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: errMsg})
 		}
 		_ = FailTaskWithOutput(taskID, errMsg, outputLines)
 		return
@@ -1013,7 +1069,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 
 	if err := CompleteTaskWithTokens(taskID, result.Result, result.FilesModified, outputLines, costUSD, promptTokens, completionTokens); err != nil {
 		if p.OnTaskFail != nil {
-			p.OnTaskFail(taskID, sheepName, projectName, err.Error())
+			p.OnTaskFail(TaskFailEvent{EventIdentity: id, ErrMsg: err.Error()})
 		}
 		return
 	}
@@ -1037,7 +1093,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	if p.OnTaskComplete != nil {
 		provider, _ := worker.GetProvider(sheepName)
 		emoji := worker.ProviderEmoji(provider)
-		p.OnTaskComplete(taskID, sheepName, projectName, result.Result+" "+emoji)
+		p.OnTaskComplete(TaskCompleteEvent{EventIdentity: id, Summary: result.Result + " " + emoji})
 	}
 }
 

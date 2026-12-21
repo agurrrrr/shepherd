@@ -102,5 +102,8 @@ func (s *Server) broadcastTaskUpdate(t *ent.Task, revertedAt time.Time) {
 	if t.Edges.Project != nil {
 		data["project_name"] = t.Edges.Project.Name
 	}
+	if t.Edges.Thread != nil {
+		data["thread_id"] = t.Edges.Thread.ID
+	}
 	s.hub.Broadcast(SSEEvent{Type: "task_update", Data: data})
 }

@@ -323,7 +323,7 @@ func TestDispatchFailsWhenNoSheepForProvider(t *testing.T) {
 
 	var failReason string
 	p := NewProcessor(time.Second)
-	p.OnTaskFail = func(_ int, _, _, reason string) { failReason = reason }
+	p.OnTaskFail = func(ev TaskFailEvent) { failReason = ev.ErrMsg }
 	p.checkAndExecutePendingTasks()
 
 	row := client.Task.GetX(context.Background(), created.ID)

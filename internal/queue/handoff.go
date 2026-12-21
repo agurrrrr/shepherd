@@ -132,7 +132,7 @@ func tailOfOutput(lines []string, budget int) string {
 // When the original task was linked to an issue, the follow-up inherits the
 // issue edge so the partial unique index (one pending/running task per issue,
 // #627) stays satisfied: the original row is already terminal by then.
-func (p *Processor) tryRateLimitHandoff(sheepName, projectName string, taskID int, prompt string, outputLines []string, coalescer *worker.LineCoalescer, taskProviderOverride string) bool {
+func (p *Processor) tryRateLimitHandoff(sheepName string, taskID int, prompt string, outputLines []string, coalescer *worker.LineCoalescer, taskProviderOverride string, id EventIdentity) bool {
 	current := taskProviderOverride
 	if current == "" {
 		if s, err := worker.GetProvider(sheepName); err == nil {
@@ -191,7 +191,7 @@ func (p *Processor) tryRateLimitHandoff(sheepName, projectName string, taskID in
 		// and let the follow-up carry the work. Log loudly for operators.
 		log.Printf("[processor] task #%d: rate limit handoff follow-up #%d created but completing parent failed: %v", taskID, followUp.ID, err)
 		if p.OnStatusChange != nil {
-			p.OnStatusChange(sheepName, "idle")
+			p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 		}
 		return true
 	}
@@ -206,10 +206,10 @@ func (p *Processor) tryRateLimitHandoff(sheepName, projectName string, taskID in
 	log.Printf("[processor] task #%d: rate limit on %s → handoff follow-up #%d on %s (priority 1)", taskID, current, followUp.ID, dec.Provider)
 
 	if p.OnStatusChange != nil {
-		p.OnStatusChange(sheepName, "idle")
+		p.OnStatusChange(StatusEvent{EventIdentity: id, Status: "idle"})
 	}
 	if p.OnTaskComplete != nil {
-		p.OnTaskComplete(taskID, sheepName, projectName, fmt.Sprintf(i18n.T().Handoff.StoppedReasonFmt, followUp.ID))
+		p.OnTaskComplete(TaskCompleteEvent{EventIdentity: id, Summary: fmt.Sprintf(i18n.T().Handoff.StoppedReasonFmt, followUp.ID)})
 	}
 	return true
 }
