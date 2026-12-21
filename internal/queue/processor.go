@@ -390,22 +390,27 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			continue
 		}
 
-		hint := assign.Hint{}
-		if t.Edges.Sheep != nil {
-			hint.Pinned = t.Edges.Sheep.Name
+		var choice assign.Choice
+		if pinned := t.Edges.Sheep; pinned != nil {
+			// A pinned sheep runs its task on req even when req names another
+			// provider: v0.4.5 rate-limit handoff follow-ups (#675) are pinned
+			// to the original sheep with the target provider in
+			// provider_override. Pick only waits for that sheep to be idle.
+			own := assign.Requirement{Provider: canonicalProvider(string(pinned.Provider))}
+			choice = assign.Pick(own, pool.idle, pool.all, assign.Hint{Pinned: pinned.Name})
+			choice.Provider, choice.Model = req.Provider, req.Model
 		} else {
 			last, ok := lastSheep[proj.ID]
 			if !ok {
 				last = LastProjectSheep(proj.ID)
 				lastSheep[proj.ID] = last
 			}
-			hint.Last = last
+			choice = assign.Pick(req, pool.idle, pool.all, assign.Hint{Last: last})
 		}
-		choice := assign.Pick(req, pool.idle, pool.all, hint)
 		switch choice.Reason {
 		case "":
 		case assign.NoSheepForProvider:
-			p.failUndispatchable(t, noSheepReason(req, hint.Pinned))
+			p.failUndispatchable(t, noSheepReason(req))
 			continue
 		default: // AllBusy, PinnedBusy, PinnedMissing: wait for a sheep.
 			continue
@@ -565,18 +570,11 @@ func taskRequirement(t *ent.Task) assign.Requirement {
 }
 
 // noSheepReason is the failure reason when no sheep can run req.
-func noSheepReason(req assign.Requirement, pinned string) string {
-	want := fmt.Sprintf("provider '%s'", req.Provider)
+func noSheepReason(req assign.Requirement) string {
 	if req.Model != "" {
-		want += fmt.Sprintf(" and model '%s'", req.Model)
+		return fmt.Sprintf("no sheep for provider '%s' and model '%s': create a sheep with provider '%s' and model '%s' (or no model)", req.Provider, req.Model, req.Provider, req.Model)
 	}
-	if pinned != "" {
-		return fmt.Sprintf("sheep '%s' cannot run this task: it needs %s", pinned, want)
-	}
-	if req.Model != "" {
-		return fmt.Sprintf("no sheep for %s: create a sheep with provider '%s' and model '%s' (or no model)", want, req.Provider, req.Model)
-	}
-	return fmt.Sprintf("no sheep for %s: create a sheep with provider '%s'", want, req.Provider)
+	return fmt.Sprintf("no sheep for provider '%s': create a sheep with provider '%s'", req.Provider, req.Provider)
 }
 
 // dispatchShepherd dispatches one pending manager (목자) task to the manager

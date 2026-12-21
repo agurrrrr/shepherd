@@ -21,9 +21,10 @@ import (
 
 // fakeRun is one run seen by the fake executors.
 type fakeRun struct {
-	Sheep string
-	Path  string
-	Model string
+	Provider string
+	Sheep    string
+	Path     string
+	Model    string
 }
 
 // fakeExecutors records every run. While hold is set, runs block until
@@ -40,9 +41,9 @@ func installFakeExecutors(t *testing.T, hold bool) *fakeExecutors {
 	if hold {
 		f.gate = make(chan struct{})
 	}
-	run := func(ctx context.Context, sheepName, projectPath string, opts worker.InteractiveOptions) (*worker.ExecuteResult, error) {
+	run := func(ctx context.Context, provider, sheepName, projectPath string, opts worker.InteractiveOptions) (*worker.ExecuteResult, error) {
 		f.mu.Lock()
-		f.runs = append(f.runs, fakeRun{Sheep: sheepName, Path: projectPath, Model: opts.Model})
+		f.runs = append(f.runs, fakeRun{Provider: provider, Sheep: sheepName, Path: projectPath, Model: opts.Model})
 		f.mu.Unlock()
 		if f.gate != nil {
 			select {
@@ -54,10 +55,10 @@ func installFakeExecutors(t *testing.T, hold bool) *fakeExecutors {
 		return &worker.ExecuteResult{Result: "done"}, nil
 	}
 	worker.SetEmbeddedExecutor(func(ctx context.Context, sheepName, projectPath, _ string, opts worker.InteractiveOptions, _ context.CancelFunc, _ <-chan string) (*worker.ExecuteResult, error) {
-		return run(ctx, sheepName, projectPath, opts)
+		return run(ctx, "embedded", sheepName, projectPath, opts)
 	})
 	worker.SetMagiExecutor(func(ctx context.Context, sheepName, projectPath, _ string, opts worker.InteractiveOptions, _ context.CancelFunc) (*worker.ExecuteResult, error) {
-		return run(ctx, sheepName, projectPath, opts)
+		return run(ctx, "magi", sheepName, projectPath, opts)
 	})
 	t.Cleanup(func() {
 		f.release()
@@ -368,6 +369,33 @@ func TestDispatchPinnedTaskWaitsForItsSheep(t *testing.T) {
 	}
 	if got := assignedSheep(t, client, created.ID); got != "양순이" {
 		t.Errorf("sheep = %q, want 양순이", got)
+	}
+}
+
+// A pending task pinned to a sheep whose provider_override names another
+// provider runs on that sheep with the override provider. v0.4.5 rate-limit
+// handoff follow-ups (#675) are rows of this shape, so they must still run
+// after an upgrade.
+func TestDispatchPinnedTaskRunsProviderOverrideOnItsSheep(t *testing.T) {
+	client := assignTestEnv(t)
+	fake := installFakeExecutors(t, false)
+	ctx := context.Background()
+
+	proj := newProject(t, client, "handoff", "")
+	pinned := newSheep(t, client, "양순이", sheep.ProviderMagi, "")
+	newSheep(t, client, "엠베", sheep.ProviderEmbedded, "")
+	created := client.Task.Create().SetPrompt("continue on embedded").SetStatus(task.StatusPending).
+		SetProject(proj).SetSheep(pinned).SetProviderOverride("embedded").SaveX(ctx)
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	row := waitTaskSettled(t, client, "양순이", created.ID)
+	if row.Status != task.StatusCompleted {
+		t.Fatalf("status = %s (%q), want completed on the pinned sheep", row.Status, row.Error)
+	}
+	runs := fake.seen()
+	if len(runs) != 1 || runs[0].Sheep != "양순이" || runs[0].Provider != "embedded" || runs[0].Path != proj.Path {
+		t.Fatalf("runs = %+v, want one embedded run on 양순이 in %s", runs, proj.Path)
 	}
 }
 
