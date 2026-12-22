@@ -283,15 +283,13 @@
 					{#if projectsExpanded}
 						<div class="nav-sub-items" id="projects-submenu">
 							<a href="/projects" class="nav-sub-item manage"
-								class:active={$page.url.pathname === '/projects'}
-								onclick={(e) => e.stopPropagation()}>
+								class:active={$page.url.pathname === '/projects'}>
 								<Icon name="settings" size={13} />
 								<span>Manage all</span>
 							</a>
 							{#each visibleProjects as p}
 								<a href="/projects/{encodeURIComponent(p.name)}" class="nav-sub-item"
-									class:active={decodeURIComponent($page.url.pathname) === `/projects/${p.name}`}
-									onclick={(e) => e.stopPropagation()}>
+									class:active={decodeURIComponent($page.url.pathname) === `/projects/${p.name}`}>
 									<span class="status-dot {getSheepStatus(p.name)}"></span>
 									<span class="nav-sub-label" title={p.name}>{p.name}</span>
 								</a>
