@@ -207,6 +207,9 @@ func RefreshGrokModels() []GrokModelOption {
 }
 
 func refreshGrokModels() []GrokModelOption {
+	if !IsProviderEnabled("grok") {
+		return grokFallbackModels()
+	}
 	dir, _ := os.UserHomeDir()
 	models, err := ListGrokCLIModels(context.Background(), dir)
 
