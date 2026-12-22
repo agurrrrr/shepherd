@@ -403,12 +403,16 @@ type ThreadSummary struct {
 	RunningTaskID int    // 0 when no task of the thread is running
 	RunningSheep  string // sheep of the running task
 	PendingCount  int
+	// Wait is why the thread's next pending task waits, as the latest
+	// dispatch tick saw it; nil when the thread has no pending task or the
+	// dispatcher has not looked at it yet.
+	Wait *Wait
 }
 
 // ListThreads returns every thread of the project, oldest first, with what
-// each is doing: the running task and its sheep, the pending task count, and
-// the time of the latest activity (the newest task's last timestamp, or the
-// thread's creation when it has no task yet).
+// each is doing: the running task and its sheep, the pending task count and
+// why the next one waits, and the time of the latest activity (the newest
+// task's last timestamp, or the thread's creation when it has no task yet).
 //
 // The three listings answer three callers:
 //
@@ -658,6 +662,9 @@ func summarize(threads []*ent.Thread, activity map[int]time.Time, active []*ent.
 		row := &out[i]
 		if t.Status == task.StatusPending {
 			row.PendingCount++
+			if w, ok := threadWait(row.Thread.ID); ok && w.TaskID == t.ID {
+				row.Wait = &w
+			}
 			continue
 		}
 		row.RunningTaskID = t.ID

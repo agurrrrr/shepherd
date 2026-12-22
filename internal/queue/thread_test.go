@@ -300,12 +300,12 @@ func TestDispatchThreadGate(t *testing.T) {
 		Thread:  &ent.Thread{ID: 7},
 	}}
 	load := runningLoad{projectCount: map[int]int{}, parallelism: map[int]int{1: 1}, threads: map[int]bool{7: true}}
-	if !load.busy(inThread) {
-		t.Error("task of a busy thread is not held back")
+	if w, ok := load.blocked(inThread); !ok || w.Reason != WaitThreadBusy {
+		t.Errorf("task of a busy thread: blocked = %+v, %v, want %s", w, ok, WaitThreadBusy)
 	}
 	load.threads[7] = false
-	if load.busy(inThread) {
-		t.Error("task of an idle thread in an idle project is held back")
+	if w, ok := load.blocked(inThread); ok {
+		t.Errorf("task of an idle thread in an idle project is held back: %+v", w)
 	}
 	load.occupy(inThread)
 	if !load.threads[7] || load.projectCount[1] != 1 {
