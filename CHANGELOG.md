@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+### Changed
+- An issue's conversation tab closes when the issue becomes done, so finished work no longer piles up as open tabs. An issue tab can also be closed by hand (the close button, or `PATCH /api/threads/:id` with `"status": "closed"`), and a closed issue tab opens again when a new task of the issue arrives. Default and shepherd tabs, and tabs with a pending or running task, still cannot be closed. An upgrade from 0.4.5 creates the tabs of done issues closed; an upgrade from 0.5.0 leaves the tabs that are already open as they are, so close them by hand (#45)
+
 ### Fixed
 - The 0.5.0 upgrade notes below were corrected after the rollback to 0.4.5 was measured: rollback needs `shepherd project assign` per project and deletes sheep models and task merge records, `sheep.session_id` does not stay in the file, and the backup must include `shepherd.db-wal`. README and README_KO gain an "Upgrading" section (#32)
 
