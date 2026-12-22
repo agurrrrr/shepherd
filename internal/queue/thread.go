@@ -108,7 +108,8 @@ type taskThread struct {
 //   - an explicit thread (thread_id, or the original task's thread for
 //     retries and handoff follow-ups): that thread, refused with
 //     ErrInvalidThread when it is closed or in another project;
-//   - an issue task: the issue's thread, created on first use;
+//   - an issue task: the issue's thread, created on first use and reopened
+//     when the user closed it;
 //   - a schedule task: the schedule's thread, created on first use and
 //     reopened when the user closed it;
 //   - any other project task: the project's default thread, created on
@@ -151,7 +152,7 @@ func checkThread(ctx context.Context, client *ent.Client, threadID, projectID in
 }
 
 func issueThread(ctx context.Context, client *ent.Client, issueID int) (int, error) {
-	return getOrCreateThread(ctx, client,
+	id, err := getOrCreateThread(ctx, client,
 		func() (*ent.Thread, error) {
 			return client.Thread.Query().Where(thread.HasIssueWith(entIssue.ID(issueID))).Only(ctx)
 		},
@@ -170,6 +171,14 @@ func issueThread(ctx context.Context, client *ent.Client, issueID int) (int, err
 				SetIssueID(iss.ID).
 				Save(ctx)
 		})
+	if err != nil {
+		return 0, err
+	}
+	if err := reopenThread(ctx, client, id); err != nil {
+		return 0, err
+	}
+	NotifyThreadUpdated(ctx, client, id)
+	return id, nil
 }
 
 func scheduleThread(ctx context.Context, client *ent.Client, scheduleID int) (int, error) {
@@ -195,15 +204,25 @@ func scheduleThread(ctx context.Context, client *ent.Client, scheduleID int) (in
 	if err != nil {
 		return 0, err
 	}
+	if err := reopenThread(ctx, client, id); err != nil {
+		return 0, err
+	}
+	NotifyThreadUpdated(ctx, client, id)
+	return id, nil
+}
+
+// reopenThread reopens a thread the user closed, so the next task of its
+// issue or schedule continues the same conversation. A no-op when the thread
+// is already open.
+func reopenThread(ctx context.Context, client *ent.Client, id int) error {
 	if _, err := client.Thread.Update().
 		Where(thread.ID(id), thread.StatusEQ(thread.StatusClosed)).
 		SetStatus(thread.StatusOpen).
 		ClearClosedAt().
 		Save(ctx); err != nil {
-		return 0, fmt.Errorf("failed to reopen schedule thread #%d: %w", id, err)
+		return fmt.Errorf("failed to reopen thread #%d: %w", id, err)
 	}
-	NotifyThreadUpdated(ctx, client, id)
-	return id, nil
+	return nil
 }
 
 // DefaultThread returns the project's default thread, creating it on first
@@ -287,16 +306,16 @@ func CreateChatThread(ctx context.Context, client *ent.Client, projectID int, ti
 	return th, nil
 }
 
-// ErrThreadNotClosable is returned by CloseThread for a default or issue
+// ErrThreadNotClosable is returned by CloseThread for a default or shepherd
 // thread, or a thread with a pending or running task.
 var ErrThreadNotClosable = errors.New("thread cannot be closed")
 
-// CloseThread closes a thread. Default, issue and shepherd threads stay open:
-// every task without a thread, every run of the issue and every shepherd
-// command must have one. A thread with a pending or running task stays open
-// too.
+// CloseThread closes a thread. Default and shepherd threads stay open: every
+// task without a thread and every shepherd command must have one. A thread
+// with a pending or running task stays open too. An issue thread closes when
+// the user closes its tab; a new task of the issue reopens it (#45).
 func CloseThread(ctx context.Context, client *ent.Client, th *ent.Thread) error {
-	if th.Kind == thread.KindDefault || th.Kind == thread.KindIssue || th.Kind == thread.KindShepherd {
+	if th.Kind == thread.KindDefault || th.Kind == thread.KindShepherd {
 		return fmt.Errorf("%w: a %s thread stays open", ErrThreadNotClosable, th.Kind)
 	}
 	n, err := client.Thread.Update().
@@ -314,6 +333,23 @@ func CloseThread(ctx context.Context, client *ent.Client, th *ent.Thread) error 
 		return fmt.Errorf("%w: thread #%d has a pending or running task", ErrThreadNotClosable, th.ID)
 	}
 	return nil
+}
+
+// CloseIssueThread closes an issue's thread when the issue reaches done
+// (#45), so finished work does not pile up as open tabs. Best effort: an
+// issue without a thread has nothing to close, and a thread with a pending
+// or running task stays open (CloseThread's rule).
+func CloseIssueThread(ctx context.Context, client *ent.Client, issueID int) error {
+	th, err := client.Thread.Query().
+		Where(thread.HasIssueWith(entIssue.ID(issueID))).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to find the thread of issue #%d: %w", issueID, err)
+	}
+	return CloseThread(ctx, client, th)
 }
 
 // LastThreadSheep returns the name of the sheep that started the most recent
@@ -335,18 +371,21 @@ func LastThreadSheep(ctx context.Context, client *ent.Client, threadID int) stri
 }
 
 // inheritedThread is the thread input of a task that continues t (retry,
-// retry-from, handoff follow-up): t's own thread. A t without one (a shepherd
-// task) falls back to the regular rules, which give it no thread.
+// retry-from, handoff follow-up): t's own thread. A task of an issue whose
+// thread is that issue's joins by issue instead, so a thread the user closed
+// reopens rather than failing the closed-thread check (#45). A t without one
+// (a shepherd task) falls back to the regular rules, which give it no thread.
 func inheritedThread(t *ent.Task) taskThread {
 	in := taskThread{}
 	if t.Edges.Project != nil {
 		in.ProjectID = t.Edges.Project.ID
 	}
+	ownIssueThread := t.Edges.Issue != nil && t.Edges.Thread != nil && t.Edges.Thread.Kind == thread.KindIssue
+	if t.Edges.Thread != nil && !ownIssueThread {
+		in.ThreadID = t.Edges.Thread.ID
+	}
 	if t.Edges.Issue != nil {
 		in.IssueID = t.Edges.Issue.ID
-	}
-	if t.Edges.Thread != nil {
-		in.ThreadID = t.Edges.Thread.ID
 	}
 	return in
 }

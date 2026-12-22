@@ -577,6 +577,14 @@ func Update(projectName string, id int, in UpdateInput) (*ent.Issue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to update issue: %w", err)
 	}
+	// A done issue's thread closes with it (#45). This is the only path that
+	// moves an issue to done. Best effort: a thread with a pending or running
+	// task stays open, and a failure here must not fail the update.
+	if in.Status != nil && *in.Status == "done" {
+		if cerr := queue.CloseIssueThread(ctx, client, iss.ID); cerr != nil {
+			fmt.Printf("[issue] failed to close the thread of issue #%d: %v\n", iss.ID, cerr)
+		}
+	}
 	// Re-load with edges so callers (handlers) can render children/parent.
 	return Get(projectName, updated.ID)
 }

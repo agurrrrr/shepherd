@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/agurrrrr/shepherd/ent"
+	entIssue "github.com/agurrrrr/shepherd/ent/issue"
 	"github.com/agurrrrr/shepherd/ent/schedule"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
@@ -179,7 +180,8 @@ func TestNewTaskThreadRules(t *testing.T) {
 	})
 }
 
-// Default and issue threads, and threads with a live task, stay open.
+// Default and shepherd threads, and threads with a live task, stay open.
+// An issue thread closes (#45), and a new task of its issue reopens it.
 func TestCloseThreadRules(t *testing.T) {
 	client := withTestDB(t)
 	ctx := context.Background()
@@ -187,28 +189,106 @@ func TestCloseThreadRules(t *testing.T) {
 	iss := client.Issue.Create().SetTitle("bug").SetProject(proj).SaveX(ctx)
 
 	plain, _ := CreateTask("plain", 0, proj.ID, ThreadSel{})
+	finish(t, client, plain.ID, task.StatusCompleted)
+	if err := CloseThread(ctx, client, threadOf(t, client, plain.ID)); !errors.Is(err, ErrThreadNotClosable) {
+		t.Errorf("closing the default thread: err = %v, want ErrThreadNotClosable", err)
+	}
+
 	issueTask, _ := CreateTaskForIssue("issue", 0, proj.ID, iss.ID)
-	for _, id := range []int{plain.ID, issueTask.ID} {
-		finish(t, client, id, task.StatusCompleted)
-		if err := CloseThread(ctx, client, threadOf(t, client, id)); !errors.Is(err, ErrThreadNotClosable) {
-			t.Errorf("closing the %s thread: err = %v, want ErrThreadNotClosable", threadOf(t, client, id).Kind, err)
+	th := threadOf(t, client, issueTask.ID)
+	finish(t, client, issueTask.ID, task.StatusCompleted)
+	if err := CloseThread(ctx, client, th); err != nil {
+		t.Fatalf("closing an idle issue thread: %v", err)
+	}
+	if got := client.Thread.GetX(ctx, th.ID); got.Status != thread.StatusClosed || got.ClosedAt == nil {
+		t.Errorf("closed issue thread = %+v, want status closed with closed_at", got)
+	}
+
+	// A new task of the issue reopens the same thread, no second one (#45).
+	round2, err := CreateTaskForIssue("again", 0, proj.ID, iss.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := threadOf(t, client, round2.ID)
+	if got.ID != th.ID || got.Status != thread.StatusOpen || got.ClosedAt != nil {
+		t.Errorf("thread after reopen = %+v, want the issue's thread %d open again", got, th.ID)
+	}
+	if n := client.Thread.Query().Where(thread.HasIssueWith(entIssue.ID(iss.ID))).CountX(ctx); n != 1 {
+		t.Errorf("issue threads = %d, want 1", n)
+	}
+	finish(t, client, round2.ID, task.StatusCompleted)
+
+	// An issue thread with a pending or running task stays open.
+	iss2 := client.Issue.Create().SetTitle("bug 2").SetProject(proj).SaveX(ctx)
+	live, _ := CreateTaskForIssue("live", 0, proj.ID, iss2.ID)
+	liveTh := threadOf(t, client, live.ID)
+	for _, status := range []task.Status{task.StatusPending, task.StatusRunning} {
+		finish(t, client, live.ID, status)
+		if err := CloseThread(ctx, client, liveTh); !errors.Is(err, ErrThreadNotClosable) {
+			t.Errorf("closing an issue thread with a %s task: err = %v, want ErrThreadNotClosable", status, err)
 		}
+	}
+	finish(t, client, live.ID, task.StatusCompleted)
+
+	// The shepherd thread stays open too.
+	shepherdTh, err := client.Thread.Query().Where(thread.KindEQ(thread.KindShepherd)).Only(ctx)
+	if err != nil {
+		id, err := shepherdThread(ctx, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shepherdTh = client.Thread.GetX(ctx, id)
+	}
+	if err := CloseThread(ctx, client, shepherdTh); !errors.Is(err, ErrThreadNotClosable) {
+		t.Errorf("closing the shepherd thread: err = %v, want ErrThreadNotClosable", err)
 	}
 
 	chat, _ := CreateChatThread(ctx, client, proj.ID, "chat")
-	live, _ := CreateTask("live", 0, proj.ID, ThreadSel{ThreadID: chat.ID})
+	live2, _ := CreateTask("live", 0, proj.ID, ThreadSel{ThreadID: chat.ID})
 	for _, status := range []task.Status{task.StatusPending, task.StatusRunning} {
-		finish(t, client, live.ID, status)
+		finish(t, client, live2.ID, status)
 		if err := CloseThread(ctx, client, chat); !errors.Is(err, ErrThreadNotClosable) {
 			t.Errorf("closing a thread with a %s task: err = %v, want ErrThreadNotClosable", status, err)
 		}
 	}
-	finish(t, client, live.ID, task.StatusCompleted)
+	finish(t, client, live2.ID, task.StatusCompleted)
 	if err := CloseThread(ctx, client, chat); err != nil {
 		t.Fatalf("closing an idle chat thread: %v", err)
 	}
 	if got := client.Thread.GetX(ctx, chat.ID); got.Status != thread.StatusClosed || got.ClosedAt == nil {
 		t.Errorf("closed thread = %+v, want status closed with closed_at", got)
+	}
+}
+
+// A retry of a task on a user-closed issue thread reopens that thread instead
+// of failing the closed-thread check (#45).
+func TestRetryReopensClosedIssueThread(t *testing.T) {
+	client := withTestDB(t)
+	ctx := context.Background()
+	proj := client.Project.Create().SetName("alpha").SetPath("/ws/alpha").SaveX(ctx)
+	iss := client.Issue.Create().SetTitle("bug").SetProject(proj).SaveX(ctx)
+
+	first, err := CreateTaskForIssue("round 1", 0, proj.ID, iss.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := threadOf(t, client, first.ID)
+	finish(t, client, first.ID, task.StatusFailed)
+	if err := CloseThread(ctx, client, th); err != nil {
+		t.Fatal(err)
+	}
+
+	orig, err := GetTask(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := CreateRetryTask(orig)
+	if err != nil {
+		t.Fatalf("retry on a closed issue thread: %v", err)
+	}
+	got := threadOf(t, client, retry.ID)
+	if got.ID != th.ID || got.Status != thread.StatusOpen {
+		t.Errorf("retry thread = %+v, want the issue's thread %d reopened", got, th.ID)
 	}
 }
 

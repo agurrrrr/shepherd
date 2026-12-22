@@ -14,6 +14,7 @@ import (
 	entIssue "github.com/agurrrrr/shepherd/ent/issue"
 	entSheep "github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
+	entThread "github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/names"
 	"github.com/agurrrrr/shepherd/internal/queue"
@@ -565,5 +566,61 @@ func TestConcurrentEnqueueLosesUniqueRace(t *testing.T) {
 		if _, err := queue.CreateTask("plain queue work", sh.ID, proj.ID, queue.ThreadSel{}); err != nil {
 			t.Fatalf("unlinked task %d: %v", i, err)
 		}
+	}
+}
+
+// TestUpdateDoneClosesIssueThread (#45): moving an issue to done closes its
+// thread, so the tab does not pile up. Any other status leaves it open, and
+// a thread with a pending task stays open (best-effort close).
+func TestUpdateDoneClosesIssueThread(t *testing.T) {
+	client := newTestDB(t)
+	ctx := context.Background()
+	proj := mustProject(t, client, "done-close", false)
+
+	threadStatus := func(issueID int) *ent.Thread {
+		t.Helper()
+		th, err := client.Thread.Query().Where(entThread.HasIssueWith(entIssue.ID(issueID))).Only(ctx)
+		if err != nil {
+			t.Fatalf("thread of issue #%d: %v", issueID, err)
+		}
+		return th
+	}
+
+	iss := mustIssue(t, client, proj, "close my thread")
+	tk, err := queue.CreateTaskForIssue("work", 0, proj.ID, iss.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := threadStatus(iss.ID)
+	client.Task.UpdateOneID(tk.ID).SetStatus(entTask.StatusCompleted).ExecX(ctx)
+
+	status := "in_progress"
+	if _, err := Update(proj.Name, iss.ID, UpdateInput{Status: &status}); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.Thread.GetX(ctx, th.ID); got.Status != entThread.StatusOpen {
+		t.Errorf("thread after in_progress = %s, want open", got.Status)
+	}
+
+	status = "done"
+	if _, err := Update(proj.Name, iss.ID, UpdateInput{Status: &status}); err != nil {
+		t.Fatal(err)
+	}
+	got := client.Thread.GetX(ctx, th.ID)
+	if got.Status != entThread.StatusClosed || got.ClosedAt == nil {
+		t.Errorf("thread after done = %+v, want closed with closed_at", got)
+	}
+
+	// A pending task keeps the thread open even when the issue is done.
+	busy := mustIssue(t, client, proj, "busy thread")
+	if _, err := queue.CreateTaskForIssue("live", 0, proj.ID, busy.ID); err != nil {
+		t.Fatal(err)
+	}
+	status = "done"
+	if _, err := Update(proj.Name, busy.ID, UpdateInput{Status: &status}); err != nil {
+		t.Fatalf("done with a pending task must not fail the update: %v", err)
+	}
+	if got := threadStatus(busy.ID); got.Status != entThread.StatusOpen {
+		t.Errorf("busy thread = %s, want open while a task is pending", got.Status)
 	}
 }

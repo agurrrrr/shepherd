@@ -169,6 +169,41 @@ func TestMigrateThreads(t *testing.T) {
 	}
 }
 
+// The 0.5.0 migration creates a done issue's thread closed and an open
+// issue's thread open (#45), so finished work does not pile up as tabs.
+func TestMigrateThreadsDoneIssueThreadClosed(t *testing.T) {
+	ctx := context.Background()
+	client, sqlDB := upgradedDB(t)
+
+	proj := client.Project.Create().SetName("alpha").SetPath("/ws/alpha").SaveX(ctx)
+	doneIss := client.Issue.Create().SetTitle("Done work").SetProject(proj).
+		SetStatus(issue.StatusDone).SaveX(ctx)
+	openIss := client.Issue.Create().SetTitle("Open work").SetProject(proj).SaveX(ctx)
+	for _, iss := range []*ent.Issue{doneIss, openIss} {
+		client.Task.Create().SetPrompt("p").SetStatus(task.StatusCompleted).
+			SetProject(proj).SetIssue(iss).SaveX(ctx)
+	}
+
+	if _, err := MigrateThreads(ctx, sqlDB, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	doneTh, err := client.Thread.Query().Where(thread.HasIssueWith(issue.ID(doneIss.ID))).Only(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doneTh.Status != thread.StatusClosed || doneTh.ClosedAt == nil {
+		t.Errorf("done issue thread = %+v, want status closed with closed_at", doneTh)
+	}
+	openTh, err := client.Thread.Query().Where(thread.HasIssueWith(issue.ID(openIss.ID))).Only(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if openTh.Status != thread.StatusOpen || openTh.ClosedAt != nil {
+		t.Errorf("open issue thread = %+v, want status open without closed_at", openTh)
+	}
+}
+
 // A fresh database has no sheep.session_id column and nothing to migrate.
 func TestCaptureLegacySessionsWithoutColumn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new.db")
