@@ -399,12 +399,16 @@ type ThreadSummary struct {
 	RunningTaskID int    // 0 when no task of the thread is running
 	RunningSheep  string // sheep of the running task
 	PendingCount  int
+	// Wait is why the thread's next pending task waits, as the latest
+	// dispatch tick saw it; nil when the thread has no pending task or the
+	// dispatcher has not looked at it yet.
+	Wait *Wait
 }
 
 // ListThreads returns the project's threads, oldest first, with what each is
-// doing: the running task and its sheep, the pending task count, and the time
-// of the latest activity (the newest task's last timestamp, or the thread's
-// creation when it has no task yet).
+// doing: the running task and its sheep, the pending task count and why the
+// next one waits, and the time of the latest activity (the newest task's last
+// timestamp, or the thread's creation when it has no task yet).
 func ListThreads(ctx context.Context, client *ent.Client, projectID int) ([]ThreadSummary, error) {
 	threads, err := client.Thread.Query().
 		Where(thread.HasProjectWith(project.ID(projectID))).
@@ -480,6 +484,9 @@ func ListThreads(ctx context.Context, client *ent.Client, projectID int) ([]Thre
 		row := &out[index[t.Edges.Thread.ID]]
 		if t.Status == task.StatusPending {
 			row.PendingCount++
+			if w, ok := threadWait(row.Thread.ID); ok && w.TaskID == t.ID {
+				row.Wait = &w
+			}
 			continue
 		}
 		row.RunningTaskID = t.ID
