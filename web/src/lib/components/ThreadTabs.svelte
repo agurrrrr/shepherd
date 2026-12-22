@@ -4,25 +4,32 @@
 	import Icon from './Icon.svelte';
 
 	// Conversation tab row inside the project screen's Live Output tab (#21).
-	// One tab per open thread: title (issue threads carry the issue number),
-	// running/waiting/idle status, unread-output badge, merge-state badge.
+	// One tab per thread the parent passes — the default conversation, the
+	// working ones and the ones opened on this screen (#50): title (issue
+	// threads carry the issue number), running/waiting/idle status, a closed
+	// mark, unread-output badge, merge-state badge.
 	// "New conversation" opens a thread via POST and the parent switches to it.
-	// Rename and close act on the active tab through PATCH; when the server
-	// refuses (running/pending tasks, default or shepherd thread) the reason is
-	// shown under the row. Closed threads reopen from the closed menu.
+	// Rename, close and reopen act on the active tab through PATCH; when the
+	// server refuses (running/pending tasks, default or shepherd thread) the
+	// reason is shown under the row. Closing a closed thread only removes its
+	// tab. Every other conversation is in the conversation list: a searchable
+	// menu read one page at a time, whose rows open as tabs.
 	//
-	// threads: open threads (thread JSON + `unread` from the buffer store).
-	// closedThreads: closed threads.
+	// threads: the tabs (thread JSON + `unread` from the buffer store).
 	// activeId: active thread id.
+	// onOpen(id) shows a conversation picked from the list as a tab.
+	// loadPage({ q, page }) resolves to { items, total, totalPages }: one page
+	// of the project's conversations, most recently active first.
 	// onRename/onClose/onReopen resolve to an error string or null; the row
 	// shows a non-null result itself.
 	// onMergeBadge opens the merge status card for a thread (#22); the parent
 	// also selects that thread so the card describes what was clicked.
 	let {
 		threads = [],
-		closedThreads = [],
 		activeId = null,
 		onChange = () => {},
+		onOpen = () => {},
+		loadPage = async () => ({ items: [], total: 0, totalPages: 1 }),
 		onCreate = () => {},
 		onRename = async () => null,
 		onClose = async () => null,
@@ -33,7 +40,6 @@
 	let editingId = $state(null);
 	let editTitle = $state('');
 	let editEl = $state(null);
-	let showClosed = $state(false);
 	let actionError = $state('');
 	let busy = $state(false);
 	let tabsEl = $state(null);
@@ -103,19 +109,55 @@
 		busy = false;
 	}
 
-	async function reopen(id) {
-		if (busy) return;
+	async function reopenActive() {
+		if (!activeThread || busy) return;
 		busy = true;
-		actionError = (await onReopen(id)) || '';
+		actionError = (await onReopen(activeThread.id)) || '';
 		busy = false;
-		showClosed = false;
+	}
+
+	let showList = $state(false);
+	let listQuery = $state('');
+	let listItems = $state([]);
+	let listTotal = $state(0);
+	let listPage = $state(1);
+	let listTotalPages = $state(1);
+	let listLoading = $state(false);
+	let listSeq = 0;
+	let searchTimer = null;
+
+	async function loadList(page) {
+		const seq = ++listSeq;
+		listLoading = true;
+		const res = await loadPage({ q: listQuery.trim(), page });
+		if (seq !== listSeq) return;
+		listItems = page === 1 ? res.items : [...listItems, ...res.items];
+		listTotal = res.total;
+		listPage = page;
+		listTotalPages = res.totalPages;
+		listLoading = false;
+	}
+
+	function toggleList() {
+		showList = !showList;
+		if (showList) loadList(1);
+	}
+
+	function onListSearch() {
+		clearTimeout(searchTimer);
+		searchTimer = setTimeout(() => loadList(1), 250);
+	}
+
+	function openFromList(id) {
+		showList = false;
+		onOpen(id);
 	}
 </script>
 
 <div class="thread-tabs-bar">
 	<nav class="thread-tabs" role="tablist" aria-label={$t('threads.tabsAria')} bind:this={tabsEl} onkeydown={onKeydown}>
 		{#each threads as th (th.id)}
-			<div class="thread-tab-wrap" class:active={th.id === activeId}>
+			<div class="thread-tab-wrap" class:active={th.id === activeId} class:closed={th.status === 'closed'}>
 				<button
 					id="threadtab-{th.id}"
 					type="button"
@@ -130,6 +172,9 @@
 					<span class="tt-title">{threadLabel(th)}</span>
 					{#if th.kind === 'issue' && th.issue_id}
 						<span class="tt-issue mono num">#{th.issue_id}</span>
+					{/if}
+					{#if th.status === 'closed'}
+						<span class="tt-closed-mark">{$t('threads.status.closed')}</span>
 					{/if}
 				</button>
 				{#if th.merge_state && th.merge_state !== 'none'}
@@ -168,10 +213,18 @@
 
 	<div class="thread-tab-tools">
 		{#if activeThread && editingId == null}
-			<button class="btn btn-xs tool-btn" onclick={startRename} disabled={busy} title={$t('threads.rename')} aria-label={$t('threads.rename')}>
-				<Icon name="edit" size={12} />
-			</button>
-			<button class="btn btn-xs tool-btn" onclick={closeActive} disabled={busy} title={$t('threads.close')} aria-label={$t('threads.close')}>
+			{@const closeLabel = $t(activeThread.status === 'closed' ? 'threads.closeTab' : 'threads.close')}
+			{#if activeThread.status === 'closed'}
+				<button class="btn btn-xs" onclick={reopenActive} disabled={busy}>
+					<Icon name="refresh-cw" size={11} />
+					{$t('threads.reopen')}
+				</button>
+			{:else}
+				<button class="btn btn-xs tool-btn" onclick={startRename} disabled={busy} title={$t('threads.rename')} aria-label={$t('threads.rename')}>
+					<Icon name="edit" size={12} />
+				</button>
+			{/if}
+			<button class="btn btn-xs tool-btn" onclick={closeActive} disabled={busy} title={closeLabel} aria-label={closeLabel}>
 				<Icon name="x" size={12} stroke={2.2} />
 			</button>
 		{/if}
@@ -179,24 +232,44 @@
 			<Icon name="plus" size={12} stroke={2.2} />
 			<span class="tool-label">{$t('threads.newConversation')}</span>
 		</button>
-		{#if closedThreads.length > 0}
-			<button class="btn btn-xs tool-btn" onclick={() => { showClosed = !showClosed; }} aria-expanded={showClosed} title={$t('threads.closedMenu')} aria-label={$t('threads.closedMenu')}>
-				<Icon name="chevron-down" size={12} />
-				<span class="tt-closed-count mono num">{closedThreads.length}</span>
-			</button>
-			{#if showClosed}
-				<div class="tt-closed-menu card">
-					{#each closedThreads as th (th.id)}
-						<div class="tt-closed-row">
+		<button class="btn btn-xs tool-btn" onclick={toggleList} aria-expanded={showList} aria-controls="thread-list-menu" title={$t('threads.listMenu')} aria-label={$t('threads.listMenu')}>
+			<Icon name="menu" size={12} />
+		</button>
+		{#if showList}
+			<div class="tt-list-menu card" id="thread-list-menu">
+				<input
+					class="input tt-list-search"
+					type="search"
+					placeholder={$t('threads.listSearch')}
+					aria-label={$t('threads.listSearch')}
+					bind:value={listQuery}
+					oninput={onListSearch}
+				/>
+				<div class="tt-list-rows">
+					{#each listItems as th (th.id)}
+						<button type="button" class="tt-list-row" onclick={() => openFromList(th.id)} title={threadLabel(th)}>
+							<span class="tt-dot" class:running={!!th.running_task_id} class:pending={!th.running_task_id && th.pending_count > 0} aria-label={$t(statusKey(th))}></span>
 							<span class="tt-title">{threadLabel(th)}</span>
-							<button class="btn btn-xs" onclick={() => reopen(th.id)} disabled={busy}>
-								<Icon name="refresh-cw" size={11} />
-								{$t('threads.reopen')}
-							</button>
-						</div>
+							{#if th.kind === 'issue' && th.issue_id}
+								<span class="tt-issue mono num">#{th.issue_id}</span>
+							{/if}
+							{#if th.status === 'closed'}
+								<span class="tt-closed-mark">{$t('threads.status.closed')}</span>
+							{/if}
+							<span class="tt-list-time mono num">{th.last_activity.slice(0, 16)}</span>
+						</button>
 					{/each}
+					{#if !listLoading && listItems.length === 0}
+						<p class="tt-list-note text-muted">{$t('threads.listEmpty')}</p>
+					{/if}
 				</div>
-			{/if}
+				<div class="tt-list-foot">
+					<span class="text-muted mono num">{listItems.length} / {listTotal}</span>
+					{#if listPage < listTotalPages}
+						<button class="btn btn-xs" onclick={() => loadList(listPage + 1)} disabled={listLoading}>{$t('threads.listMore')}</button>
+					{/if}
+				</div>
+			</div>
 		{/if}
 	</div>
 </div>
@@ -369,19 +442,24 @@
 		padding: 5px 7px;
 	}
 
-	.tt-closed-count {
+	.tt-closed-mark {
 		font-size: var(--fs-2xs);
+		color: var(--text-tertiary);
+		flex-shrink: 0;
 	}
 
-	.tt-closed-menu {
+	.thread-tab-wrap.closed .tt-title {
+		color: var(--text-tertiary);
+	}
+
+	.tt-list-menu {
 		position: absolute;
 		right: 0;
 		top: 100%;
 		z-index: 30;
 		margin-top: 4px;
 		padding: 8px;
-		min-width: 220px;
-		max-width: 320px;
+		width: min(420px, 100%);
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
@@ -389,12 +467,65 @@
 		box-shadow: var(--px-ring), var(--px-bevel), var(--shadow-2);
 	}
 
-	.tt-closed-row {
+	.tt-list-search {
+		height: 28px;
+		font-size: var(--fs-xs);
+		padding: 2px 8px;
+	}
+
+	.tt-list-rows {
+		display: flex;
+		flex-direction: column;
+		max-height: min(360px, 50vh);
+		overflow-y: auto;
+	}
+
+	.tt-list-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 5px 6px;
+		border: none;
+		background: none;
+		color: var(--text-secondary);
+		font-size: var(--fs-xs);
+		text-align: left;
+		white-space: nowrap;
+		min-width: 0;
+		cursor: pointer;
+		border-radius: 0;
+	}
+
+	.tt-list-row:hover,
+	.tt-list-row:focus-visible {
+		background: var(--bg-1);
+		color: var(--text-primary);
+	}
+
+	.tt-list-row .tt-title {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.tt-list-time {
+		font-size: var(--fs-2xs);
+		color: var(--text-tertiary);
+		flex-shrink: 0;
+	}
+
+	.tt-list-note {
+		font-size: var(--fs-xs);
+		padding: 6px;
+		margin: 0;
+	}
+
+	.tt-list-foot {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
-		font-size: var(--fs-xs);
+		font-size: var(--fs-2xs);
+		min-height: 24px;
 	}
 
 	.thread-tab-error {

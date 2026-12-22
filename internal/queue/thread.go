@@ -2,8 +2,12 @@ package queue
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/agurrrrr/shepherd/ent"
@@ -401,58 +405,170 @@ type ThreadSummary struct {
 	PendingCount  int
 }
 
-// ListThreads returns the project's threads, oldest first, with what each is
-// doing: the running task and its sheep, the pending task count, and the time
-// of the latest activity (the newest task's last timestamp, or the thread's
-// creation when it has no task yet).
+// ListThreads returns every thread of the project, oldest first, with what
+// each is doing: the running task and its sheep, the pending task count, and
+// the time of the latest activity (the newest task's last timestamp, or the
+// thread's creation when it has no task yet).
+//
+// The three listings answer three callers:
+//
+//	// Worktree cleanup, the CLI, the Task History filter: everything.
+//	all, err := queue.ListThreads(ctx, client, projectID)
+//
+//	// The tab row the project screen opens with, plus the threads the
+//	// user asked for (a ?thread= link, a pick from the conversation list).
+//	tabs, err := queue.ListActiveThreads(ctx, client, projectID, []int{57})
+//
+//	// One page of the conversation list, most recently active first.
+//	page, total, err := queue.ListThreadPage(ctx, client, projectID,
+//		queue.ThreadPage{Query: "login", Limit: 30})
 func ListThreads(ctx context.Context, client *ent.Client, projectID int) ([]ThreadSummary, error) {
-	threads, err := client.Thread.Query().
-		Where(thread.HasProjectWith(project.ID(projectID))).
-		WithIssue(func(q *ent.IssueQuery) { q.Select(entIssue.FieldID) }).
-		WithSchedule(func(q *ent.ScheduleQuery) { q.Select(schedule.FieldID) }).
-		Order(ent.Asc(thread.FieldID)).
-		All(ctx)
+	threads, err := withOwners(projectThreads(client, projectID)).Order(ent.Asc(thread.FieldID)).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list threads: %w", err)
 	}
-	inProject := task.HasThreadWith(thread.HasProjectWith(project.ID(projectID)))
+	activity, err := lastActivity(ctx, client, projectThreadIDs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	active, err := activeTasks(ctx, client, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return summarize(threads, activity, active), nil
+}
 
-	var newest []struct {
-		Thread int `json:"thread_tasks"`
-		Max    int `json:"max"`
+// ListActiveThreads returns the threads that are tabs without the user asking
+// for them, oldest first: the default thread, threads with a running or
+// pending task, and threads whose merge waits for the user (merge state
+// pending or conflict). Threads named in include join the list whatever their
+// state; ids outside the project are ignored.
+func ListActiveThreads(ctx context.Context, client *ent.Client, projectID int, include []int) ([]ThreadSummary, error) {
+	active, err := activeTasks(ctx, client, projectID)
+	if err != nil {
+		return nil, err
 	}
-	if err := client.Task.Query().
-		Where(inProject).
-		GroupBy(task.ThreadColumn).
-		Aggregate(ent.Max(task.FieldID)).
-		Scan(ctx, &newest); err != nil {
-		return nil, fmt.Errorf("failed to read latest thread tasks: %w", err)
+	ids := append([]int{}, include...)
+	for _, t := range active {
+		ids = append(ids, t.Edges.Thread.ID)
 	}
-	newestIDs := make([]int, 0, len(newest))
-	for _, n := range newest {
-		newestIDs = append(newestIDs, n.Max)
-	}
-	latest, err := client.Task.Query().
-		Where(task.IDIn(newestIDs...)).
-		Select(task.FieldCreatedAt, task.FieldStartedAt, task.FieldCompletedAt).
-		WithThread(func(q *ent.ThreadQuery) { q.Select(thread.FieldID) }).
+	threads, err := withOwners(projectThreads(client, projectID)).
+		Where(thread.Or(
+			thread.KindEQ(thread.KindDefault),
+			thread.MergeStateIn(thread.MergeStatePending, thread.MergeStateConflict),
+			thread.IDIn(ids...),
+		)).
+		Order(ent.Asc(thread.FieldID)).
 		All(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read latest thread tasks: %w", err)
+		return nil, fmt.Errorf("failed to list active threads: %w", err)
 	}
-	lastActivity := make(map[int]time.Time, len(latest))
-	for _, t := range latest {
-		last := t.CreatedAt
-		for _, ts := range []time.Time{t.StartedAt, t.CompletedAt} {
-			if ts.After(last) {
-				last = ts
-			}
-		}
-		lastActivity[t.Edges.Thread.ID] = last
+	activity, err := lastActivityOf(ctx, client, threads)
+	if err != nil {
+		return nil, err
 	}
+	return summarize(threads, activity, active), nil
+}
 
+// ThreadPage selects one page of a project's conversation list.
+type ThreadPage struct {
+	Query  string // keeps threads whose title contains it, or whose issue has this number
+	Limit  int
+	Offset int
+}
+
+// ListThreadPage returns one page of the project's threads, most recently
+// active first, and the number of threads the query matches.
+func ListThreadPage(ctx context.Context, client *ent.Client, projectID int, page ThreadPage) ([]ThreadSummary, int, error) {
+	matching := projectThreads(client, projectID)
+	if q := strings.TrimSpace(page.Query); q != "" {
+		match := thread.TitleContainsFold(q)
+		if n, err := strconv.Atoi(strings.TrimPrefix(q, "#")); err == nil {
+			match = thread.Or(match, thread.HasIssueWith(entIssue.ID(n)))
+		}
+		matching = matching.Where(match)
+	}
+	candidates, err := matching.Select(thread.FieldID, thread.FieldCreatedAt).All(ctx)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to list threads: %w", err)
+	}
+	activity, err := lastActivity(ctx, client, projectThreadIDs, projectID)
+	if err != nil {
+		return nil, 0, err
+	}
+	lastOf := func(th *ent.Thread) time.Time {
+		if last, ok := activity[th.ID]; ok {
+			return last
+		}
+		return th.CreatedAt
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := lastOf(candidates[i]), lastOf(candidates[j])
+		if !a.Equal(b) {
+			return a.After(b)
+		}
+		return candidates[i].ID > candidates[j].ID
+	})
+	total := len(candidates)
+	candidates = candidates[min(page.Offset, total):min(page.Offset+page.Limit, total)]
+	ids := make([]int, len(candidates))
+	position := make(map[int]int, len(candidates))
+	for i, th := range candidates {
+		ids[i] = th.ID
+		position[th.ID] = i
+	}
+	threads, err := withOwners(client.Thread.Query().Where(thread.IDIn(ids...))).All(ctx)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to list threads: %w", err)
+	}
+	sort.Slice(threads, func(i, j int) bool { return position[threads[i].ID] < position[threads[j].ID] })
+	active, err := activeTasks(ctx, client, projectID)
+	if err != nil {
+		return nil, 0, err
+	}
+	return summarize(threads, activity, active), total, nil
+}
+
+// GetThreadSummary returns one project thread with what it is doing; its
+// project edge is loaded. A missing thread, or one without a project (the
+// shepherd's), is an ent.NotFoundError.
+func GetThreadSummary(ctx context.Context, client *ent.Client, threadID int) (ThreadSummary, error) {
+	th, err := withOwners(client.Thread.Query().Where(thread.ID(threadID), thread.HasProject())).
+		WithProject().
+		Only(ctx)
+	if err != nil {
+		return ThreadSummary{}, err
+	}
+	threads := []*ent.Thread{th}
+	activity, err := lastActivityOf(ctx, client, threads)
+	if err != nil {
+		return ThreadSummary{}, err
+	}
+	active, err := activeTasks(ctx, client, th.Edges.Project.ID)
+	if err != nil {
+		return ThreadSummary{}, err
+	}
+	return summarize(threads, activity, active)[0], nil
+}
+
+func projectThreads(client *ent.Client, projectID int) *ent.ThreadQuery {
+	return client.Thread.Query().Where(thread.HasProjectWith(project.ID(projectID)))
+}
+
+func withOwners(q *ent.ThreadQuery) *ent.ThreadQuery {
+	return q.
+		WithIssue(func(q *ent.IssueQuery) { q.Select(entIssue.FieldID) }).
+		WithSchedule(func(q *ent.ScheduleQuery) { q.Select(schedule.FieldID) })
+}
+
+// activeTasks returns the project's pending and running tasks with their
+// thread and sheep.
+func activeTasks(ctx context.Context, client *ent.Client, projectID int) ([]*ent.Task, error) {
 	active, err := client.Task.Query().
-		Where(inProject, task.StatusIn(task.StatusPending, task.StatusRunning)).
+		Where(
+			task.HasThreadWith(thread.HasProjectWith(project.ID(projectID))),
+			task.StatusIn(task.StatusPending, task.StatusRunning),
+		).
 		Select(task.FieldStatus).
 		WithThread(func(q *ent.ThreadQuery) { q.Select(thread.FieldID) }).
 		WithSheep(func(q *ent.SheepQuery) { q.Select(sheep.FieldName) }).
@@ -460,7 +576,65 @@ func ListThreads(ctx context.Context, client *ent.Client, projectID int) ([]Thre
 	if err != nil {
 		return nil, fmt.Errorf("failed to read active thread tasks: %w", err)
 	}
+	return active, nil
+}
 
+// projectThreadIDs is the lastActivity thread set "every thread of project ?".
+const projectThreadIDs = "SELECT id FROM threads WHERE project_threads = ?"
+
+// lastActivityOf is lastActivity for exactly the given threads.
+func lastActivityOf(ctx context.Context, client *ent.Client, threads []*ent.Thread) (map[int]time.Time, error) {
+	if len(threads) == 0 {
+		return nil, nil
+	}
+	ids := make([]any, len(threads))
+	for i, th := range threads {
+		ids[i] = th.ID
+	}
+	return lastActivity(ctx, client, strings.Repeat(", ?", len(ids))[2:], ids...)
+}
+
+// lastActivity returns, per thread that has tasks, the last timestamp of its
+// newest task. threadIDs is the SQL thread set to cover: a placeholder list
+// or projectThreadIDs.
+//
+// The task times are stored after tasks.output, so reading them from the
+// table walks the overflow pages of the whole output log. INDEXED BY keeps
+// the read inside the covering index task_dashboard (ent/schema/task.go);
+// SQLite picks task_by_thread and the table when left to choose. With a
+// lone MAX(), SQLite takes the bare columns from the row that holds it.
+func lastActivity(ctx context.Context, client *ent.Client, threadIDs string, args ...any) (map[int]time.Time, error) {
+	rows, err := client.QueryContext(ctx, `
+		SELECT thread_tasks, MAX(id), created_at, started_at, completed_at
+		  FROM tasks INDEXED BY task_dashboard
+		 WHERE thread_tasks IN (`+threadIDs+`)
+		 GROUP BY thread_tasks`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read latest thread tasks: %w", err)
+	}
+	defer rows.Close()
+	out := map[int]time.Time{}
+	for rows.Next() {
+		var threadID, taskID int
+		var created time.Time
+		var started, completed sql.NullTime
+		if err := rows.Scan(&threadID, &taskID, &created, &started, &completed); err != nil {
+			return nil, fmt.Errorf("failed to read latest thread tasks: %w", err)
+		}
+		last := created
+		for _, ts := range []sql.NullTime{started, completed} {
+			if ts.Valid && ts.Time.After(last) {
+				last = ts.Time
+			}
+		}
+		out[threadID] = last
+	}
+	return out, rows.Err()
+}
+
+// summarize joins the threads, in the given order, with their last activity
+// and the project's active (pending and running) tasks.
+func summarize(threads []*ent.Thread, activity map[int]time.Time, active []*ent.Task) []ThreadSummary {
 	out := make([]ThreadSummary, len(threads))
 	index := make(map[int]int, len(threads))
 	for i, th := range threads {
@@ -472,12 +646,16 @@ func ListThreads(ctx context.Context, client *ent.Client, projectID int) ([]Thre
 		if th.Edges.Schedule != nil {
 			out[i].ScheduleID = th.Edges.Schedule.ID
 		}
-		if last, ok := lastActivity[th.ID]; ok {
+		if last, ok := activity[th.ID]; ok {
 			out[i].LastActivity = last
 		}
 	}
 	for _, t := range active {
-		row := &out[index[t.Edges.Thread.ID]]
+		i, listed := index[t.Edges.Thread.ID]
+		if !listed {
+			continue
+		}
+		row := &out[i]
 		if t.Status == task.StatusPending {
 			row.PendingCount++
 			continue
@@ -487,5 +665,5 @@ func ListThreads(ctx context.Context, client *ent.Client, projectID int) ([]Thre
 			row.RunningSheep = t.Edges.Sheep.Name
 		}
 	}
-	return out, nil
+	return out
 }

@@ -47,23 +47,87 @@ func threadJSON(projectName string, t queue.ThreadSummary) map[string]interface{
 	return out
 }
 
-// GET /api/projects/:name/threads
+// maxThreadPage caps the conversation list page size.
+const maxThreadPage = 100
+
+// GET /api/projects/:name/threads — the project's conversations, in one of
+// three shapes:
+//
+//	GET /api/projects/shepherd/threads
+//	    every thread, oldest first (CLI and scripts, the Task History filter)
+//	GET /api/projects/shepherd/threads?view=active&include=57,90
+//	    the tab row: the default thread, threads with a running or pending
+//	    task, threads whose merge is pending or in conflict, and the threads
+//	    named in include (a ?thread= link, picks from the conversation list)
+//	GET /api/projects/shepherd/threads?limit=30&page=2&q=login
+//	    one page of every thread, most recently active first; q keeps titles
+//	    containing it and the thread of that issue number. The response adds
+//	    total, page, limit and total_pages next to data.
 func (s *Server) handleListThreads(c *fiber.Ctx) error {
 	ctx := context.Background()
 	name := paramDecoded(c, "name")
-	p, err := db.ReadClient().Project.Query().Where(entProject.Name(name)).Only(ctx)
+	client := db.ReadClient()
+	p, err := client.Project.Query().Where(entProject.Name(name)).Only(ctx)
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
-	threads, err := queue.ListThreads(ctx, db.ReadClient(), p.ID)
-	if err != nil {
-		return fail(c, fiber.StatusInternalServerError, err.Error())
+	render := func(threads []queue.ThreadSummary) []map[string]interface{} {
+		items := make([]map[string]interface{}, 0, len(threads))
+		for _, t := range threads {
+			items = append(items, threadJSON(p.Name, t))
+		}
+		return items
 	}
-	items := make([]map[string]interface{}, 0, len(threads))
-	for _, t := range threads {
-		items = append(items, threadJSON(p.Name, t))
+
+	switch view := c.Query("view"); {
+	case view == "active":
+		var include []int
+		for _, raw := range strings.Split(c.Query("include"), ",") {
+			if raw == "" {
+				continue
+			}
+			id, err := strconv.Atoi(raw)
+			if err != nil {
+				return fail(c, fiber.StatusBadRequest, "include must be a comma-separated list of thread IDs")
+			}
+			include = append(include, id)
+		}
+		if len(include) > maxThreadPage {
+			return fail(c, fiber.StatusBadRequest, "include takes at most "+strconv.Itoa(maxThreadPage)+" thread IDs")
+		}
+		threads, err := queue.ListActiveThreads(ctx, client, p.ID, include)
+		if err != nil {
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
+		return success(c, render(threads))
+	case view != "":
+		return fail(c, fiber.StatusBadRequest, "view must be active")
+	case c.Query("limit") != "":
+		limit := min(max(c.QueryInt("limit"), 1), maxThreadPage)
+		page := max(c.QueryInt("page", 1), 1)
+		threads, total, err := queue.ListThreadPage(ctx, client, p.ID, queue.ThreadPage{
+			Query:  c.Query("q"),
+			Limit:  limit,
+			Offset: (page - 1) * limit,
+		})
+		if err != nil {
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
+		return c.JSON(fiber.Map{
+			"success":     true,
+			"data":        render(threads),
+			"total":       total,
+			"page":        page,
+			"limit":       limit,
+			"total_pages": (total + limit - 1) / limit,
+		})
+	default:
+		threads, err := queue.ListThreads(ctx, client, p.ID)
+		if err != nil {
+			return fail(c, fiber.StatusInternalServerError, err.Error())
+		}
+		return success(c, render(threads))
 	}
-	return success(c, items)
 }
 
 // POST /api/projects/:name/threads — open a new conversation. Body (optional):
@@ -313,19 +377,9 @@ func (s *Server) respondThread(c *fiber.Ctx, id int) error {
 }
 
 func (s *Server) threadData(ctx context.Context, id int) (map[string]interface{}, error) {
-	client := db.Client()
-	p, err := client.Thread.Query().Where(entThread.ID(id)).QueryProject().Only(ctx)
+	t, err := queue.GetThreadSummary(ctx, db.Client(), id)
 	if err != nil {
 		return nil, err
 	}
-	threads, err := queue.ListThreads(ctx, client, p.ID)
-	if err != nil {
-		return nil, err
-	}
-	for _, t := range threads {
-		if t.Thread.ID == id {
-			return threadJSON(p.Name, t), nil
-		}
-	}
-	return nil, &ent.NotFoundError{}
+	return threadJSON(t.Thread.Edges.Project.Name, t), nil
 }
