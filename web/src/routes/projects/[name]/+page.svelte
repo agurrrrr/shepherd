@@ -49,16 +49,26 @@
 	];
 
 	// Conversations (#21): one tab, one output buffer, one running task per
-	// thread. `threads` is the authoritative list from
-	// GET /api/projects/:name/threads; `buffers` holds the per-thread live
-	// output managed by threadBuffers.js (re-assigned after mutations because
-	// it is $state.raw).
+	// thread. The tab row (#50) opens with the default conversation and the
+	// ones working now (a running or pending task, a merge waiting for the
+	// user). A conversation that starts working joins it and stays until it
+	// closes or the screen reloads. `threads` is that list, from
+	// GET /api/projects/:name/threads?view=active&include=<ids to keep>; every
+	// other conversation is reached through the conversation list. `buffers`
+	// holds the per-thread live output managed by threadBuffers.js
+	// (re-assigned after mutations because it is $state.raw).
 	let threads = $state([]);
 	let buffers = $state.raw(newThreadBuffers());
 	let activeThreadId = $state(null);
-	// Thread id requested via ?thread= that has not been applied yet (the list
-	// was not loaded when the URL was read).
-	let requestedThreadId = $state(null);
+	// Conversations the user opened on this screen: the ?thread= link, picks
+	// from the conversation list, new conversations and every selected tab.
+	// Their tabs stay even when the conversation is closed.
+	let openedThreadIds = new Set();
+	// Idle tabs kept across list refreshes; the oldest go first.
+	const MAX_KEPT_TABS = 50;
+	// Every conversation of the project, for the Task History filter and
+	// thread column. Loaded while that tab is open.
+	let historyThreads = $state([]);
 
 	let activeThread = $derived(threads.find((t) => t.id === activeThreadId) || null);
 	// Header pill and Stop/Inject buttons follow the active conversation (#11:
@@ -83,9 +93,7 @@
 	let anyRunningTask = $derived(threads.some((t) => t.running_task_id));
 
 	let threadTabs = $derived(threads
-		.filter((t) => t.status === 'open')
 		.map((t) => ({ ...t, unread: threadEntry(buffers, t.id)?.unread || 0 })));
-	let closedThreadList = $derived(threads.filter((t) => t.status === 'closed'));
 	let activeLines = $derived(threadEntry(buffers, activeThreadId)?.lines || []);
 
 	// Merge status card (#22): opened by clicking a tab's merge badge. It
@@ -289,8 +297,9 @@
 		loading = true;
 		threads = [];
 		buffers = newThreadBuffers();
-		activeThreadId = null;
-		requestedThreadId = initialThread;
+		activeThreadId = initialThread;
+		openedThreadIds = new Set(initialThread ? [initialThread] : []);
+		historyThreads = [];
 		sheepList = [];
 		tasks = [];
 		tasksLoaded = false;
@@ -391,22 +400,27 @@
 
 		// SSE: conversation created or changed — including from other browser
 		// windows. The list refetch keeps tabs, titles and merge badges fresh.
-		unsubs.push(onSSE('thread_created', (data) => {
-			if (data.project_name === projectName) loadThreads();
-		}));
-		unsubs.push(onSSE('thread_updated', (data) => {
-			if (data.project_name === projectName) loadThreads();
-		}));
+		const onThreadEvent = (data) => {
+			if (data.project_name !== projectName) return;
+			loadThreads();
+			if (activeTab === 'history') loadHistoryThreads();
+		};
+		unsubs.push(onSSE('thread_created', onThreadEvent));
+		unsubs.push(onSSE('thread_updated', onThreadEvent));
 	});
 
 	onDestroy(() => unsubs.forEach(fn => fn()));
 
+	// Loading ends when the project and the tab row are known. Reading the
+	// conversations' output continues after that (#50).
 	async function loadProject() {
-		const [res, configRes, modelRes, sheepRes] = await Promise.all([
+		refillRunningPending = true;
+		const [res, configRes, modelRes, sheepRes, threadsListed] = await Promise.all([
 			apiGet(`/api/projects/${encodeURIComponent(projectName)}`),
 			apiGet('/api/config'),
 			apiGet('/api/config/model-options'),
-			apiGet('/api/sheep')
+			apiGet('/api/sheep'),
+			loadThreadList()
 		]);
 		if (configRes?.data) {
 			opencodeThinkingDefault = !!configRes.data.opencode_thinking_default;
@@ -434,10 +448,9 @@
 		if (res?.data) {
 			project = res.data;
 			migrateBrowserModelChoice();
-
-			await loadThreads({ refillRunning: true });
 		}
 		loading = false;
+		if (threadsListed) loadThreadOutputs();
 	}
 
 	// The thread list is the authority on each conversation's running task and
@@ -447,30 +460,51 @@
 	// re-read from GET /api/tasks/:id so a reload or reconnect refills the
 	// live buffer.
 	async function loadThreads({ refillRunning = false } = {}) {
-		if (!projectName) return;
-		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/threads`);
-		if (!res?.data) return;
-		threads = res.data;
+		refillRunningPending ||= refillRunning;
+		if (await loadThreadList()) await loadThreadOutputs();
+	}
 
-		if (requestedThreadId && threads.some((t) => t.id === requestedThreadId && t.status === 'open')) {
-			activeThreadId = requestedThreadId;
-		}
-		requestedThreadId = null;
-		if (!activeThreadId || !threads.some((t) => t.id === activeThreadId && t.status === 'open')) {
-			const fallback = threads.find((t) => t.status === 'open' && t.kind === 'default')
-				|| threads.find((t) => t.status === 'open');
+	// Requests overlap (SSE bursts, a pick from the list during a refresh), and
+	// only the newest one carries the current opened ids, so an older answer
+	// is dropped. A refill it was asked for stays pending for the newest.
+	let threadListSeq = 0;
+	let refillRunningPending = false;
+
+	// Resolves to true when this call's answer became the tab row.
+	async function loadThreadList() {
+		if (!projectName) return false;
+		const seq = ++threadListSeq;
+		const shown = threads.map((t) => t.id).filter((id) => !openedThreadIds.has(id));
+		const include = [...shown, ...openedThreadIds].slice(-MAX_KEPT_TABS);
+		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/threads?view=active&include=${include.join(',')}`);
+		if (seq !== threadListSeq || !res?.data) return false;
+		threads = res.data.filter((t) => t.status === 'open' || openedThreadIds.has(t.id)
+			|| t.merge_state === 'pending' || t.merge_state === 'conflict');
+		openedThreadIds = new Set([...openedThreadIds].filter((id) => threads.some((t) => t.id === id)));
+		if (!threads.some((t) => t.id === activeThreadId)) {
+			const fallback = threads.find((t) => t.kind === 'default') || threads[0];
 			activeThreadId = fallback ? fallback.id : null;
 		}
 		markThreadRead(buffers, activeThreadId);
 		buffers = { ...buffers };
 		syncUrl();
+		return true;
+	}
 
+	async function loadThreadOutputs() {
+		const refillRunning = refillRunningPending;
+		refillRunningPending = false;
 		if (refillRunning) {
 			for (const t of threads) {
 				if (t.running_task_id) await refillThreadOutput(t.id, t.running_task_id);
 			}
 		}
 		await ensureThreadOutput(activeThreadId);
+	}
+
+	async function loadHistoryThreads() {
+		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/threads`);
+		if (res?.data) historyThreads = res.data;
 	}
 
 	// Fill a conversation's buffer when it has none: the running task's stored
@@ -591,8 +625,9 @@
 
 	function switchTab(tab) {
 		activeTab = tab;
-		if (tab === 'history' && !tasksLoaded) {
-			loadTasks();
+		if (tab === 'history') {
+			if (!tasksLoaded) loadTasks();
+			loadHistoryThreads();
 		}
 		// Files tab: FileBrowser component manages its own state
 		if (tab === 'git' && !gitLoaded) {
@@ -641,9 +676,7 @@
 			const tab = params.get('tab') || 'output';
 			if (VALID_TABS.includes(tab) && tab !== activeTab) switchTab(tab);
 			const thread = Number(params.get('thread')) || null;
-			if (thread && thread !== activeThreadId && threads.some((t) => t.id === thread && t.status === 'open')) {
-				selectThread(thread);
-			}
+			if (thread && thread !== activeThreadId) openThread(thread);
 		});
 	});
 
@@ -651,11 +684,31 @@
 	// ThreadTabs shows it under the tab row.
 	async function selectThread(id) {
 		if (activeThreadId === id) return;
+		openedThreadIds.add(id);
 		activeThreadId = id;
 		markThreadRead(buffers, id);
 		buffers = { ...buffers };
 		syncUrl();
 		await ensureThreadOutput(id);
+	}
+
+	// Show a conversation as a tab and switch to it, whether or not it is in
+	// the tab row yet: a pick from the conversation list, a ?thread= link, a
+	// new conversation. An id the project does not have falls back to the
+	// default conversation when the list answers.
+	async function openThread(id) {
+		if (threads.some((t) => t.id === id)) return selectThread(id);
+		openedThreadIds.add(id);
+		activeThreadId = id;
+		await loadThreads();
+	}
+
+	// One page of the project's conversations, most recently active first.
+	async function loadThreadPage({ q, page }) {
+		const params = new URLSearchParams({ limit: '30', page: String(page) });
+		if (q) params.set('q', q);
+		const res = await apiGet(`/api/projects/${encodeURIComponent(projectName)}/threads?${params}`);
+		return { items: res?.data || [], total: res?.total || 0, totalPages: res?.total_pages || 1 };
 	}
 
 	async function loadWaitingTasks(threadId, count) {
@@ -666,8 +719,7 @@
 	async function createThread() {
 		const res = await apiPost(`/api/projects/${encodeURIComponent(projectName)}/threads`, {});
 		if (!res?.success || !res.data) return res?.message || 'Failed to create conversation';
-		await loadThreads();
-		await selectThread(res.data.id);
+		await openThread(res.data.id);
 		return null;
 	}
 
@@ -678,9 +730,14 @@
 		return null;
 	}
 
+	// Closes the conversation and takes its tab away. A conversation that is
+	// already closed only loses its tab.
 	async function closeThread(id) {
-		const res = await apiPatch(`/api/threads/${id}`, { status: 'closed' });
-		if (!res?.success) return res?.message || 'Failed to close conversation';
+		if (threads.find((t) => t.id === id)?.status !== 'closed') {
+			const res = await apiPatch(`/api/threads/${id}`, { status: 'closed' });
+			if (!res?.success) return res?.message || 'Failed to close conversation';
+		}
+		openedThreadIds.delete(id);
 		await loadThreads();
 		return null;
 	}
@@ -689,7 +746,6 @@
 		const res = await apiPatch(`/api/threads/${id}`, { status: 'open' });
 		if (!res?.success) return res?.message || 'Failed to reopen conversation';
 		await loadThreads();
-		await selectThread(id);
 		return null;
 	}
 
@@ -724,7 +780,7 @@
 	}
 
 	function threadTitle(threadId) {
-		const th = threads.find((x) => x.id === threadId);
+		const th = historyThreads.find((x) => x.id === threadId);
 		if (!th) return threadId ? `#${threadId}` : '';
 		return threadLabelText(th);
 	}
@@ -1040,9 +1096,10 @@
 			{#if activeTab === 'output'}
 				<ThreadTabs
 					threads={threadTabs}
-					closedThreads={closedThreadList}
 					activeId={activeThreadId}
 					onChange={selectThread}
+					onOpen={openThread}
+					loadPage={loadThreadPage}
 					onCreate={createThread}
 					onRename={renameThread}
 					onClose={closeThread}
@@ -1096,7 +1153,7 @@
 							aria-label={$t('history.threadFilter')}
 						>
 							<option value="">{$t('history.allThreads')}</option>
-							{#each threads as th (th.id)}
+							{#each historyThreads as th (th.id)}
 								<option value={th.id}>{threadLabelText(th)}{th.status === 'closed' ? ` · ${$t('threads.status.closed')}` : ''}</option>
 							{/each}
 						</select>
