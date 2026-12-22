@@ -1141,19 +1141,23 @@ type runningLoad struct {
 	threads map[int]bool
 }
 
-// busy reports whether t has to wait: its project already runs as many tasks
-// as its parallelism allows, or its thread already runs a task.
-func (l runningLoad) busy(t *ent.Task) bool {
+// blocked reports why t has to wait: its thread already runs a task, or its
+// project already runs as many tasks as its parallelism allows. ok is false
+// when neither holds t back.
+func (l runningLoad) blocked(t *ent.Task) (w Wait, ok bool) {
+	if t.Edges.Thread != nil && l.threads[t.Edges.Thread.ID] {
+		return Wait{Reason: WaitThreadBusy}, true
+	}
 	if pr := t.Edges.Project; pr != nil {
 		limit := l.parallelism[pr.ID]
 		if limit < 1 {
 			limit = 1
 		}
 		if l.projectCount[pr.ID] >= limit {
-			return true
+			return Wait{Reason: WaitProjectParallelism, Limit: limit}, true
 		}
 	}
-	return t.Edges.Thread != nil && l.threads[t.Edges.Thread.ID]
+	return Wait{}, false
 }
 
 // occupy marks a running task of t against its project and thread.

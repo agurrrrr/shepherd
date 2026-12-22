@@ -66,6 +66,19 @@
 	let runningSheepName = $derived(activeThread?.running_sheep || '');
 	let runningTaskId = $derived(activeThread?.running_task_id || null);
 	let hasRunningTask = $derived(!!activeThread?.running_task_id);
+	// #51: a conversation whose task is queued shows that it waits and why
+	// (the dispatcher's reason from the thread list), not an empty pane.
+	let waitingThread = $derived(activeThread && !activeThread.running_task_id && activeThread.pending_count > 0 ? activeThread : null);
+	let waitingTasks = $state([]);
+	$effect(() => {
+		const id = waitingThread?.id;
+		const count = waitingThread?.pending_count;
+		if (!id) {
+			waitingTasks = [];
+			return;
+		}
+		untrack(() => loadWaitingTasks(id, count));
+	});
 	// The Live Output tab dot: any conversation of the project is working.
 	let anyRunningTask = $derived(threads.some((t) => t.running_task_id));
 
@@ -645,6 +658,11 @@
 		await ensureThreadOutput(id);
 	}
 
+	async function loadWaitingTasks(threadId, count) {
+		const res = await apiGet(`/api/tasks?project=${encodeURIComponent(projectName)}&thread=${threadId}&status=pending&sort=asc&limit=${Math.min(count, 5)}`);
+		if (waitingThread?.id === threadId) waitingTasks = res?.data || [];
+	}
+
 	async function createThread() {
 		const res = await apiPost(`/api/projects/${encodeURIComponent(projectName)}/threads`, {});
 		if (!res?.success || !res.data) return res?.message || 'Failed to create conversation';
@@ -1037,6 +1055,23 @@
 						onAction={(kind) => runThreadMergeAction(mergePanelThread.id, kind)}
 						onClose={() => { mergePanelId = null; }}
 					/>
+				{/if}
+				{#if waitingThread}
+					<div class="wait-banner" role="status">
+						<Icon name="hourglass" size={14} />
+						<strong>{$t('threads.wait.title', { count: waitingThread.pending_count })}</strong>
+						<span class="wait-reason">{$t(`threads.wait.reason.${waitingThread.wait?.reason || 'unknown'}`, { limit: waitingThread.wait?.limit, detail: waitingThread.wait?.detail })}</span>
+						{#if waitingThread.wait?.reason === 'project_parallelism' && project.parallel_supported}
+							<button class="btn btn-xs" onclick={() => switchTab('settings')}>{$t('threads.wait.raiseParallelism')}</button>
+						{/if}
+						{#if waitingTasks.length > 0}
+							<ul class="wait-tasks">
+								{#each waitingTasks as wt (wt.id)}
+									<li><span class="mono num">#{wt.id}</span> {wt.prompt}</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
 				{/if}
 				<div class="output-fill" role="tabpanel" id="thread-panel" aria-labelledby={activeThreadId ? `threadtab-${activeThreadId}` : undefined}>
 					<ThreadPane lines={activeLines} magi={effectiveProvider === 'magi'} />
@@ -1923,6 +1958,37 @@
 		box-shadow: inset 0 0 0 2px var(--warning);
 		color: var(--warning);
 		font-size: var(--fs-xs);
+	}
+
+	.wait-banner {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		margin-bottom: 8px;
+		padding: 8px 12px;
+		background: var(--warning-soft);
+		box-shadow: inset 0 0 0 2px var(--warning);
+		color: var(--warning);
+		font-size: var(--fs-xs);
+	}
+
+	.wait-reason {
+		color: var(--text-secondary);
+	}
+
+	.wait-tasks {
+		flex-basis: 100%;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		color: var(--text-secondary);
+	}
+
+	.wait-tasks li {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 	}
 
 	.no-sheep-banner a {

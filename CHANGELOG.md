@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed
+- A task sent to a conversation that has to wait (for example a new conversation while another runs in a project with parallelism 1, the default after upgrading) vanished from that tab: the prompt cleared and the pane showed only "No output yet" until the task started. The tab now shows "Waiting — N queued", the queued prompts and why they wait — the project's parallelism (with a link to the setting), every sheep of the provider busy, the pinned sheep busy, `max_concurrent_tasks`, a `concurrency_limits` group, or a merge conflict. The dispatcher records the reason per conversation each tick; `GET /api/projects/:name/threads` and the thread endpoints return it as `wait` (`task_id`, `reason`, `limit`, `detail`, or `null`), and a changed reason sends `thread_updated` (#51)
 - An event stream (`/api/events`) that the browser closed while no events were flowing stayed open in the daemon, keeping two goroutines, its socket and its subscriber channel until the next broadcast. The stream now writes a `: ping` comment every 15 seconds, so a closed stream ends within about 30 seconds. EventSource clients ignore comment lines (#48)
 
 ## [0.5.1] - 2026-12-22

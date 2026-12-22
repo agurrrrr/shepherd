@@ -18,7 +18,8 @@ import (
 
 const threadTimeLayout = "2006-01-02 15:04:05"
 
-// threadJSON renders one thread with what it is doing now.
+// threadJSON renders one thread with what it is doing now. wait is why its
+// next pending task waits (queue.Wait), or null.
 func threadJSON(projectName string, t queue.ThreadSummary) map[string]interface{} {
 	th := t.Thread
 	out := map[string]interface{}{
@@ -43,6 +44,16 @@ func threadJSON(projectName string, t queue.ThreadSummary) map[string]interface{
 	}
 	if th.ClosedAt != nil {
 		out["closed_at"] = th.ClosedAt.Format(threadTimeLayout)
+	}
+	if w := t.Wait; w != nil {
+		out["wait"] = map[string]interface{}{
+			"task_id": w.TaskID,
+			"reason":  string(w.Reason),
+			"limit":   w.Limit,
+			"detail":  w.Detail,
+		}
+	} else {
+		out["wait"] = nil
 	}
 	return out
 }

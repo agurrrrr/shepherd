@@ -394,6 +394,9 @@ func groupConcurrencyLimit(limits map[string]int, groupKey, provider string) int
 //     local opencode can run sequentially (GPU protection) while cloud claude
 //     stays unlimited, without one starving the other.
 //
+// Each thread's first waiting task in dispatch order has its reason recorded
+// (wait.go), so the thread list can show why a conversation waits (#51).
+//
 // Concurrent ProcessPendingNow + ticker calls are serialized via dispatchMu so
 // two loops cannot both read the same sheep as idle before either claims it.
 func (p *Processor) checkAndExecutePendingTasks() {
@@ -421,11 +424,6 @@ func (p *Processor) checkAndExecutePendingTasks() {
 		totalRunning += n
 	}
 
-	// Global ceiling reached: nothing can dispatch this tick.
-	if maxConcurrent > 0 && totalRunning >= maxConcurrent {
-		return
-	}
-
 	sheepList, err := worker.List()
 	if err != nil {
 		return
@@ -438,23 +436,36 @@ func (p *Processor) checkAndExecutePendingTasks() {
 	}
 	// A task claimed in an earlier tick stays pending until its goroutine
 	// calls StartTask. Its project and thread are busy already.
+	starting := make(map[int]bool)
 	for _, t := range pending {
 		if s := t.Edges.Sheep; s != nil {
 			if id, _, ok := worker.GetRunningTaskID(s.Name); ok && id == t.ID {
 				running.occupy(t)
+				starting[t.ID] = true
 			}
 		}
 	}
 
+	waits := make(map[int]Wait)
+	defer publishThreadWaits(waits)
 	dispatched := 0
 	dispatchedByGroup := make(map[string]int)
 	lastSheep := make(map[int]string)
 	for _, t := range pending {
-		if running.busy(t) {
+		if starting[t.ID] {
+			continue
+		}
+		if w, ok := running.blocked(t); ok {
+			recordWait(waits, t, w)
 			continue
 		}
 		proj, th := t.Edges.Project, t.Edges.Thread
 		if th != nil && conflicted[th.ID] {
+			recordWait(waits, t, Wait{Reason: WaitMergeConflict})
+			continue
+		}
+		if maxConcurrent > 0 && totalRunning+dispatched >= maxConcurrent {
+			recordWait(waits, t, Wait{Reason: WaitGlobalLimit, Limit: maxConcurrent})
 			continue
 		}
 
@@ -490,7 +501,11 @@ func (p *Processor) checkAndExecutePendingTasks() {
 		case assign.NoSheepForProvider:
 			p.failUndispatchable(t, noSheepReason(req))
 			continue
-		default: // AllBusy, PinnedBusy, PinnedMissing: wait for a sheep.
+		case assign.AllBusy:
+			recordWait(waits, t, Wait{Reason: WaitSheepBusy, Detail: req.Provider})
+			continue
+		default: // PinnedBusy, PinnedMissing: wait for the pinned sheep.
+			recordWait(waits, t, Wait{Reason: WaitPinnedSheepBusy, Detail: t.Edges.Sheep.Name})
 			continue
 		}
 
@@ -507,17 +522,13 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			workDir = workspace
 		}
 
-		// Gate 1: global ceiling (accounts for in-loop dispatches).
-		if maxConcurrent > 0 && totalRunning+dispatched >= maxConcurrent {
-			break
-		}
-
-		// Gate 2: per-group limit, keyed by the provider and model this task
-		// runs on. Saturating one group only skips that group; tasks of other
-		// groups may still dispatch this tick.
+		// Per-group limit, keyed by the provider and model this task runs on.
+		// Saturating one group only skips that group; tasks of other groups
+		// may still dispatch this tick.
 		gKey := groupKey(choice.Provider, choice.Model)
 		if limit := groupConcurrencyLimit(groupLimits, gKey, choice.Provider); limit > 0 {
 			if running.byGroup[gKey]+dispatchedByGroup[gKey] >= limit {
+				recordWait(waits, t, Wait{Reason: WaitGroupLimit, Limit: limit, Detail: gKey})
 				continue
 			}
 		}
