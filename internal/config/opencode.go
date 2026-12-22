@@ -399,6 +399,9 @@ func CachedOpenCodeCLIModels() []string {
 }
 
 func refreshOpenCodeCLIModels() []string {
+	if !IsProviderEnabled("opencode") {
+		return nil
+	}
 	dir, _ := os.UserHomeDir()
 	ids, err := ListOpenCodeCLIModels(context.Background(), dir)
 	if err != nil {
@@ -422,7 +425,7 @@ func refreshOpenCodeCLIModels() []string {
 // run happened in.
 func DiagnoseOpenCodeModel(ctx context.Context, dir, model string) string {
 	model = strings.TrimSpace(model)
-	if model == "" {
+	if model == "" || !IsProviderEnabled("opencode") {
 		return ""
 	}
 	ids, err := ListOpenCodeCLIModels(ctx, dir)
@@ -480,6 +483,9 @@ func (c *OpenCodeConfig) GetModelDisplayName() string {
 // DetectOpenCodeModel tries to detect the current model from opencode CLI.
 // This is a slow fallback that spawns a subprocess — prefer ReadOpenCodeNativeModel().
 func DetectOpenCodeModel() string {
+	if !IsProviderEnabled("opencode") {
+		return ""
+	}
 	binary := GetOpenCodeBinary()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
