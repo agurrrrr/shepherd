@@ -115,7 +115,8 @@ type ThreadMigration struct {
 // MigrateThreads gives existing installs their threads (#15), in one
 // transaction:
 //   - every issue that has tasks without a thread gets its thread (titled
-//     after the issue), and those tasks join it;
+//     after the issue), and those tasks join it; a done issue's thread is
+//     created closed (#45);
 //   - every project gets its default thread; a project in sessions hands the
 //     sheep's session to it, so the first task after the upgrade continues
 //     the conversation;
@@ -151,13 +152,18 @@ func MigrateThreads(ctx context.Context, sqlDB *sql.DB, sessions []LegacySession
 		return int(n), nil
 	}
 
+	// A done issue's thread starts closed (#45): finished work must not pile
+	// up as open tabs. Open issues keep their thread open.
 	if m.IssueThreads, err = exec("create issue threads", `
-		INSERT INTO threads (title, kind, status, merge_state, created_at, updated_at, project_threads, issue_thread)
-		SELECT i.title, 'issue', 'open', 'none', ?, ?, i.project_issues, i.id
+		INSERT INTO threads (title, kind, status, closed_at, merge_state, created_at, updated_at, project_threads, issue_thread)
+		SELECT i.title, 'issue',
+		       CASE WHEN i.status = 'done' THEN 'closed' ELSE 'open' END,
+		       CASE WHEN i.status = 'done' THEN ? END,
+		       'none', ?, ?, i.project_issues, i.id
 		  FROM issues i
 		 WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.issue_tasks = i.id AND t.thread_tasks IS NULL)
 		   AND NOT EXISTS (SELECT 1 FROM threads th WHERE th.issue_thread = i.id)`,
-		now, now); err != nil {
+		now, now, now); err != nil {
 		return m, err
 	}
 	issueLinked, err := exec("link issue tasks", `

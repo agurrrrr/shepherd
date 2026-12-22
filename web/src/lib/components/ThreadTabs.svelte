@@ -8,7 +8,7 @@
 	// running/waiting/idle status, unread-output badge, merge-state badge.
 	// "New conversation" opens a thread via POST and the parent switches to it.
 	// Rename and close act on the active tab through PATCH; when the server
-	// refuses (running/pending tasks, default or issue thread) the reason is
+	// refuses (running/pending tasks, default or shepherd thread) the reason is
 	// shown under the row. Closed threads reopen from the closed menu.
 	//
 	// threads: open threads (thread JSON + `unread` from the buffer store).
