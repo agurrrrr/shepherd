@@ -713,12 +713,23 @@ func (s *Server) handleSSE(c *fiber.Ctx) error {
 		fmt.Fprintf(w, ": connected\n\n")
 		w.Flush()
 
-		for event := range ch {
-			data, err := json.Marshal(event.Data)
-			if err != nil {
-				continue
+		heartbeat := time.NewTicker(sseHeartbeatInterval)
+		defer heartbeat.Stop()
+
+		for {
+			select {
+			case event, ok := <-ch:
+				if !ok {
+					return
+				}
+				data, err := json.Marshal(event.Data)
+				if err != nil {
+					continue
+				}
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, data)
+			case <-heartbeat.C:
+				fmt.Fprintf(w, ": ping\n\n")
 			}
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, data)
 			if err := w.Flush(); err != nil {
 				return // Client disconnected
 			}
@@ -726,6 +737,13 @@ func (s *Server) handleSSE(c *fiber.Ctx) error {
 	})
 	return nil
 }
+
+// sseHeartbeatInterval is how often an idle SSE stream writes a comment line.
+// fasthttp gives a stream writer no disconnect notice; only a failed write
+// shows that the browser left. Without this write, a stream closed while no
+// events flow keeps its goroutines, socket and hub channel until the next
+// broadcast.
+const sseHeartbeatInterval = 15 * time.Second
 
 // --- Response helpers ---
 

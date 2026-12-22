@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- An event stream (`/api/events`) that the browser closed while no events were flowing stayed open in the daemon, keeping two goroutines, its socket and its subscriber channel until the next broadcast. The stream now writes a `: ping` comment every 15 seconds, so a closed stream ends within about 30 seconds. EventSource clients ignore comment lines (#48)
+
 ## [0.5.1] - 2026-12-22
 
 ### Changed
