@@ -15,6 +15,7 @@
 	} from '$lib/threadBuffers.js';
 	import { thinkingByProject } from '$lib/stores.js';
 	import { t } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import ThreadTabs from '$lib/components/ThreadTabs.svelte';
 	import ThreadPane from '$lib/components/ThreadPane.svelte';
@@ -1275,8 +1276,8 @@
 									</div>
 									<div class="sc-prompt">{truncate(sc.prompt, 100)}</div>
 									<div class="sc-meta">
-										{#if sc.next_run}<span>Next: {sc.next_run}</span>{/if}
-										{#if sc.last_run}<span>Last: {sc.last_run}</span>{/if}
+										{#if sc.next_run}<span>Next: {formatDateTime(sc.next_run)}</span>{/if}
+										{#if sc.last_run}<span>Last: {formatDateTime(sc.last_run)}</span>{/if}
 									</div>
 								</div>
 							{/each}

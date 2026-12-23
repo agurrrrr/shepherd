@@ -218,33 +218,33 @@ func (s *Server) handleSchedulePreview(c *fiber.Ctx) error {
 
 	var formatted []string
 	for _, t := range times {
-		formatted = append(formatted, t.Format("2006-01-02 15:04:05"))
+		formatted = append(formatted, apiTime(t))
 	}
 
 	return success(c, fiber.Map{
-		"cron_expr":  cronExpr,
-		"next_runs":  formatted,
+		"cron_expr": cronExpr,
+		"next_runs": formatted,
 	})
 }
 
 // scheduleToMap converts a Schedule entity to a response map.
 func scheduleToMap(sc *ent.Schedule) fiber.Map {
 	m := fiber.Map{
-		"id":              sc.ID,
-		"name":            sc.Name,
-		"prompt":          sc.Prompt,
-		"schedule_type":   string(sc.ScheduleType),
-		"cron_expr":       sc.CronExpr,
+		"id":               sc.ID,
+		"name":             sc.Name,
+		"prompt":           sc.Prompt,
+		"schedule_type":    string(sc.ScheduleType),
+		"cron_expr":        sc.CronExpr,
 		"interval_seconds": sc.IntervalSeconds,
-		"enabled":         sc.Enabled,
-		"created_at":      sc.CreatedAt.Format("2006-01-02 15:04:05"),
-		"updated_at":      sc.UpdatedAt.Format("2006-01-02 15:04:05"),
+		"enabled":          sc.Enabled,
+		"created_at":       apiTime(sc.CreatedAt),
+		"updated_at":       apiTime(sc.UpdatedAt),
 	}
 	if sc.LastRun != nil {
-		m["last_run"] = sc.LastRun.Format("2006-01-02 15:04:05")
+		m["last_run"] = apiTime(*sc.LastRun)
 	}
 	if sc.NextRun != nil {
-		m["next_run"] = sc.NextRun.Format("2006-01-02 15:04:05")
+		m["next_run"] = apiTime(*sc.NextRun)
 	}
 	if sc.Edges.Project != nil {
 		m["project"] = sc.Edges.Project.Name

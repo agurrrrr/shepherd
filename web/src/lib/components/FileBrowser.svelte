@@ -5,6 +5,7 @@
 	import { t, translate } from '$lib/i18n/index.js';
 	import { accessToken } from '$lib/stores.js';
 	import { getUploadLimitBytes, formatBytes } from '$lib/uploadLimit.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 	import { get } from 'svelte/store';
 	import { Carta } from 'carta-md';
 	import DOMPurify from 'isomorphic-dompurify';
@@ -414,7 +415,7 @@
 							<span class="fb-icon fb-k-{kind}" aria-hidden="true"><Icon name={ICON_BY_KIND[kind]} size={15} /></span>
 							<span class="fb-name" class:fb-dir={entry.is_dir}>{entry.name}</span>
 							<span class="fb-size text-muted">{entry.is_dir ? '' : formatFileSize(entry.size)}</span>
-							<span class="fb-time text-muted">{entry.modified_at || ''}</span>
+							<span class="fb-time text-muted">{formatDateTime(entry.modified_at)}</span>
 						</div>
 					{/each}
 				</div>

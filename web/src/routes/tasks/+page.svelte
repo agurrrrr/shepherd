@@ -9,6 +9,7 @@
 	import MarkdownBody from '$lib/components/MarkdownBody.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import { t, translate } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	let tasks = [];
 	let total = 0;
@@ -226,7 +227,7 @@
 								<span class="row-sheep">{task.sheep}</span>
 							{/if}
 							{#if task.reverted_at}
-								<span class="chip chip-queued" title={$t('taskDetail.revertChip', { time: task.reverted_at })}>{$t('taskDetail.revertShort')}</span>
+								<span class="chip chip-queued" title={$t('taskDetail.revertChip', { time: formatDateTime(task.reverted_at) })}>{$t('taskDetail.revertShort')}</span>
 							{/if}
 						</div>
 					</div>
@@ -296,12 +297,12 @@
 					{#if selectedTask.project}
 						<div class="meta-item"><span class="meta-label">Project</span> {selectedTask.project}</div>
 					{/if}
-					<div class="meta-item"><span class="meta-label">Created</span> {selectedTask.created_at}</div>
+					<div class="meta-item"><span class="meta-label">Created</span> {formatDateTime(selectedTask.created_at)}</div>
 					{#if selectedTask.started_at}
-						<div class="meta-item"><span class="meta-label">Started</span> {selectedTask.started_at}</div>
+						<div class="meta-item"><span class="meta-label">Started</span> {formatDateTime(selectedTask.started_at)}</div>
 					{/if}
 					{#if selectedTask.completed_at}
-						<div class="meta-item"><span class="meta-label">Completed</span> {selectedTask.completed_at}</div>
+						<div class="meta-item"><span class="meta-label">Completed</span> {formatDateTime(selectedTask.completed_at)}</div>
 					{/if}
 					{#if selectedTask.duration_sec > 0}
 						<div class="meta-item"><span class="meta-label">Duration</span> {fmtDuration(selectedTask.duration_sec)}</div>

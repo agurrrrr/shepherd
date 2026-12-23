@@ -313,8 +313,8 @@ func skillToMap(sk *ent.Skill) fiber.Map {
 		"effort":           sk.Effort,
 		"max_turns":        sk.MaxTurns,
 		"disallowed_tools": sk.DisallowedTools,
-		"created_at":       sk.CreatedAt.Format("2006-01-02 15:04:05"),
-		"updated_at":       sk.UpdatedAt.Format("2006-01-02 15:04:05"),
+		"created_at":       apiTime(sk.CreatedAt),
+		"updated_at":       apiTime(sk.UpdatedAt),
 	}
 	if sk.Edges.Project != nil {
 		m["project"] = sk.Edges.Project.Name
