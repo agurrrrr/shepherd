@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/agurrrrr/shepherd/ent"
@@ -88,15 +90,107 @@ func prefixedFiles(files []checkpoint.FileChange, name string) []taskchanges.Fil
 	return out
 }
 
-func runBundleTransfer(ctx context.Context, ops []bundleRepoOp, dryRun bool, preRef, postRef string) ([]taskchanges.File, map[string]*checkpoint.TransplantResult, *Error) {
-	files := []taskchanges.File{}
-	conflicts := []string{}
-	changed := make([]bool, len(ops))
-	for i, op := range ops {
+type bundleTransferPlan struct {
+	op    bundleRepoOp
+	pre   *checkpoint.Snapshot
+	patch []byte
+	files []taskchanges.File
+}
+
+type bundleTransferError struct {
+	Repo       string
+	Applied    []string
+	NotApplied []string
+	Err        error
+}
+
+func (e *bundleTransferError) Error() string {
+	applied := "none"
+	if len(e.Applied) > 0 {
+		applied = strings.Join(e.Applied, ", ")
+	}
+	notApplied := "none"
+	if len(e.NotApplied) > 0 {
+		notApplied = strings.Join(e.NotApplied, ", ")
+	}
+	return fmt.Sprintf("repository %s: %v (applied: %s; not applied: %s)", e.Repo, e.Err, applied, notApplied)
+}
+
+func (e *bundleTransferError) Unwrap() error { return e.Err }
+
+func lockBundleTransferRepos(ctx context.Context, ops []bundleRepoOp) (func(), error) {
+	var unlockers []func()
+	seen := make(map[string]bool)
+	unlock := func() {
+		for i := len(unlockers) - 1; i >= 0; i-- {
+			unlockers[i]()
+		}
+	}
+	for _, op := range ops {
+		common, err := checkpoint.CommonGitDir(ctx, op.Dir)
+		if err != nil {
+			unlock()
+			return nil, fmt.Errorf("repository %s: %w", op.Name, err)
+		}
+		if seen[common] {
+			continue
+		}
+		seen[common] = true
+		unlockers = append(unlockers, checkpoint.LockRepo(common))
+	}
+	return unlock, nil
+}
+
+func bundleTransferFail(repo string, err error) *Error {
+	return &Error{Status: 400, Message: fmt.Sprintf(i18n.T().Revert.GenericFailFmt, fmt.Errorf("repository %s: %w", repo, err))}
+}
+
+func bundleTransferPartial(repo string, applied, notApplied []string, err error) *Error {
+	return &Error{Status: 400, Message: fmt.Sprintf(i18n.T().Revert.GenericFailFmt, &bundleTransferError{
+		Repo:       repo,
+		Applied:    applied,
+		NotApplied: notApplied,
+		Err:        err,
+	})}
+}
+
+func bundleTransferPlanNames(plans []bundleTransferPlan) []string {
+	names := make([]string, len(plans))
+	for i, plan := range plans {
+		names[i] = plan.op.Name
+	}
+	return names
+}
+
+func runBundleTransfer(ctx context.Context, taskID int, ops []bundleRepoOp, dryRun bool, preKind, postKind string) ([]taskchanges.File, map[string]*checkpoint.TransplantResult, *Error) {
+	work := make([]bundleRepoOp, 0, len(ops))
+	for _, op := range ops {
 		if op.Base == "" || op.Target == "" || op.Base == op.Target {
 			continue
 		}
-		tr, err := checkpoint.Transplant(ctx, op.Dir, op.Base, op.Target, "", "", true)
+		work = append(work, op)
+	}
+	sort.Slice(work, func(i, j int) bool { return work[i].Name < work[j].Name })
+	if len(work) == 0 {
+		return []taskchanges.File{}, nil, nil
+	}
+
+	unlock, err := lockBundleTransferRepos(ctx, work)
+	if err != nil {
+		return nil, nil, &Error{Status: 400, Message: fmt.Sprintf(i18n.T().Revert.GenericFailFmt, err)}
+	}
+	defer unlock()
+
+	plans := make([]bundleTransferPlan, 0, len(work))
+	conflicts := []string{}
+	for _, op := range work {
+		pre, err := checkpoint.TakeLockedWithOptions(ctx, op.Dir, checkpoint.TakeOptions{
+			Message: "shepherd checkpoint pre-transplant",
+		})
+		if err != nil {
+			return nil, nil, bundleTransferFail(op.Name, err)
+		}
+		resultTree, _, err := checkpoint.MergeTree(ctx, op.Dir, op.Base, pre.Commit, op.Target)
 		if err != nil {
 			var conflict *checkpoint.ConflictError
 			if errors.As(err, &conflict) {
@@ -105,12 +199,28 @@ func runBundleTransfer(ctx context.Context, ops []bundleRepoOp, dryRun bool, pre
 				}
 				continue
 			}
-			return nil, nil, &Error{Status: 400, Message: fmt.Sprintf(i18n.T().Revert.GenericFailFmt, fmt.Errorf("repository %s: %w", op.Name, err))}
+			return nil, nil, bundleTransferFail(op.Name, err)
 		}
-		if tr.Changed {
-			changed[i] = true
-			files = append(files, prefixedFiles(tr.Files, op.Name)...)
+		if resultTree == pre.Tree {
+			continue
 		}
+		changes, err := checkpoint.Changes(ctx, op.Dir, pre.Commit, resultTree)
+		if err != nil {
+			return nil, nil, bundleTransferFail(op.Name, err)
+		}
+		patch, _, err := checkpoint.Patch(ctx, op.Dir, pre.Commit, resultTree, 0)
+		if err != nil {
+			return nil, nil, bundleTransferFail(op.Name, err)
+		}
+		if _, err := checkpoint.GitOutput(ctx, op.Dir, nil, []byte(patch), "apply", "--check", "-"); err != nil {
+			return nil, nil, bundleTransferFail(op.Name, fmt.Errorf("check transplant patch: %w", err))
+		}
+		plans = append(plans, bundleTransferPlan{
+			op:    op,
+			pre:   pre,
+			patch: []byte(patch),
+			files: prefixedFiles(changes, op.Name),
+		})
 	}
 	if len(conflicts) > 0 {
 		return nil, nil, &Error{
@@ -120,40 +230,49 @@ func runBundleTransfer(ctx context.Context, ops []bundleRepoOp, dryRun bool, pre
 		}
 	}
 	if dryRun {
+		files := []taskchanges.File{}
+		for _, plan := range plans {
+			files = append(files, plan.files...)
+		}
 		return files, nil, nil
 	}
 
 	results := make(map[string]*checkpoint.TransplantResult)
 	appliedFiles := []taskchanges.File{}
-	for i, op := range ops {
-		if !changed[i] {
-			continue
+	applied := []string{}
+	for i, plan := range plans {
+		if _, err := checkpoint.GitOutput(ctx, plan.op.Dir, nil, plan.patch, "apply", "-"); err != nil {
+			return nil, results, bundleTransferPartial(plan.op.Name, applied, bundleTransferPlanNames(plans[i:]), err)
 		}
-		tr, err := checkpoint.Transplant(ctx, op.Dir, op.Base, op.Target, preRef, postRef, false)
+		applied = append(applied, plan.op.Name)
+		result := &checkpoint.TransplantResult{Pre: plan.pre, Changed: true}
+		results[plan.op.Name] = result
+		var refErr error
+		if preKind != "" {
+			if err := checkpoint.RecordTaskRef(ctx, plan.op.Dir, taskID, preKind, plan.pre.Commit); err != nil {
+				refErr = err
+			}
+		}
+		post, err := checkpoint.TakeLockedWithOptions(ctx, plan.op.Dir, checkpoint.TakeOptions{
+			Message: "shepherd checkpoint post-transplant",
+		})
 		if err != nil {
-			if preRef != "" || postRef != "" {
-				refs := []string{}
-				if preRef != "" {
-					refs = append(refs, preRef)
-				}
-				if postRef != "" {
-					refs = append(refs, postRef)
-				}
-				cleanupBundleRefs(ctx, ops, refs...)
-			}
-			var conflict *checkpoint.ConflictError
-			if errors.As(err, &conflict) {
-				cs := make([]string, 0, len(conflict.Paths))
-				for _, p := range conflict.Paths {
-					cs = append(cs, op.Name+"/"+p)
-				}
-				return nil, nil, &Error{Status: 409, Message: i18n.T().Revert.Conflict, Conflicts: cs}
-			}
-			return nil, nil, &Error{Status: 400, Message: fmt.Sprintf(i18n.T().Revert.GenericFailFmt, fmt.Errorf("repository %s: %w", op.Name, err))}
+			return nil, results, bundleTransferPartial(plan.op.Name, applied, bundleTransferPlanNames(plans[i+1:]), fmt.Errorf("take post snapshot: %w", err))
 		}
-		if tr.Changed {
-			results[op.Name] = tr
-			appliedFiles = append(appliedFiles, prefixedFiles(tr.Files, op.Name)...)
+		result.Post = post
+		if postKind != "" {
+			if err := checkpoint.RecordTaskRef(ctx, plan.op.Dir, taskID, postKind, post.Commit); err != nil && refErr == nil {
+				refErr = err
+			}
+		}
+		changes, err := checkpoint.Changes(ctx, plan.op.Dir, plan.pre.Commit, post.Commit)
+		if err != nil {
+			return nil, results, bundleTransferPartial(plan.op.Name, applied, bundleTransferPlanNames(plans[i+1:]), fmt.Errorf("list applied changes: %w", err))
+		}
+		result.Files = changes
+		appliedFiles = append(appliedFiles, prefixedFiles(changes, plan.op.Name)...)
+		if refErr != nil {
+			return nil, results, bundleTransferPartial(plan.op.Name, applied, bundleTransferPlanNames(plans[i+1:]), refErr)
 		}
 	}
 	return appliedFiles, results, nil
@@ -186,26 +305,32 @@ func revertBundle(ctx context.Context, t *ent.Task, dryRun bool) (*Result, error
 	if err := ensureBundleRevertAllowed(ctx, t, target, dirs); err != nil {
 		return nil, err
 	}
-	preRef, postRef := "", ""
+	preKind, postKind := "", ""
 	if !dryRun {
-		preRef = checkpoint.TaskRef(t.ID, "pre-revert")
-		postRef = checkpoint.TaskRef(t.ID, "reverted")
+		preKind = "pre-revert"
+		postKind = "reverted"
 	}
-	files, results, opErr := runBundleTransfer(ctx, ops, dryRun, preRef, postRef)
-	if opErr != nil {
-		return nil, opErr
-	}
-	result := &Result{
-		Changed:   len(files) > 0,
-		Files:     files,
-		Conflicts: []string{},
-	}
+	files, results, opErr := runBundleTransfer(ctx, t.ID, ops, dryRun, preKind, postKind)
 	if dryRun {
-		return result, nil
+		if opErr != nil {
+			return nil, opErr
+		}
+		return &Result{
+			Changed:   len(files) > 0,
+			Files:     files,
+			Conflicts: []string{},
+		}, nil
 	}
 	if len(results) == 0 {
-		cleanupBundleRefs(ctx, ops, preRef, postRef)
-		return result, nil
+		if opErr != nil {
+			return nil, opErr
+		}
+		cleanupBundleRefs(ctx, ops, checkpoint.TaskRef(t.ID, "pre-revert"), checkpoint.TaskRef(t.ID, "reverted"))
+		return &Result{
+			Changed:   len(files) > 0,
+			Files:     files,
+			Conflicts: []string{},
+		}, nil
 	}
 	for i := range snaps {
 		if tr, ok := results[snaps[i].Name]; ok && tr != nil {
@@ -222,10 +347,20 @@ func revertBundle(ctx context.Context, t *ent.Task, dryRun bool) (*Result, error
 		SetRevertedAt(now).
 		SetRepositorySnapshots(snaps).
 		Save(ctx); err != nil {
+		if opErr != nil {
+			return nil, &Error{Status: 500, Message: fmt.Sprintf(i18n.T().Revert.SaveResultFailedFmt, fmt.Errorf("%v (after %v)", err, opErr))}
+		}
 		return nil, &Error{Status: 500, Message: fmt.Sprintf(i18n.T().Revert.SaveResultFailedFmt, err)}
 	}
-	result.RevertedAt = now
-	return result, nil
+	if opErr != nil {
+		return nil, opErr
+	}
+	return &Result{
+		Changed:    len(files) > 0,
+		Files:      files,
+		Conflicts:  []string{},
+		RevertedAt: now,
+	}, nil
 }
 
 func undoBundle(ctx context.Context, t *ent.Task) (*Result, error) {
@@ -270,7 +405,7 @@ func undoBundle(ctx context.Context, t *ent.Task) (*Result, error) {
 	if err := ensureBundleRevertAllowed(ctx, t, target, dirs); err != nil {
 		return nil, err
 	}
-	files, _, opErr := runBundleTransfer(ctx, ops, false, "", "")
+	files, _, opErr := runBundleTransfer(ctx, t.ID, ops, false, "", "")
 	if opErr != nil {
 		return nil, opErr
 	}

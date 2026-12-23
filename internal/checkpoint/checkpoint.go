@@ -393,7 +393,8 @@ func Patch(ctx context.Context, dir, from, to string, maxBytes int) (patch strin
 
 // PatchPrefixed returns a binary-safe patch between two snapshots with prefix
 // prepended to every path, so patches from repository bundle members can be
-// concatenated into one patch that applies at the project folder. When
+// concatenated into one patch that applies at the project folder. Renames are
+// emitted as delete and add because git does not prefix rename headers. When
 // maxBytes is positive and the patch is larger, it is truncated and truncated
 // is true.
 func PatchPrefixed(ctx context.Context, dir, from, to, prefix string, maxBytes int) (patch string, truncated bool, err error) {
@@ -406,6 +407,7 @@ func PatchPrefixed(ctx context.Context, dir, from, to, prefix string, maxBytes i
 		"--no-color",
 		"--no-ext-diff",
 		"--no-textconv",
+		"--no-renames",
 		"--src-prefix=a/" + prefix + "/",
 		"--dst-prefix=b/" + prefix + "/",
 		"--binary",

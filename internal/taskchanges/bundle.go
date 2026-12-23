@@ -19,13 +19,31 @@ func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *Ch
 	cs.Dir = dir
 	cs.CheckpointError = t.CheckpointError
 	enabled := config.GetBool("task_checkpoint_enabled")
-	snaps := append([]checkpoint.RepositorySnapshot(nil), t.RepositorySnapshots...)
+	snaps := make([]checkpoint.RepositorySnapshot, 0, len(t.RepositorySnapshots))
+	for _, snap := range t.RepositorySnapshots {
+		if snap.Start == "" && snap.End == "" {
+			continue
+		}
+		snaps = append(snaps, snap)
+	}
 
 	if dir == "" {
 		if enabled {
 			cs.Reason = reasonFromText(t.CheckpointError, t.Status)
 		} else {
 			cs.Reason = ReasonDisabled
+		}
+		return cs
+	}
+
+	if len(snaps) == 0 {
+		if !enabled {
+			cs.Reason = ReasonDisabled
+		} else {
+			cs.Reason = ReasonPruned
+			if r := reasonFromErrorText(t.CheckpointError); r != "" {
+				cs.Reason = r
+			}
 		}
 		return cs
 	}
