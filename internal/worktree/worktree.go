@@ -139,6 +139,9 @@ type Worktree struct {
 	WorkDir string
 	Branch  string
 	Created bool
+	// Recreated reports that the branch already existed while its folder was
+	// missing, so the worktree was recreated from the recorded baseline.
+	Recreated bool
 }
 
 // RemoveOptions controls Remove.
@@ -216,7 +219,9 @@ func SharedRepositoryReason(ctx context.Context, projectDir string, repos []stri
 // Ensure returns the worktree for spec.Key, creating it when missing from
 // spec.StartPoint. An existing worktree is reused unchanged and StartPoint is
 // ignored. When the branch exists but its folder was removed, stale metadata
-// is pruned and the worktree is recreated from the branch.
+// is pruned, the branch is moved to the recorded baseline when there is one,
+// and the worktree is recreated from it; due to that reset any unmerged
+// commits on the branch are discarded along with the missing folder.
 //
 // For a repository bundle, Ensure creates one worktree per repository at
 // <Root>/<Project>/<Key>/<repo> and returns <Root>/<Project>/<Key> as Root and
@@ -256,17 +261,17 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 
 	target := filepath.Join(root, spec.Project, spec.Key)
 	branch := branchPrefix + spec.Key
-	created, err := ensureRepoWorktree(ctx, top, target, branch, spec.Key, spec.StartPoint, "", "")
+	created, recreated, err := ensureRepoWorktree(ctx, top, target, branch, spec.Key, spec.StartPoint, "", "")
 	if err != nil {
 		return Worktree{}, err
 	}
-	return worktreeResult(target, prefix, branch, created), nil
+	return worktreeResult(target, prefix, branch, created, recreated), nil
 }
 
-func ensureRepoWorktree(ctx context.Context, top, target, branch, key, startPoint, snapshotDir, snapshotMessage string) (bool, error) {
+func ensureRepoWorktree(ctx context.Context, top, target, branch, key, startPoint, snapshotDir, snapshotMessage string) (bool, bool, error) {
 	entries, err := listWorktrees(ctx, top)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 
 	var atTarget *worktreeEntry
@@ -279,85 +284,90 @@ func ensureRepoWorktree(ctx context.Context, top, target, branch, key, startPoin
 
 	if atTarget != nil && !atTarget.Prunable && pathIsDir(atTarget.Path) {
 		if atTarget.Branch != branch {
-			return false, fmt.Errorf("%w: %s is not on %s", ErrPathOccupied, target, branch)
+			return false, false, fmt.Errorf("%w: %s is not on %s", ErrPathOccupied, target, branch)
 		}
-		return false, nil
+		return false, false, nil
 	}
 
 	// The target entry (if any) is stale: clear its metadata before reusing
 	// the branch or creating a new worktree.
 	if atTarget != nil {
 		if err := pruneWorktrees(ctx, top); err != nil {
-			return false, err
+			return false, false, err
 		}
 		entries, err = listWorktrees(ctx, top)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 
 	for _, e := range entries {
 		if e.Branch == branch && !samePath(e.Path, target) {
-			return false, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
+			return false, false, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
 		}
 	}
 
 	if _, err := os.Lstat(target); err == nil {
-		return false, fmt.Errorf("%w: %s", ErrPathOccupied, target)
+		return false, false, fmt.Errorf("%w: %s", ErrPathOccupied, target)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("check worktree path %s: %w", target, err)
+		return false, false, fmt.Errorf("check worktree path %s: %w", target, err)
 	}
 
 	branchRef := "refs/heads/" + branch
 	_, _, code, err := checkpoint.RunGit(ctx, top, nil, nil, "rev-parse", "--verify", "-q", branchRef+"^{commit}")
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	branchExists := code == 0
 
 	if branchExists {
 		// Prune once more so a stale entry for another path cannot block the add.
 		if err := pruneWorktrees(ctx, top); err != nil {
-			return false, err
+			return false, false, err
 		}
 		entries, err = listWorktrees(ctx, top)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		for _, e := range entries {
 			if e.Branch == branch {
-				return false, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
+				return false, false, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
+			}
+		}
+		if baseline, ok := checkpoint.ResolveRef(ctx, top, baselineRef(key)); ok {
+			if err := setBranchRef(ctx, top, branch, baseline); err != nil {
+				return false, false, err
 			}
 		}
 		if err := runWorktreeAdd(ctx, top, target, branch, ""); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if err := ensureBaseline(ctx, top, key, branch); err != nil {
-			return false, err
+			return false, false, err
 		}
-		return true, nil
+		return true, true, nil
 	}
 
 	if strings.TrimSpace(startPoint) == "" && snapshotDir != "" {
 		snap, err := checkpoint.TakeLocked(ctx, snapshotDir, "", snapshotMessage)
 		if err != nil {
-			return false, fmt.Errorf("snapshot repository for worktree start: %w", err)
+			return false, false, fmt.Errorf("snapshot repository for worktree start: %w", err)
 		}
 		startPoint = snap.Commit
 	}
 	if strings.TrimSpace(startPoint) == "" || strings.HasPrefix(startPoint, "-") {
-		return false, fmt.Errorf("%w: %q", ErrInvalidStartPoint, startPoint)
+		return false, false, fmt.Errorf("%w: %q", ErrInvalidStartPoint, startPoint)
 	}
 	if !checkpoint.CommitExists(ctx, top, startPoint) {
-		return false, fmt.Errorf("%w: %q is not a commit", ErrInvalidStartPoint, startPoint)
+		return false, false, fmt.Errorf("%w: %q is not a commit", ErrInvalidStartPoint, startPoint)
 	}
 	if err := runWorktreeAdd(ctx, top, target, branch, startPoint); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if err := recordBaseline(ctx, top, key, branch); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // Find returns the managed worktree for key without creating it. A missing
@@ -408,7 +418,7 @@ func findSingleWorktree(ctx context.Context, root, top, prefix, key string) (Wor
 		if e.Prunable || !pathIsDir(e.Path) {
 			return Worktree{}, fmt.Errorf("%w: %s", ErrWorktreeNotFound, e.Path)
 		}
-		return worktreeResult(e.Path, prefix, branch, false), nil
+		return worktreeResult(e.Path, prefix, branch, false, false), nil
 	}
 	return Worktree{}, fmt.Errorf("%w: %s", ErrWorktreeNotFound, key)
 }
@@ -489,7 +499,7 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 			continue
 		}
 		target := filepath.Join(root, project, key)
-		result = append(result, worktreeResult(target, prefix, e.Branch, false))
+		result = append(result, worktreeResult(target, prefix, e.Branch, false, false))
 	}
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].Root < result[j].Root
@@ -544,10 +554,12 @@ func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string
 	}
 
 	var managed *worktreeEntry
+	project := ""
 	for i := range entries {
-		_, entryKey, entryRepo, ok := parseManagedLayout(root, entries[i])
+		projectName, entryKey, entryRepo, ok := parseManagedLayout(root, entries[i])
 		if ok && entryRepo == repoName && entryKey == key {
 			managed = &entries[i]
+			project = projectName
 			break
 		}
 	}
@@ -588,6 +600,11 @@ func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string
 				return fmt.Errorf("remove worktree %s: %s", managed.Path, msg)
 			}
 		}
+	}
+
+	if managed != nil {
+		projectDir := filepath.Join(root, project)
+		pruneEmptyProjectDirs(root, projectDir)
 	}
 
 	if !opts.DeleteBranch {
@@ -660,12 +677,12 @@ func (m Manager) root() (string, error) {
 	return filepath.Clean(abs), nil
 }
 
-func worktreeResult(root, prefix, branch string, created bool) Worktree {
+func worktreeResult(root, prefix, branch string, created, recreated bool) Worktree {
 	workDir := root
 	if prefix != "" {
 		workDir = filepath.Join(root, filepath.FromSlash(prefix))
 	}
-	return Worktree{Root: root, WorkDir: workDir, Branch: branch, Created: created}
+	return Worktree{Root: root, WorkDir: workDir, Branch: branch, Created: created, Recreated: recreated}
 }
 
 func runWorktreeAdd(ctx context.Context, top, target, branch, startPoint string) error {
@@ -681,6 +698,17 @@ func runWorktreeAdd(ctx context.Context, top, target, branch, startPoint string)
 	}
 	if code != 0 {
 		return fmt.Errorf("add worktree %s: %s", target, strings.TrimSpace(string(stderr)))
+	}
+	return nil
+}
+
+func setBranchRef(ctx context.Context, top, branch, sha string) error {
+	_, stderr, code, err := checkpoint.RunGit(ctx, top, nil, nil, "update-ref", "refs/heads/"+branch, sha)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("reset branch %s: %s", branch, strings.TrimSpace(string(stderr)))
 	}
 	return nil
 }

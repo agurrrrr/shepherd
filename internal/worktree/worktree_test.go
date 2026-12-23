@@ -315,7 +315,6 @@ func TestEnsureRecreatesWhenFolderDeleted(t *testing.T) {
 	writeFile(t, wt.Root, "f.txt", "committed in branch\n")
 	gitRun(t, wt.Root, "add", "f.txt")
 	gitRun(t, wt.Root, "commit", "-q", "-m", "worktree commit")
-	branchHead := gitRun(t, wt.Root, "rev-parse", "HEAD")
 
 	if err := os.RemoveAll(wt.Root); err != nil {
 		t.Fatal(err)
@@ -326,20 +325,21 @@ func TestEnsureRecreatesWhenFolderDeleted(t *testing.T) {
 		t.Fatalf("List after folder delete = %+v; want empty", list)
 	}
 
-	// A different StartPoint must be ignored when the branch still exists.
+	// A different StartPoint must be ignored when the branch still exists. The
+	// unmerged branch commit is discarded: recreated from the recorded baseline.
 	recreated, err := m.Ensure(ctx, Spec{Project: "p", ProjectDir: repo, Key: "recover", StartPoint: base})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !recreated.Created {
-		t.Fatal("recreated Created = false; want true")
+	if !recreated.Created || !recreated.Recreated {
+		t.Fatalf("recreated Created=%v Recreated=%v; want true, true", recreated.Created, recreated.Recreated)
 	}
 	assertPath(t, recreated.Root, wt.Root)
-	if got := readFile(t, recreated.Root, "f.txt"); got != "committed in branch\n" {
-		t.Fatalf("f.txt = %q; want branch content", got)
+	if got := readFile(t, recreated.Root, "f.txt"); got != "v1\n" {
+		t.Fatalf("f.txt = %q; want last merged baseline content v1", got)
 	}
-	if got := gitRun(t, recreated.Root, "rev-parse", "HEAD"); got != branchHead {
-		t.Fatalf("HEAD = %q; want branch head %q", got, branchHead)
+	if got := gitRun(t, recreated.Root, "rev-parse", "HEAD"); got != start {
+		t.Fatalf("HEAD = %q; want baseline %q", got, start)
 	}
 }
 
