@@ -333,8 +333,8 @@ func (m Manager) findWorktree(ctx context.Context, root, top, prefix, key string
 		if e.Branch != branch {
 			continue
 		}
-		_, entryKey, ok := managedLayout(root, e)
-		if !ok || entryKey != key {
+		_, entryKey, entryRepo, ok := parseManagedLayout(root, e)
+		if !ok || entryRepo != "" || entryKey != key {
 			continue
 		}
 		if e.Prunable || !pathIsDir(e.Path) {

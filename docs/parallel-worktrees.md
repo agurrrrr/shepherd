@@ -618,6 +618,96 @@ Measured (wall seconds, ranges across two runs):
 
 ---
 
+## Repository bundles
+
+A project folder that is a plain folder with git repositories directly inside
+it (for example `api`, `web`, `docs`) is a **repository bundle**. The decision
+and the repository list come from one function,
+`worktree.Classify(ctx, projectDir)`: it returns `ProjectSingleRepository`,
+`ProjectRepositoryBundle` with repository names sorted, or
+`ProjectNotRepository` with a one-line reason.
+
+Rules:
+
+- **Single repository**: `checkpoint.Probe` succeeds for the project folder
+  (the folder is inside a git working tree). A subfolder of one repository is
+  still a single repository.
+- **Bundle**: `checkpoint.Probe` says the folder is not a git working tree and
+  one or more direct child folders are the top level of a git working tree.
+  A child counts when its `.git` is a folder or a regular file; its own folder
+  is the repository top level. Folders two or more levels deep are not
+  considered.
+- **Skipped folders**: symlink folders are skipped. Hidden folders (names
+  starting with `.`) are skipped because they are git metadata or editor/tool
+  config folders (`.git`, `.vscode`, `.idea`) rather than project
+  repositories. Scanning is capped at `maxScannedEntries` (1000) direct
+  entries, the same bound as before.
+- **Repository names**: a name must be both a safe path segment and a safe git
+  ref component. Korean names and names with internal spaces are supported
+  (`웹 앱`, `api 서버`). Leading/trailing spaces, a leading dot, a trailing dot,
+  a `.lock` suffix, `..`, `@{`, control characters, a leading `-`, `@`, and
+  the characters `/\:*?"<>|~^[` are rejected. A child repository with an
+  unusable name makes the whole folder `ProjectNotRepository` and the reason
+  names that folder.
+- `Supported` keeps its previous answer for bundles: it returns false with the
+  current reason ("the project folder is not a git repository; it contains
+  repositories (...) that can each be added as their own project to use
+  parallelism"). Bundles are enabled later (4/6).
+
+Layout and behaviour:
+
+- **Layout**: one conversation key gets `<Root>/<Project>/<Key>/<repo>` for
+  every repository, and the run folder is `<Root>/<Project>/<Key>`. Each
+  repository has branch `shepherd/<Key>` and baseline ref
+  `refs/shepherd/worktrees/<Key>/base`, the same names as a single repository.
+  Because sibling repositories keep the same relative placement as in the
+  project folder, `../api/schema.json` from `web` reads the same bundle's
+  `api`.
+- **Ensure**: each missing repository worktree starts from a snapshot of that
+  repository's current working state, including uncommitted and untracked
+  changes; the package takes the snapshot itself (under the repository lock),
+  so `StartPoint` is used only for a single repository. Calling Ensure again
+  with the same key reuses existing worktrees, adds a repository that appeared
+  in the project folder later from its snapshot, and completes a bundle that
+  was created only partway by an earlier failed call. A repository removed
+  from the project folder is left untouched in the bundle folder. Errors such
+  as `ErrPathOccupied` and `ErrBranchInUse` include the repository name.
+- **Find / List / Dirty**: `Find` reports the bundle only when every current
+  repository has the managed worktree for the key. `List` returns one item per
+  bundle (not one per repository) and excludes user worktrees and branches.
+  `Dirty` is true when any repository's worktree has uncommitted or untracked
+  changes. `Branches` returns the sorted union of `shepherd/` keys across
+  repositories; `HasUnmergedChanges` is true when any repository has unmerged
+  changes; `ProjectRoot` is unchanged.
+- **Remove**: removes every repository's worktree, the optional
+  `shepherd/<Key>` branch and baseline ref (`DeleteBranch`), applies
+  `ResetBranchToBaseline` per repository, prunes stale worktree metadata per
+  repository, and removes the bundle folder itself including files left
+  outside the repositories. If any repository is dirty, or the bundle folder
+  contains content other than its managed worktrees (for example a repository
+  that disappeared from the project folder, or a copied file), nothing is
+  removed without `Force` and `ErrDirtyWorktree` is returned. Removing a
+  missing bundle is not an error.
+- **Locking**: repositories are locked per common git directory
+  (`checkpoint.LockRepo`) in repository-name order; releasing happens in
+  reverse order.
+
+Measured on 2026-12-23 in the Linux worker container (git 2.47.3, small
+repositories with one commit and one uncommitted file each, three runs per
+size; `Ensure` then `Remove` with `DeleteBranch`):
+
+| Repositories | Ensure create | Remove |
+|---|---|---|
+| 3 | 0.144–0.150 s | 0.111–0.113 s |
+| 10 | 0.484–0.502 s | 0.363–0.375 s |
+
+These times include the per-repository probes, snapshots, worktree add/remove,
+branch and ref cleanup, and bundle-folder deletion. Windows was not measured
+(no test environment); the design uses real folders and real worktrees and
+does not rely on symlinks.
+
+---
+
 ## Not measured / limitations
 
 - **Claude Code memory recall and tool working directory on resume**: OAuth

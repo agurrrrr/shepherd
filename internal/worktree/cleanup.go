@@ -40,14 +40,19 @@ func (m Manager) ProjectRoot(project string) (string, error) {
 	return filepath.Join(root, project), nil
 }
 
-// Branches returns the keys of the repository's shepherd/ branches.
+// Branches returns the keys of the repository's shepherd/ branches. For a
+// repository bundle it returns the sorted union of the keys found in its
+// repositories.
 func (m Manager) Branches(ctx context.Context, projectDir string) ([]string, error) {
 	if projectDir == "" {
 		return nil, errors.New("worktree: project directory is required")
 	}
-	top, _, err := checkpoint.Probe(ctx, projectDir)
+	layout, top, _, err := classify(ctx, projectDir)
 	if err != nil {
 		return nil, err
+	}
+	if layout.Kind == ProjectRepositoryBundle {
+		return m.branchesBundle(ctx, projectDir, layout)
 	}
 	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
@@ -84,7 +89,8 @@ func shepherdBranches(ctx context.Context, top string) ([]string, error) {
 // work that is not recorded in its baseline (or, without a baseline, not in the
 // project's HEAD). It is meant for orphan cleanup, where no thread merge state
 // exists: uncommitted or untracked worktree changes and committed branch
-// changes both count.
+// changes both count. For a repository bundle any repository with unmerged
+// work makes it true.
 func (m Manager) HasUnmergedChanges(ctx context.Context, projectDir, key string) (bool, error) {
 	root, err := m.root()
 	if err != nil {
@@ -96,9 +102,12 @@ func (m Manager) HasUnmergedChanges(ctx context.Context, projectDir, key string)
 	if projectDir == "" {
 		return false, errors.New("worktree: project directory is required")
 	}
-	top, prefix, err := checkpoint.Probe(ctx, projectDir)
+	layout, top, prefix, err := classify(ctx, projectDir)
 	if err != nil {
 		return false, err
+	}
+	if layout.Kind == ProjectRepositoryBundle {
+		return m.hasUnmergedBundle(ctx, projectDir, layout, key)
 	}
 	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
@@ -106,59 +115,7 @@ func (m Manager) HasUnmergedChanges(ctx context.Context, projectDir, key string)
 	}
 	unlock := checkpoint.LockRepo(common)
 	defer unlock()
-
-	entries, err := listWorktrees(ctx, top)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		if e.Prunable || !pathIsDir(e.Path) {
-			continue
-		}
-		_, entryKey, ok := managedLayout(root, e)
-		if !ok || entryKey != key {
-			continue
-		}
-		workDir := e.Path
-		if prefix != "" {
-			workDir = filepath.Join(workDir, filepath.FromSlash(prefix))
-		}
-		dirty, err := worktreeDirty(ctx, workDir, setupExcludes(ctx, workDir))
-		if err != nil {
-			return false, err
-		}
-		if dirty {
-			return true, nil
-		}
-		break
-	}
-
-	branch := branchPrefix + key
-	branchTree, branchExists, err := treeOf(ctx, top, "refs/heads/"+branch)
-	if err != nil {
-		return false, err
-	}
-	if !branchExists {
-		return false, nil
-	}
-	if baseSHA, ok := checkpoint.ResolveRef(ctx, top, baselineRef(key)); ok {
-		baseTree, ok, err := treeOf(ctx, top, baseSHA)
-		if err != nil {
-			return false, err
-		}
-		if !ok {
-			return true, nil
-		}
-		return branchTree != baseTree, nil
-	}
-	headTree, headExists, err := treeOf(ctx, top, "HEAD")
-	if err != nil {
-		return false, err
-	}
-	if !headExists {
-		return true, nil
-	}
-	return branchTree != headTree, nil
+	return repoHasUnmergedChanges(ctx, top, root, prefix, key, "")
 }
 
 func treeOf(ctx context.Context, top, rev string) (string, bool, error) {
@@ -173,7 +130,7 @@ func treeOf(ctx context.Context, top, rev string) (string, bool, error) {
 	return strings.TrimSpace(string(out)), true, nil
 }
 
-func (m Manager) resetBranchToBaseline(ctx context.Context, top, root, key string) error {
+func (m Manager) resetBranchToBaseline(ctx context.Context, top, root, key, repoName string) error {
 	baseline, ok := checkpoint.ResolveRef(ctx, top, baselineRef(key))
 	if !ok {
 		return nil
@@ -193,7 +150,7 @@ func (m Manager) resetBranchToBaseline(ctx context.Context, top, root, key strin
 	}
 	for _, e := range entries {
 		if e.Branch == branch && pathIsDir(e.Path) {
-			if _, entryKey, ok := managedLayout(root, e); !ok || entryKey != key {
+			if _, entryKey, entryRepo, ok := parseManagedLayout(root, e); !ok || entryKey != key || entryRepo != repoName {
 				return nil
 			}
 		}
