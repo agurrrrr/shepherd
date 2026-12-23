@@ -2280,9 +2280,10 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 	// Send the initial user prompt as a stream-json line. With --input-format
 	// stream-json the prompt is NOT passed via stdin as plain text — it must be
 	// a JSON envelope: {"type":"user","message":{"role":"user","content":"..."}}.
-	if _, err := stdinPipe.Write([]byte(streamJSONUserMessage(prompt))); err != nil {
-		return nil, fmt.Errorf("failed to write initial prompt to stdin: %w", err)
-	}
+	// A CLI that exits before reading it closes the pipe and the write fails;
+	// the stdout reader and exit status still hold the verdict, so don't drop
+	// the output over it.
+	_, _ = stdinPipe.Write([]byte(streamJSONUserMessage(prompt)))
 
 	// Dispatch injected prompts to claude's stdin. Each injection becomes a new
 	// user turn in the same session. The goroutine exits when injectCh is
@@ -2322,42 +2323,48 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 
 	// Read stdout. forEachStreamLine survives 1MB+ image tool results that
 	// used to stop a bufio.Scanner before the result event arrived.
-	go forEachStreamLine(ctx, stdout, func(line string) {
-		mu.Lock()
-		outputBuilder.WriteString(line + "\n")
-		mu.Unlock()
+	stdoutDone := make(chan struct{})
+	go func() {
+		defer close(stdoutDone)
+		forEachStreamLine(ctx, stdout, func(line string) {
+			mu.Lock()
+			outputBuilder.WriteString(line + "\n")
+			mu.Unlock()
 
-		// Detect the result event for the current turn so the main loop
-		// can close stdin and let claude exit.
-		if isStreamResultEvent(line) {
-			select {
-			case resultReceived <- struct{}{}:
-			default:
+			// Detect the result event for the current turn so the main loop
+			// can close stdin and let claude exit.
+			if isStreamResultEvent(line) {
+				select {
+				case resultReceived <- struct{}{}:
+				default:
+				}
 			}
-		}
 
-		// Detect AskUserQuestion — signal to stop the task
-		if q := extractAskUserQuestion(line); q != "" {
-			select {
-			case questionCh <- q:
-			default:
+			// Detect AskUserQuestion — signal to stop the task
+			if q := extractAskUserQuestion(line); q != "" {
+				select {
+				case questionCh <- q:
+				default:
+				}
 			}
-		}
 
-		// Try to parse stream-json
-		parsed := parseStreamLine(line)
-		if opts.OnOutput != nil {
-			if parsed != "" {
-				opts.OnOutput(parsed)
-			} else if opts.ShowRawOutput && strings.TrimSpace(line) != "" {
-				// Raw output on parse failure (for debugging)
-				opts.OnOutput("[raw] " + line)
+			// Try to parse stream-json
+			parsed := parseStreamLine(line)
+			if opts.OnOutput != nil {
+				if parsed != "" {
+					opts.OnOutput(parsed)
+				} else if opts.ShowRawOutput && strings.TrimSpace(line) != "" {
+					// Raw output on parse failure (for debugging)
+					opts.OnOutput("[raw] " + line)
+				}
 			}
-		}
-	})
+		})
+	}()
 
 	// Read stderr (error messages)
+	stderrDone := make(chan struct{})
 	go func() {
+		defer close(stderrDone)
 		scanner := bufio.NewScanner(stderr)
 		for scanner.Scan() {
 			if ctx.Err() != nil {
@@ -2370,14 +2377,21 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 		}
 	}()
 
-	// Wait for completion or AskUserQuestion
-	cmdDone := make(chan error, 1)
+	// Wait for both pipes to reach EOF before cmd.Wait. Wait closes the
+	// StdoutPipe read end as soon as the process exits, so calling it while the
+	// stdout reader is still draining discards buffered stream-json lines — a
+	// CLI that prints its result and exits immediately failed intermittently
+	// with "Claude Code returned empty output".
+	readersDone := make(chan struct{})
 	go func() {
-		cmdDone <- cmd.Wait()
+		<-stdoutDone
+		<-stderrDone
+		close(readersDone)
 	}()
 
+	// Wait for completion or AskUserQuestion
 	select {
-	case err = <-cmdDone:
+	case <-readersDone:
 		// Normal completion — continue with existing error handling below
 	case q := <-questionCh:
 		// Claude asked a question — stop the task
@@ -2386,7 +2400,8 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 		}
 		cancel()
 		killProcessGroup(cmd)
-		<-cmdDone // Wait for process to exit
+		<-readersDone // Drain both pipes before Wait
+		_ = cmd.Wait()
 		return nil, fmt.Errorf("question: %s", q)
 	case <-resultReceived:
 		// The current turn produced its final "result" event. Close stdin so
@@ -2394,8 +2409,9 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 		// Injections queued during the run have already been dispatched; ones
 		// still pending are treated as no-ops (the run is effectively done).
 		_ = stdinPipe.Close()
-		err = <-cmdDone
+		<-readersDone
 	}
+	err = cmd.Wait()
 
 	mu.Lock()
 	fullOutput := outputBuilder.String()
