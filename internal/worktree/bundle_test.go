@@ -600,3 +600,42 @@ func assertNoBundleTraces(t *testing.T, repo, key, bundleRoot string) {
 		t.Fatalf("repo %s refs/shepherd = %q; want empty", repo, out)
 	}
 }
+
+func TestScanRepositoriesSkipRules(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	newChildRepo(t, dir, "api", true)
+	// Decoys that are repositories themselves: the scan must skip them by
+	// name, so removing the skip rule from scanChildRepositories fails here.
+	newChildRepo(t, dir, "node_modules", true)
+	newChildRepo(t, dir, "proj.worktrees", true)
+	newChildRepo(t, dir, ".hidden", true)
+	if err := os.Mkdir(filepath.Join(dir, "plain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ScanRepositories(dir); strings.Join(got, ",") != "api" {
+		t.Fatalf("ScanRepositories = %v; want [api]", got)
+	}
+	layout, err := Classify(ctx, dir)
+	if err != nil || layout.Kind != ProjectRepositoryBundle || strings.Join(layout.Repositories, ",") != "api" {
+		t.Fatalf("Classify = %+v, %v; want bundle [api]", layout, err)
+	}
+}
+
+func TestScanRepositoriesWithUnsafeName(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	newChildRepo(t, dir, "api", true)
+	newChildRepo(t, dir, "my~repo", true)
+
+	// Classify rejects the whole folder because of the unsafe name, but the
+	// git tab still lists the repositories that remain (shepherd#57).
+	if got := ScanRepositories(dir); strings.Join(got, ",") != "api" {
+		t.Fatalf("ScanRepositories = %v; want [api]", got)
+	}
+	layout, err := Classify(ctx, dir)
+	if layout.Kind != ProjectNotRepository || err == nil || !strings.Contains(err.Error(), "my~repo") {
+		t.Fatalf("Classify = %+v, %v; want not repository naming my~repo", layout, err)
+	}
+}

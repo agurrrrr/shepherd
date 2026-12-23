@@ -310,6 +310,7 @@ func New(processor *queue.Processor, sched *scheduler.Scheduler, webFS fs.FS, co
 	api.Get("/projects/:name/files/content/*", s.handleGetFileContent)
 
 	// Git
+	api.Get("/projects/:name/git/repos", s.handleGitRepos)
 	api.Get("/projects/:name/git/log", s.handleGitLog)
 	api.Get("/projects/:name/git/branches", s.handleGitBranches)
 	api.Get("/projects/:name/git/commits/:hash", s.handleGitCommitDetail)

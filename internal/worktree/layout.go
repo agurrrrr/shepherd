@@ -42,11 +42,12 @@ type ProjectLayout struct {
 //
 // A child folder is a bundle repository when it is a direct child of
 // projectDir and is the top level of a git working tree (its .git is a folder
-// or a regular file). Hidden folders (names starting with ".") and symlinks are
-// skipped. A repository folder whose name is not a safe path segment and git
-// ref component makes the whole folder not a repository; its reason names the
-// folder. When the folder is not a repository, the returned error is non-nil
-// and its message equals layout.Reason.
+// or a regular file). Hidden folders (names starting with "."), symlinks,
+// "node_modules", and shepherd worktree roots ("<name>.worktrees") are
+// skipped. A repository folder whose name is not safe makes the whole folder
+// not a repository; its reason names the folder.
+// When the folder is not a repository, the returned error is non-nil and its
+// message equals layout.Reason.
 //
 // Example:
 //
@@ -102,6 +103,18 @@ func (e *notRepositoryError) Is(target error) bool { return target == checkpoint
 // for repositories, so a huge folder cannot slow the answer down.
 const maxScannedEntries = 1000
 
+// ScanRepositories lists the git repositories directly inside dir, sorted by
+// name: immediate subfolders whose .git is a folder or a regular file. Hidden
+// folders, symlinks, "node_modules", shepherd worktree roots ("<name>.worktrees"),
+// and folders whose name is not a safe path segment and git ref component are
+// skipped. At most maxScannedEntries entries are inspected. Classify treats
+// unsafe names more strictly: a single unsafe-named repository folder makes
+// the whole project folder not a repository, so the two lists differ there.
+func ScanRepositories(dir string) []string {
+	repos, _ := scanChildRepositories(dir)
+	return repos
+}
+
 func scanChildRepositories(dir string) (repos, invalid []string) {
 	f, err := os.Open(dir)
 	if err != nil {
@@ -111,7 +124,8 @@ func scanChildRepositories(dir string) (repos, invalid []string) {
 	entries, _ := f.ReadDir(maxScannedEntries)
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".") {
+		if strings.HasPrefix(name, ".") || name == "node_modules" ||
+			strings.HasSuffix(name, ".worktrees") {
 			continue
 		}
 		if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {

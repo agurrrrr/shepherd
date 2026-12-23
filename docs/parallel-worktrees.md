@@ -640,8 +640,9 @@ Rules:
 - **Skipped folders**: symlink folders are skipped. Hidden folders (names
   starting with `.`) are skipped because they are git metadata or editor/tool
   config folders (`.git`, `.vscode`, `.idea`) rather than project
-  repositories. Scanning is capped at `maxScannedEntries` (1000) direct
-  entries, the same bound as before.
+  repositories. `node_modules` dependency folders and shepherd worktree
+  roots (`<name>.worktrees`) are skipped too. Scanning is capped at
+  `maxScannedEntries` (1000) direct entries, the same bound as before.
 - **Repository names**: a name must be both a safe path segment and a safe git
   ref component. Korean names and names with internal spaces are supported
   (`웹 앱`, `api 서버`). Leading/trailing spaces, a leading dot, a trailing dot,

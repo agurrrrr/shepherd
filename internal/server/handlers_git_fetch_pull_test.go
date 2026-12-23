@@ -337,6 +337,53 @@ func TestGitPullRefusedWhileTaskRunning(t *testing.T) {
 	}
 }
 
+// A task running in a bundle folder (the project path, not a git repository
+// itself) also guards a pull into one of the bundle's repositories.
+func TestGitPullRefusedWhileBundleTaskRunning(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	base := t.TempDir()
+	remoteDir := filepath.Join(base, "remote.git")
+	bundleDir := filepath.Join(base, "bundle")
+	apiDir := filepath.Join(bundleDir, "api")
+	elsewhereDir := filepath.Join(base, "elsewhere")
+
+	gitOutputAt(t, base, "init", "-q", "--bare", "-b", "main", remoteDir)
+	if err := os.MkdirAll(bundleDir, 0o755); err != nil {
+		t.Fatalf("mkdir bundle: %v", err)
+	}
+	gitOutputAt(t, base, "clone", "-q", remoteDir, apiDir)
+	gitOutputAt(t, apiDir, "config", "user.name", "test")
+	gitOutputAt(t, apiDir, "config", "user.email", "test@example.com")
+	commitFile(t, apiDir, "a.txt", "one\n", "initial")
+	gitOutputAt(t, apiDir, "push", "-q", "-u", "origin", "main")
+	gitOutputAt(t, base, "clone", "-q", remoteDir, elsewhereDir)
+	gitOutputAt(t, elsewhereDir, "config", "user.name", "test")
+	gitOutputAt(t, elsewhereDir, "config", "user.email", "test@example.com")
+	commitFile(t, elsewhereDir, "b.txt", "remote\n", "remote commit")
+	gitOutputAt(t, elsewhereDir, "push", "-q", "origin", "main")
+
+	app := setupGitSyncProject(t, bundleDir)
+	db.Client().Task.Create().
+		SetPrompt("work in the bundle folder").
+		SetStatus(entTask.StatusRunning).
+		SetCheckpointDir(bundleDir).
+		SaveX(context.Background())
+
+	headBefore := gitOutputAt(t, apiDir, "rev-parse", "HEAD")
+	code, payload, body := postGitSync(t, app, "/api/projects/demo/git/pull?repo=api", `{}`)
+	if code != http.StatusConflict {
+		t.Fatalf("bundle pull with running task status = %d, want 409 (body=%s)", code, body)
+	}
+	if msg, _ := payload["message"].(string); !strings.Contains(msg, "running") {
+		t.Errorf("message = %q, want it to name the running task", msg)
+	}
+	if gitOutputAt(t, apiDir, "rev-parse", "HEAD") != headBefore {
+		t.Error("api HEAD moved after a refused pull")
+	}
+}
+
 func TestGitPullDetachedOrNoUpstream(t *testing.T) {
 	cloneDir, _ := newFetchPullRepo(t)
 	app := setupGitSyncProject(t, cloneDir)
