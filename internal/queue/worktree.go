@@ -98,6 +98,25 @@ func setThreadConflict(threadID int, conflicts []string) {
 	setThreadMergeState(threadID, entThread.MergeStateConflict, strings.Join(conflicts, "\n"))
 }
 
+// clearLostWorktreeMergeState moves a pending or conflict thread to none when
+// its missing worktree was recreated from the last merged baseline: the
+// unmerged changes that state described are gone and nothing is left to merge.
+func clearLostWorktreeMergeState(threadID int) {
+	ctx := context.Background()
+	client := db.Client()
+	th, err := client.Thread.Query().
+		Where(entThread.ID(threadID)).
+		Select(entThread.FieldMergeState).
+		Only(ctx)
+	if err != nil {
+		log.Printf("[queue] thread #%d lost worktree state check: %v", threadID, err)
+		return
+	}
+	if th.MergeState == entThread.MergeStatePending || th.MergeState == entThread.MergeStateConflict {
+		setThreadMergeState(threadID, entThread.MergeStateNone, "")
+	}
+}
+
 // markThreadPendingIfDirty leaves the thread pending when its worktree still
 // holds changes a failed or stopped run did not merge.
 func markThreadPendingIfDirty(ctx context.Context, projectDir string, threadID int) {
@@ -392,6 +411,12 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 		})
 		if err != nil {
 			return "", false, fmt.Errorf("ensure worktree: %w", err)
+		}
+		if wt.Recreated {
+			if emit != nil {
+				emit("🌳 worktree folder was missing; recreated from the last merged state\n")
+			}
+			clearLostWorktreeMergeState(threadID)
 		}
 		if err := runWorktreeSetup(ctx, project, wt, taskID, slot, threadID, emit, stop); err != nil {
 			return "", false, err
