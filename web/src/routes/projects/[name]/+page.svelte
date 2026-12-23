@@ -15,6 +15,7 @@
 	} from '$lib/threadBuffers.js';
 	import { thinkingByProject } from '$lib/stores.js';
 	import { t } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import ThreadTabs from '$lib/components/ThreadTabs.svelte';
 	import ThreadPane from '$lib/components/ThreadPane.svelte';
@@ -161,6 +162,7 @@
 	);
 
 	// Provider 사용유무 (설정에서 끄면 선택지에서 숨김). 기본 모두 켜짐.
+	// auto는 설정 토글 대상이 아니라(provider_enabled_auto 없음) 항상 보인다.
 	let providerEnabled = $state({ claude: true, opencode: true, pi: true, grok: true, codex: true, antigravity: true, embedded: true, magi: true });
 	const PROVIDER_OPTIONS = [
 		{ value: 'claude', label: 'Claude' },
@@ -170,7 +172,8 @@
 		{ value: 'codex', label: 'Codex' },
 		{ value: 'antigravity', label: 'Antigravity' },
 		{ value: 'embedded', label: 'Embedded' },
-		{ value: 'magi', label: 'MAGI 🧠' }
+		{ value: 'magi', label: 'MAGI 🧠' },
+		{ value: 'auto', label: 'Auto' }
 	];
 	// Model option list for the effective provider.
 	let activeModelOptions = $derived(
@@ -1053,8 +1056,8 @@
 							onchange={changeDefaultProvider}>
 							<option value="">{$t('project.followGlobal')}</option>
 							{#each PROVIDER_OPTIONS as opt}
-								{#if providerEnabled[opt.value] || (project.default_provider || globalDefaultProvider) === opt.value}
-									<option value={opt.value}>{opt.label}{!providerEnabled[opt.value] ? ' (off)' : ''}</option>
+								{#if providerEnabled[opt.value] !== false || (project.default_provider || globalDefaultProvider) === opt.value}
+									<option value={opt.value}>{opt.label}{providerEnabled[opt.value] === false ? ' (off)' : ''}</option>
 								{/if}
 							{/each}
 						</select>
@@ -1275,8 +1278,8 @@
 									</div>
 									<div class="sc-prompt">{truncate(sc.prompt, 100)}</div>
 									<div class="sc-meta">
-										{#if sc.next_run}<span>Next: {sc.next_run}</span>{/if}
-										{#if sc.last_run}<span>Last: {sc.last_run}</span>{/if}
+										{#if sc.next_run}<span>Next: {formatDateTime(sc.next_run)}</span>{/if}
+										{#if sc.last_run}<span>Last: {formatDateTime(sc.last_run)}</span>{/if}
 									</div>
 								</div>
 							{/each}

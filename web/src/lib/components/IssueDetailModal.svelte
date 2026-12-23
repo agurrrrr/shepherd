@@ -4,6 +4,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import MarkdownBody from '$lib/components/MarkdownBody.svelte';
 	import { t, translate, enumLabel } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	// Issue detail modal shared by the project Issues tab and the Shepherd
 	// board (#599). The project screen (IssueTab) used to own this markup; it
@@ -36,8 +37,8 @@
 
 	// Provider/model overrides (#11): empty means follow the project default.
 	// The selects auto-save on change; model options come from the daemon's
-	// model list for the selected provider (the global default provider when
-	// the issue follows the project).
+	// model list for the selected provider (the project default provider when
+	// the issue follows it, then the global default).
 	const PROVIDER_OPTIONS = [
 		{ value: 'claude', label: 'Claude' },
 		{ value: 'opencode', label: 'OpenCode' },
@@ -52,9 +53,17 @@
 	let providerSel = $state('');
 	let modelSel = $state('');
 	let modelOptions = $state({});
+	let projectDefaultProvider = $state('');
 	let globalDefaultProvider = $state('claude');
 
-	let modelOptsProvider = $derived(providerSel || globalDefaultProvider || 'claude');
+	// Model list follows the effective provider: the issue's own choice, else
+	// the project default, else the global default (dispatch order: task →
+	// issue → project → global). "auto" folds into claude for display, like
+	// the projects screen and the processor do.
+	let modelOptsProvider = $derived.by(() => {
+		const p = providerSel || projectDefaultProvider || globalDefaultProvider || 'claude';
+		return p === 'auto' ? 'claude' : p;
+	});
 	let modelOptsForSel = $derived(modelOptions[modelOptsProvider] || []);
 
 	const typeIcons = {
@@ -96,6 +105,16 @@
 		if (projectName && currentId) load();
 	});
 
+	// The project default provider drives the model list when the issue has
+	// none. projectName can change while the modal stays mounted (Shepherd
+	// board opens issues from other projects), so this keys on the prop.
+	$effect(() => {
+		if (!projectName) return;
+		apiGet(`/api/projects/${encodeURIComponent(projectName)}`).then((res) => {
+			if (res?.success) projectDefaultProvider = res.data?.default_provider || '';
+		});
+	});
+
 	// Keep the override selects in step with the loaded issue.
 	$effect(() => {
 		if (issue) {
@@ -115,7 +134,7 @@
 
 	async function onProviderChange(e) {
 		const value = e.target.value;
-		const opts = modelOptions[value || globalDefaultProvider] || [];
+		const opts = modelOptions[value || projectDefaultProvider || globalDefaultProvider] || [];
 		// A model belonging to the old provider would not run on the new one,
 		// so clear it together with the provider change.
 		if (modelSel && !opts.some((o) => o.id === modelSel)) {
@@ -301,12 +320,12 @@
 						</span>
 					{/if}
 					{#if issue.started_at}
-						<span class="detail-meta">{$t('issue.startedAt', { time: issue.started_at })}</span>
+						<span class="detail-meta">{$t('issue.startedAt', { time: formatDateTime(issue.started_at) })}</span>
 					{/if}
 					{#if issue.completed_at}
-						<span class="detail-meta">{$t('issue.completedAt', { time: issue.completed_at })}</span>
+						<span class="detail-meta">{$t('issue.completedAt', { time: formatDateTime(issue.completed_at) })}</span>
 					{/if}
-					<span class="detail-meta">{$t('issue.createdAt', { time: issue.created_at })}</span>
+					<span class="detail-meta">{$t('issue.createdAt', { time: formatDateTime(issue.created_at) })}</span>
 				</div>
 
 				<!-- Provider/model overrides (#11): empty = follow the project default -->
@@ -437,7 +456,7 @@
 							{#if task.summary}
 								<span class="task-summary">{task.summary}</span>
 							{/if}
-							<span class="task-date">{task.created_at}</span>
+							<span class="task-date">{formatDateTime(task.created_at)}</span>
 						</div>
 						{/each}
 					</div>

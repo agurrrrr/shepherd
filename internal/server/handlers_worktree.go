@@ -37,7 +37,7 @@ func (s *Server) handleListProjectWorktrees(c *fiber.Ctx) error {
 			"branch":        wt.Branch,
 			"path":          wt.Path,
 			"size_bytes":    wt.SizeBytes,
-			"last_activity": wt.LastActivity.Format(threadTimeLayout),
+			"last_activity": apiTime(wt.LastActivity),
 		})
 	}
 	return success(c, out)

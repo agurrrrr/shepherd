@@ -134,27 +134,6 @@ func GetNext(usedNames []string) string {
 	}
 }
 
-// IsValid checks if the given name is valid.
-func IsValid(name string) bool {
-	for _, n := range GetAll() {
-		if n == name {
-			return true
-		}
-	}
-
-	// Check numbered names (양13, 양14, ...)
-	if len(name) >= 2 && name[:len("양")] == "양" {
-		for _, c := range name[len("양"):] {
-			if c < '0' || c > '9' {
-				return false
-			}
-		}
-		return true
-	}
-
-	return false
-}
-
 // Count returns the total number of names in the pool.
 func Count() int {
 	return len(GetAll())

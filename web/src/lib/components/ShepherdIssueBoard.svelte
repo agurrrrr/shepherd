@@ -7,6 +7,7 @@
 	import SectionHeader from '$lib/components/SectionHeader.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { t, translate, enumLabel } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	// Cross-project issue board (#621, split out of routes/shepherd/+page.svelte;
 	// board itself from #599). GET /api/issues (cross-project). One request per
@@ -301,7 +302,7 @@
 									{#if issue.last_task_status}
 										<span class="task-state mono num" class:ok={issue.last_task_status === 'completed'} class:bad={issue.last_task_status === 'failed'}>{$t('board.lastTask', { status: issue.last_task_status })}</span>
 									{/if}
-									<span class="mono num card-time">{issue.updated_at}</span>
+									<span class="mono num card-time">{formatDateTime(issue.updated_at)}</span>
 								</div>
 							</div>
 						{/each}

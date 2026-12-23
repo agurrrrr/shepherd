@@ -56,7 +56,7 @@ func apiThreadWorktree(t *testing.T, proj *ent.Project, th *ent.Thread) worktree
 	if err != nil {
 		t.Fatal(err)
 	}
-	wt, err := worktree.ManagerForProject(proj.Path, filepath.Join(config.GetConfigDir(), "worktrees")).Ensure(ctx, worktree.Spec{
+	wt, err := worktree.ManagerForNewWorktree(proj.Path, filepath.Join(config.GetConfigDir(), "worktrees")).Ensure(ctx, worktree.Spec{
 		Project:    proj.Name,
 		ProjectDir: proj.Path,
 		Key:        "thread-" + strconv.Itoa(th.ID),
@@ -217,5 +217,22 @@ func TestConfigWorktreeRetentionDays(t *testing.T) {
 	}
 	if data = configGet(t, app); toInt(data["worktree_retention_days"]) != 3 {
 		t.Errorf("GET after patch = %v, want 3", data["worktree_retention_days"])
+	}
+}
+
+func TestListWorktreesDoesNotCreateRoot(t *testing.T) {
+	app := worktreeAPIApp(t)
+	ctx := context.Background()
+	client := db.Client()
+	dir := newGitProjectFolder(t)
+	client.Project.Create().SetName("solo").SetPath(dir).SetParallelism(1).SaveX(ctx)
+	root := filepath.Join(filepath.Dir(dir), filepath.Base(dir)+".worktrees")
+
+	code, out := getJSON(t, app, "/api/projects/solo/worktrees")
+	if code != http.StatusOK {
+		t.Fatalf("list worktrees: %d %v", code, out)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("GET worktrees created root %s", root)
 	}
 }

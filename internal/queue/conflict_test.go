@@ -26,7 +26,7 @@ func conflictFixture(t *testing.T, client *ent.Client, name string) (*ent.Projec
 	ctx := context.Background()
 	proj := newGitProject(t, client, name, 2)
 	th := newThread(t, client, proj, "conflicted thread")
-	mgr := projectWorktreeManager(proj.Path)
+	mgr := newProjectWorktreeManager(proj.Path)
 	snap, err := checkpoint.Take(ctx, proj.Path, "", "conflict fixture start")
 	if err != nil {
 		t.Fatal(err)

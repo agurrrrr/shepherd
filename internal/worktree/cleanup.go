@@ -11,20 +11,44 @@ import (
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 )
 
-// ManagerForProject returns the manager for a project folder. Its root sits
-// beside the project folder when the parent is writable
-// (<parent>/<project>.worktrees, docs/parallel-worktrees.md); otherwise it
-// falls back to fallbackRoot. The root is never inside the project.
+// ManagerForProject returns the manager for a project folder's existing
+// worktrees. Its root sits beside the project folder
+// (<parent>/<project>.worktrees, docs/parallel-worktrees.md) when that folder
+// exists; otherwise it is fallbackRoot. It never creates the root folder, so
+// read, cleanup and removal paths treat a missing root as empty. Use
+// ManagerForNewWorktree before adding a worktree.
 func ManagerForProject(projectDir, fallbackRoot string) Manager {
-	clean := filepath.Clean(projectDir)
-	parent, base := filepath.Dir(clean), filepath.Base(clean)
-	if parent != "" && parent != clean {
-		candidate := filepath.Join(parent, base+".worktrees")
+	if candidate, ok := besideProjectRoot(projectDir); ok {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return Manager{Root: candidate}
+		}
+	}
+	return Manager{Root: fallbackRoot}
+}
+
+// ManagerForNewWorktree returns the manager to add a missing worktree with.
+// Its root sits beside the project folder when that folder already exists or
+// can be created, and is fallbackRoot otherwise (for example when the parent
+// is not writable). The root is never inside the project.
+func ManagerForNewWorktree(projectDir, fallbackRoot string) Manager {
+	if candidate, ok := besideProjectRoot(projectDir); ok {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return Manager{Root: candidate}
+		}
 		if err := os.MkdirAll(candidate, 0o755); err == nil {
 			return Manager{Root: candidate}
 		}
 	}
 	return Manager{Root: fallbackRoot}
+}
+
+func besideProjectRoot(projectDir string) (string, bool) {
+	clean := filepath.Clean(projectDir)
+	parent, base := filepath.Dir(clean), filepath.Base(clean)
+	if parent == "" || parent == clean {
+		return "", false
+	}
+	return filepath.Join(parent, base+".worktrees"), true
 }
 
 // ProjectRoot returns the directory holding project's managed worktrees below

@@ -632,7 +632,7 @@ func TestDispatchSyncConflictStopsTheRun(t *testing.T) {
 
 	// The thread's worktree exists with an unmerged edit, and the project
 	// folder holds a different edit of the same line.
-	mgr := projectWorktreeManager(proj.Path)
+	mgr := newProjectWorktreeManager(proj.Path)
 	snap, err := checkpoint.Take(ctx, proj.Path, "", "test start point")
 	if err != nil {
 		t.Fatal(err)
@@ -683,7 +683,7 @@ func TestRecoverStuckTasksMarksPendingWorktreeThread(t *testing.T) {
 
 	proj := newGitProject(t, client, "crashed", 2)
 	th := newThread(t, client, proj, "one")
-	mgr := projectWorktreeManager(proj.Path)
+	mgr := newProjectWorktreeManager(proj.Path)
 	snap, err := checkpoint.Take(ctx, proj.Path, "", "test start point")
 	if err != nil {
 		t.Fatal(err)
