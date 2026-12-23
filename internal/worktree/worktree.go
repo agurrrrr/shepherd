@@ -275,6 +275,9 @@ func ensureRepoWorktree(ctx context.Context, top, target, branch, key, startPoin
 				return false, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
 			}
 		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return false, fmt.Errorf("create worktree root %s: %w", filepath.Dir(target), err)
+		}
 		if err := runWorktreeAdd(ctx, top, target, branch, ""); err != nil {
 			return false, err
 		}
@@ -296,6 +299,9 @@ func ensureRepoWorktree(ctx context.Context, top, target, branch, key, startPoin
 	}
 	if !checkpoint.CommitExists(ctx, top, startPoint) {
 		return false, fmt.Errorf("%w: %q is not a commit", ErrInvalidStartPoint, startPoint)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return false, fmt.Errorf("create worktree root %s: %w", filepath.Dir(target), err)
 	}
 	if err := runWorktreeAdd(ctx, top, target, branch, startPoint); err != nil {
 		return false, err

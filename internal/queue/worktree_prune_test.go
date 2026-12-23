@@ -447,3 +447,19 @@ func TestPruneRetentionRecreatesWorktreeOnNextTask(t *testing.T) {
 		t.Errorf("project second.txt = %q, err %v; want merged", got, err)
 	}
 }
+
+func TestPruneProjectWorktreesDoesNotCreateRoot(t *testing.T) {
+	client := assignTestEnv(t)
+	ctx := context.Background()
+	proj := newGitProject(t, client, "solo", 1)
+	root := filepath.Join(filepath.Dir(proj.Path), filepath.Base(proj.Path)+".worktrees")
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("root exists before prune: %v", err)
+	}
+	if _, err := PruneProjectWorktrees(ctx, proj, time.Now(), 7); err != nil {
+		t.Fatalf("PruneProjectWorktrees: %v", err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("prune created root %s", root)
+	}
+}

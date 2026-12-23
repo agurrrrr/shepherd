@@ -12,15 +12,25 @@ import (
 )
 
 // ManagerForProject returns the manager for a project folder. Its root sits
-// beside the project folder when the parent is writable
+// beside the project folder when that parent is writable
 // (<parent>/<project>.worktrees, docs/parallel-worktrees.md); otherwise it
-// falls back to fallbackRoot. The root is never inside the project.
+// falls back to fallbackRoot. The root is never inside the project, and the
+// root folder is created only when Ensure adds a worktree.
 func ManagerForProject(projectDir, fallbackRoot string) Manager {
 	clean := filepath.Clean(projectDir)
 	parent, base := filepath.Dir(clean), filepath.Base(clean)
 	if parent != "" && parent != clean {
 		candidate := filepath.Join(parent, base+".worktrees")
-		if err := os.MkdirAll(candidate, 0o755); err == nil {
+		info, err := os.Stat(candidate)
+		switch {
+		case err == nil && info.IsDir():
+			return Manager{Root: candidate}
+		case err == nil:
+			return Manager{Root: fallbackRoot}
+		case !errors.Is(err, os.ErrNotExist):
+			return Manager{Root: fallbackRoot}
+		}
+		if info, err := os.Stat(parent); err == nil && info.IsDir() && directoryWritable(parent) {
 			return Manager{Root: candidate}
 		}
 	}
