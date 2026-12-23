@@ -156,6 +156,7 @@ func TestHandleGitLogAndBranchesHideShepherdBranches(t *testing.T) {
 	}
 	cmd("commit", "-qam", "worktree commit")
 	cmd("checkout", "-q", "-")
+	cmd("worktree", "add", "-q", filepath.Join(t.TempDir(), "thread-1"), "shepherd/thread-1")
 	cmd("branch", "shepherd/at-head")
 
 	s := &Server{hub: NewSSEHub()}
