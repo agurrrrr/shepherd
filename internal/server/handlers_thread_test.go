@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -25,9 +26,12 @@ func threadApp(t *testing.T) *fiber.App {
 	app.Post("/api/projects/:name/threads", s.handleCreateThread)
 	app.Get("/api/threads/:id", s.handleGetThread)
 	app.Patch("/api/threads/:id", s.handleUpdateThread)
+	app.Delete("/api/threads/:id", s.handleDeleteThread)
 	app.Get("/api/tasks", s.handleListTasks)
 	app.Post("/api/tasks", s.handleCreateTask)
 	app.Get("/api/tasks/:id", s.handleGetTask)
+	app.Post("/api/projects/:name/issues/:id/execute", s.handleExecuteIssue)
+	app.Delete("/api/projects/:name/issues/:id", s.handleDeleteIssue)
 	return app
 }
 
@@ -57,6 +61,57 @@ func dataMap(payload map[string]any) map[string]any {
 func intField(m map[string]any, key string) int {
 	f, _ := m[key].(float64)
 	return int(f)
+}
+
+// TestIssueThreadDeleteAPI (#37): a live issue's thread stays open, and after
+// the issue is deleted the remaining thread can be closed and removed.
+func TestIssueThreadDeleteAPI(t *testing.T) {
+	app := threadApp(t)
+	ctx := context.Background()
+	client := db.Client()
+	proj := client.Project.Create().SetName("alpha").SetPath("/ws/alpha").SaveX(ctx)
+	iss := client.Issue.Create().SetTitle("Issue to delete").SetProject(proj).SaveX(ctx)
+	issueID := iss.ID
+
+	if code, out := postJSON(t, app, "/api/projects/alpha/issues/"+strconv.Itoa(issueID)+"/execute", nil); code != http.StatusOK {
+		t.Fatalf("execute issue: %d %v", code, out)
+	}
+
+	code, out := getJSON(t, app, "/api/projects/alpha/threads")
+	if code != http.StatusOK {
+		t.Fatalf("list threads after execute: %d %v", code, out)
+	}
+	var issueThreadID int
+	for _, row := range out["data"].([]any) {
+		rowMap := row.(map[string]any)
+		if rowMap["kind"] == "issue" && intField(rowMap, "issue_id") == issueID {
+			issueThreadID = intField(rowMap, "id")
+		}
+	}
+	if issueThreadID == 0 {
+		t.Fatalf("issue thread not listed: %v", out)
+	}
+
+	code, out = patchJSON(t, app, "/api/threads/"+strconv.Itoa(issueThreadID), map[string]any{"status": "closed"})
+	if msg, _ := out["message"].(string); code != http.StatusConflict || !strings.Contains(msg, "an issue thread stays open") {
+		t.Fatalf("close live issue thread: %d %v, want 409 an issue thread stays open", code, out)
+	}
+
+	code, out = deleteJSON(t, app, "/api/projects/alpha/issues/"+strconv.Itoa(issueID))
+	if code != http.StatusOK {
+		t.Fatalf("delete issue: %d %v", code, out)
+	}
+	code, out = patchJSON(t, app, "/api/threads/"+strconv.Itoa(issueThreadID), map[string]any{"status": "closed"})
+	if code != http.StatusOK {
+		t.Fatalf("close deleted issue thread: %d %v", code, out)
+	}
+	code, out = deleteJSON(t, app, "/api/threads/"+strconv.Itoa(issueThreadID))
+	if code != http.StatusOK {
+		t.Fatalf("delete deleted issue thread: %d %v", code, out)
+	}
+	if code, _ := getJSON(t, app, "/api/threads/"+strconv.Itoa(issueThreadID)); code != http.StatusNotFound {
+		t.Errorf("deleted issue thread still readable: %d, want 404", code)
+	}
 }
 
 func TestThreadAPI(t *testing.T) {

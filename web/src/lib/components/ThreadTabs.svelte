@@ -10,10 +10,11 @@
 	// mark, unread-output badge, merge-state badge.
 	// "New conversation" opens a thread via POST and the parent switches to it.
 	// Rename, close and reopen act on the active tab through PATCH; when the
-	// server refuses (running/pending tasks, default or shepherd thread) the
-	// reason is shown under the row. Closing a closed thread only removes its
-	// tab. Every other conversation is in the conversation list: a searchable
-	// menu read one page at a time, whose rows open as tabs.
+	// server refuses (running/pending tasks, default/shepherd thread, or an
+	// issue thread whose issue still exists) the reason is shown under the
+	// row. Closing a closed thread only removes its tab. Every other
+	// conversation is in the conversation list: a searchable menu read one
+	// page at a time, whose rows open as tabs.
 	//
 	// threads: the tabs (thread JSON + `unread` from the buffer store).
 	// activeId: active thread id.

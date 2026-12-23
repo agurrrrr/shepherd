@@ -177,8 +177,8 @@ func (s *Server) handleGetThread(c *fiber.Ctx) error {
 }
 
 // PATCH /api/threads/:id — body {"title": "...", "status": "open"|"closed"},
-// both optional. Default and shepherd threads, and threads with a pending or
-// running task, cannot be closed (409).
+// both optional. Default and shepherd threads, live-issue threads, and threads
+// with a pending or running task, cannot be closed (409).
 func (s *Server) handleUpdateThread(c *fiber.Ctx) error {
 	ctx := context.Background()
 	id, err := strconv.Atoi(c.Params("id"))
