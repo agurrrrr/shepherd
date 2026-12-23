@@ -289,6 +289,24 @@ func TestDeleteThreadRules(t *testing.T) {
 		t.Errorf("task thread link still set (linked=%v, err=%v), want cleared", linked, err)
 	}
 
+	// A deleted issue's thread closes and deletes with its worktree and branch
+	// like a chat thread (#37).
+	iss := client.Issue.Create().SetTitle("deleted issue").SetProject(proj).SaveX(ctx)
+	issueTh := client.Thread.Create().SetKind(entThread.KindIssue).SetTitle("deleted issue").
+		SetStatus(entThread.StatusOpen).SetMergeState(entThread.MergeStateMerged).
+		SetProject(proj).SetIssue(iss).SaveX(ctx)
+	ensureThreadWorktree(t, proj, issueTh)
+	client.Issue.DeleteOneID(iss.ID).ExecX(ctx)
+	if err := CloseThread(ctx, client, client.Thread.GetX(ctx, issueTh.ID)); err != nil {
+		t.Fatalf("close deleted issue's thread: %v", err)
+	}
+	if err := DeleteThread(ctx, client, issueTh.ID, false); err != nil {
+		t.Fatalf("delete deleted issue's thread: %v", err)
+	}
+	if worktreeExists(proj, issueTh.ID) || branchExists(t, proj, threadWorktreeKey(issueTh.ID)) {
+		t.Error("deleted issue thread's worktree or branch remains")
+	}
+
 	// Open thread and default thread are refused.
 	open := client.Thread.Create().SetKind(entThread.KindChat).SetTitle("open").SetProject(proj).SaveX(ctx)
 	if err := DeleteThread(ctx, client, open.ID, true); !errors.Is(err, ErrThreadNotDeletable) {
