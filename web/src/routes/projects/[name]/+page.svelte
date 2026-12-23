@@ -162,6 +162,7 @@
 	);
 
 	// Provider 사용유무 (설정에서 끄면 선택지에서 숨김). 기본 모두 켜짐.
+	// auto는 설정 토글 대상이 아니라(provider_enabled_auto 없음) 항상 보인다.
 	let providerEnabled = $state({ claude: true, opencode: true, pi: true, grok: true, codex: true, antigravity: true, embedded: true, magi: true });
 	const PROVIDER_OPTIONS = [
 		{ value: 'claude', label: 'Claude' },
@@ -171,7 +172,8 @@
 		{ value: 'codex', label: 'Codex' },
 		{ value: 'antigravity', label: 'Antigravity' },
 		{ value: 'embedded', label: 'Embedded' },
-		{ value: 'magi', label: 'MAGI 🧠' }
+		{ value: 'magi', label: 'MAGI 🧠' },
+		{ value: 'auto', label: 'Auto' }
 	];
 	// Model option list for the effective provider.
 	let activeModelOptions = $derived(
@@ -1054,8 +1056,8 @@
 							onchange={changeDefaultProvider}>
 							<option value="">{$t('project.followGlobal')}</option>
 							{#each PROVIDER_OPTIONS as opt}
-								{#if providerEnabled[opt.value] || (project.default_provider || globalDefaultProvider) === opt.value}
-									<option value={opt.value}>{opt.label}{!providerEnabled[opt.value] ? ' (off)' : ''}</option>
+								{#if providerEnabled[opt.value] !== false || (project.default_provider || globalDefaultProvider) === opt.value}
+									<option value={opt.value}>{opt.label}{providerEnabled[opt.value] === false ? ' (off)' : ''}</option>
 								{/if}
 							{/each}
 						</select>
