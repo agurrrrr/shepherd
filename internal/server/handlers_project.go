@@ -128,6 +128,10 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 		"parallelism":      p.Parallelism,
 		"parallelism_max":  project.MaxParallelism,
 		"worktree_setup":   steps,
+		"repositories":     []string{},
+	}
+	if layout, err := worktree.Classify(c.Context(), p.Path); err == nil && layout.Kind == worktree.ProjectRepositoryBundle {
+		result["repositories"] = layout.Repositories
 	}
 	if ok, reason := worktree.Supported(c.Context(), p.Path); ok {
 		result["parallel_supported"] = true

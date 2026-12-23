@@ -94,8 +94,8 @@ func TestClassifyProject(t *testing.T) {
 	if layout.Kind != ProjectRepositoryBundle || strings.Join(layout.Repositories, ",") != strings.Join(wantRepos, ",") {
 		t.Fatalf("Classify(bundle) = %+v; want repos %v", layout, wantRepos)
 	}
-	if ok, reason := Supported(ctx, bundle); ok || !strings.Contains(reason, "it contains repositories (api, docs, gitfile and 1 more)") {
-		t.Fatalf("Supported(bundle) = %v, %q; want false with the current repository-list reason", ok, reason)
+	if ok, reason := Supported(ctx, bundle); !ok || reason != "" {
+		t.Fatalf("Supported(bundle) = %v, %q; want true with an empty reason", ok, reason)
 	}
 
 	korean := t.TempDir()

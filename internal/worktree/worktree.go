@@ -152,8 +152,10 @@ type RemoveOptions struct {
 }
 
 // Supported reports whether the project's conversations can run in their own
-// worktrees: projectDir is inside a git working tree and git is new enough to
-// merge them back. When they cannot, reason says why on one line.
+// worktrees: projectDir is inside a git working tree or is a repository bundle
+// whose every repository passes checkpoint.Probe, and git is new enough to
+// merge them back. When they cannot, reason says why on one line; for a bundle
+// repository that fails the probe the reason names that repository.
 func Supported(ctx context.Context, projectDir string) (bool, string) {
 	if projectDir == "" {
 		return false, "project directory is empty"
@@ -166,7 +168,15 @@ func Supported(ctx context.Context, projectDir string) (bool, string) {
 		}
 		return true, ""
 	case ProjectRepositoryBundle:
-		return false, notRepositoryReason(layout.Repositories)
+		if err := checkpoint.CheckGitVersion(ctx); err != nil {
+			return false, err.Error()
+		}
+		for _, name := range layout.Repositories {
+			if _, _, err := checkpoint.Probe(ctx, filepath.Join(projectDir, name)); err != nil {
+				return false, fmt.Sprintf("repository %s: %v", name, err)
+			}
+		}
+		return true, ""
 	default:
 		if err != nil {
 			return false, err.Error()

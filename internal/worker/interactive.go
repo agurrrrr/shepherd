@@ -2101,7 +2101,8 @@ func parallelRunSection(taskID int) string {
 	return "[Parallel Work Notice]\n" +
 		"같은 프로젝트에서 다른 작업이 동시에 실행 중일 수 있습니다. 포트나 시험용 DB 이름, 임시 파일 경로를 정할 때 " +
 		"환경 변수 SHEPHERD_SLOT을 더해 사용하십시오 (예: PORT=$((3000 + SHEPHERD_SLOT))). " +
-		"지금 작업 폴더는 프로젝트 폴더의 복사본(worktree)입니다."
+		"지금 작업 폴더는 프로젝트 폴더의 worktree 복사본입니다. 저장소 묶음 프로젝트에서는 저장소마다의 worktree가 " +
+		"프로젝트 폴더와 같은 상대 배치로 들어 있고, 저장소 밖 파일은 준비 단계로 넣지 않으면 없습니다."
 }
 
 // applyTaskEnv appends the SHEPHERD_* identity variables (#597, #25) to a

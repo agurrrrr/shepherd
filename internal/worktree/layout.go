@@ -170,17 +170,6 @@ func validateRepositoryName(name string) error {
 	return nil
 }
 
-func notRepositoryReason(repos []string) string {
-	if len(repos) == 0 {
-		return notRepositoryBase
-	}
-	names := strings.Join(repos[:min(len(repos), 3)], ", ")
-	if len(repos) > 3 {
-		names += fmt.Sprintf(" and %d more", len(repos)-3)
-	}
-	return fmt.Sprintf("%s; it contains repositories (%s) that can each be added as their own project to use parallelism", notRepositoryBase, names)
-}
-
 func parseManagedLayout(root string, e worktreeEntry) (project, key, repo string, ok bool) {
 	if !strings.HasPrefix(e.Branch, branchPrefix) {
 		return "", "", "", false

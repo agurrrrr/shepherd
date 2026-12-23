@@ -169,10 +169,16 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 		return
 	}
 	recordMergeResult(ctx, project.Path, threadID, taskID, res)
+	bundle := len(res.Repositories) > 0
 	switch res.State {
 	case worktree.Merged:
 		if emit != nil {
-			emit(fmt.Sprintf("🔀 merged %d file(s) into the project folder\n", len(res.Files)))
+			if bundle {
+				emit(fmt.Sprintf("🔀 merged %d file(s) in %d repositories into the project folder\n",
+					len(res.Files), mergedRepositoryCount(res.Files)))
+			} else {
+				emit(fmt.Sprintf("🔀 merged %d file(s) into the project folder\n", len(res.Files)))
+			}
 		}
 	case worktree.UpToDate:
 		if emit != nil {
@@ -184,6 +190,29 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 				len(res.Conflicts), strings.Join(res.Conflicts, ", ")))
 		}
 	}
+	if bundle && emit != nil {
+		report, reportErr := mgr.OutsideChanges(ctx, project.Path, key)
+		if reportErr != nil {
+			log.Printf("[queue] task #%d list outside-repository changes: %v", taskID, reportErr)
+		} else if len(report.Files) > 0 {
+			line := fmt.Sprintf("🔀 %d file(s) outside the repositories were not merged: %s\n",
+				len(report.Files), strings.Join(report.Files, ", "))
+			if report.Truncated {
+				line = strings.TrimSuffix(line, "\n") + " (scan truncated)\n"
+			}
+			emit(line)
+		}
+	}
+}
+
+func mergedRepositoryCount(files []worktree.FileChange) int {
+	repos := make(map[string]bool)
+	for _, f := range files {
+		if i := strings.IndexByte(f.Path, '/'); i > 0 {
+			repos[f.Path[:i]] = true
+		}
+	}
+	return len(repos)
 }
 
 // recordMergedThreadTasks links a successful worktree merge to every task of
@@ -334,17 +363,25 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 
 	wt, err := mgr.Find(ctx, project.Path, key)
 	if errors.Is(err, worktree.ErrWorktreeNotFound) {
-		snap, snapErr := checkpoint.Take(ctx, project.Path, "",
-			fmt.Sprintf("shepherd worktree start point for thread #%d", threadID))
-		if snapErr != nil {
-			return "", false, fmt.Errorf("snapshot project folder for worktree start: %w", snapErr)
+		layout, classifyErr := worktree.Classify(ctx, project.Path)
+		if classifyErr != nil {
+			return "", false, fmt.Errorf("classify project folder: %w", classifyErr)
+		}
+		startPoint := ""
+		if layout.Kind != worktree.ProjectRepositoryBundle {
+			snap, snapErr := checkpoint.Take(ctx, project.Path, "",
+				fmt.Sprintf("shepherd worktree start point for thread #%d", threadID))
+			if snapErr != nil {
+				return "", false, fmt.Errorf("snapshot project folder for worktree start: %w", snapErr)
+			}
+			startPoint = snap.Commit
 		}
 		mgr = newProjectWorktreeManager(project.Path)
 		wt, err = mgr.Ensure(ctx, worktree.Spec{
 			Project:    project.Name,
 			ProjectDir: project.Path,
 			Key:        key,
-			StartPoint: snap.Commit,
+			StartPoint: startPoint,
 		})
 		if err != nil {
 			return "", false, fmt.Errorf("ensure worktree: %w", err)
