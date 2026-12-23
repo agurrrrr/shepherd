@@ -40,10 +40,11 @@
 			apiGet('/api/config')
 		]);
 		if (configRes?.data) workspacePath = configRes.data.workspace_path || '';
-		if (projRes?.data) {
-			projects = projRes.data;
+		if (projRes?.success) {
+			const list = Array.isArray(projRes.data) ? projRes.data : [];
+			projects = list;
 			// Keep the sidebar in sync — it renders from this store.
-			projectsStore.set(projRes.data);
+			projectsStore.set(list);
 		}
 		if (sheepRes?.data) sheep.set(sheepRes.data);
 		loaded = true;

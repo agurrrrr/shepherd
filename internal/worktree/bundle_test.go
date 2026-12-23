@@ -123,6 +123,30 @@ func TestClassifyProject(t *testing.T) {
 	}
 }
 
+func TestBundleRejectsTwinWorktreesOfOneRepository(t *testing.T) {
+	ctx := context.Background()
+	project := t.TempDir()
+	app := newChildRepo(t, project, "app", true)
+	newChildRepo(t, project, "lib", true)
+	gitRun(t, app, "worktree", "add", "-b", "hotfix", filepath.Join(project, "app-hotfix"))
+
+	layout, err := Classify(ctx, project)
+	if err != nil || layout.Kind != ProjectRepositoryBundle {
+		t.Fatalf("Classify(twins) = %+v, %v; want bundle", layout, err)
+	}
+	if got := strings.Join(layout.Repositories, ","); got != "app,app-hotfix,lib" {
+		t.Fatalf("repositories = %q; want app,app-hotfix,lib", got)
+	}
+	ok, reason := Supported(ctx, project)
+	if ok {
+		t.Fatal("Supported(twins) = true; want false")
+	}
+	want := "repositories app and app-hotfix are working trees of the same repository"
+	if reason != want {
+		t.Fatalf("Supported(twins) reason = %q; want %q", reason, want)
+	}
+}
+
 func TestBundleEnsureReuseRelativeReferenceAndNewRepo(t *testing.T) {
 	ctx := context.Background()
 	project := t.TempDir()

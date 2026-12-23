@@ -651,13 +651,19 @@ Rules:
   unusable name makes the whole folder `ProjectNotRepository` and the reason
   names that folder.
 - `Supported` returns true for a bundle when `checkpoint.CheckGitVersion`
-  passes and every repository directly inside the project folder passes
-  `checkpoint.Probe`; a failing repository makes it false with a reason naming
-  that repository (for example `repository web: ...`). `GET /api/projects/:name`
+  passes, every repository directly inside the project folder passes
+  `checkpoint.Probe`, and every repository has its own common git directory; a
+  failing repository makes it false with a reason naming that repository (for
+  example `repository web: ...`). Two child folders that are working trees of
+  the same repository (`checkpoint.CommonGitDir` equal, for example a linked
+  worktree) make it false with `repositories app and app-hotfix are working
+  trees of the same repository`. `GET /api/projects/:name`
   lists the bundle's sorted child repository names in `repositories` (an empty
   list for a single repository or a folder without one) and reports support as
   `parallel_supported` with `parallel_unsupported_reason`; `PATCH` accepts
-  parallelism 2 or more for a supported bundle. The project settings screen
+  parallelism 2 or more for a supported bundle and refuses it for two child
+  folders that are working trees of the same repository, naming both folders.
+  The project settings screen
   shows a notice in its Parallelism section for a supported bundle: the number
   of repositories, their names, and the outside-file rule below.
 
@@ -676,9 +682,19 @@ Layout and behaviour:
   so `StartPoint` is used only for a single repository. Calling Ensure again
   with the same key reuses existing worktrees, adds a repository that appeared
   in the project folder later from its snapshot, and completes a bundle that
-  was created only partway by an earlier failed call. A repository removed
-  from the project folder is left untouched in the bundle folder. Errors such
-  as `ErrPathOccupied` and `ErrBranchInUse` include the repository name.
+  was created only partway by an earlier failed call. If a repository's
+  worktree folder was removed while its branch remains, stale metadata is
+  pruned and the branch is moved to that repository's recorded baseline ref
+  before the worktree is added, so changes already merged into the project
+  folder are not reverted by the next `Merge`; unmerged commits on the branch
+  are discarded with the missing folder. Without a baseline ref the worktree
+  is recreated from the branch. The same rule applies to a single
+  repository's `Ensure`. The task output reports `🌳 worktree folder was
+  missing; recreated from the last merged state`, and a thread in `pending`
+  or `conflict` merge state returns to `none` because its unmerged worktree
+  changes are gone. A repository removed from the project folder is left
+  untouched in the bundle folder. Errors such as `ErrPathOccupied` and
+  `ErrBranchInUse` include the repository name.
 - **Find / List / Dirty**: `Find` reports the bundle only when every current
   repository has the managed worktree for the key. `List` returns one item per
   bundle (not one per repository) and excludes user worktrees and branches.
@@ -794,9 +810,9 @@ Layout and behaviour:
   to the bundle from its project snapshot following the `Ensure` rule, but not
   on a `Conflict` or `DryRun` call. If a repository's bundle worktree folder is
   missing or prunable while its branch still exists, `Sync` returns
-  `ErrWorktreeNotFound` instead of recreating it; the caller runs `Ensure`, so a
-  dry run or a conflict cannot restore the old branch start point over changes
-  that were already merged.
+  `ErrWorktreeNotFound` instead of recreating it; the caller runs `Ensure`, which
+  resets the branch to its baseline ref before recreating, so a dry run or a
+  conflict cannot recreate the worktree over changes that were already merged.
 - **SyncWithMarkers**: conflicting repositories receive the merge result with
   git conflict markers, and the remaining repositories receive clean project
   changes; conflicts use project-folder paths. All repository patches are
@@ -836,7 +852,8 @@ Layout and behaviour:
   repositories before applying any and conflict lists use project-folder paths.
   On success `mergeWorktreeRun`
   merges every repository all-or-nothing, records `merged`/`none`/`conflict`,
-  prints `🔀 merged N file(s) in M repositories into the project folder`, and
+  prints `🔀 merged N file(s) in M repositories into the project folder`
+  (`in 1 repository` when M is 1), and
   after that line prints `🔀 N file(s) outside the repositories were not merged: …`
   when `OutsideChanges` reports files (with `(scan truncated)` when the report
   is truncated). On conflict the thread's `merge_detail` holds project-folder
@@ -894,8 +911,17 @@ Layout and behaviour:
   patch and moved baseline stay applied while its `Post` stays empty in the
   returned `Result.Repositories`, and a retry skips the repository. Viewing
   and reverting a task's changes for a bundle work per repository and are
-  checked all-or-nothing (see Dispatcher integration). Windows was not
-  measured (no test environment).
+  checked all-or-nothing (see Dispatcher integration). Two child folders that
+  are working trees of the same repository (sharing one common git directory)
+  are not supported: the branch and task ref names are per repository, so
+  parallelism 2 or more is refused with a reason naming both folders, and a
+  parallelism-1 bundle checkpoint is skipped with the same names in
+  `checkpoint_error` and the log instead of letting one folder overwrite the
+  other's task refs. A child folder whose `.git` is an empty folder still
+  counts as a repository; it fails the git check, so parallelism is refused
+  with `repository <name>: not inside a git working tree` and a parallelism-1
+  bundle checkpoint is skipped with that reason. Windows was not measured (no
+  test environment).
 
 Measured on 2026-12-23 in the Linux worker container (git 2.47.3, small
 repositories with one commit and one uncommitted file each, three runs per

@@ -70,7 +70,8 @@ func DeleteThread(ctx context.Context, client *ent.Client, threadID int, force b
 	}
 
 	if ok, _ := worktree.Supported(ctx, project.Path); ok {
-		if err := projectWorktreeManager(project.Path).Remove(ctx, project.Path, threadWorktreeKey(threadID), worktree.RemoveOptions{
+		mgr := projectWorktreeManager(project.Path)
+		if err := mgr.Remove(ctx, project.Path, threadWorktreeKey(threadID), worktree.RemoveOptions{
 			DeleteBranch: true,
 			Force:        true,
 		}); err != nil {
@@ -79,6 +80,7 @@ func DeleteThread(ctx context.Context, client *ent.Client, threadID int, force b
 			}
 			log.Printf("[worktree] thread #%d branch is checked out in a user worktree; keeping the branch", threadID)
 		}
+		mgr.PruneEmptyRoot(project.Name)
 	}
 
 	tx, err := client.Tx(ctx)

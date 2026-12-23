@@ -374,3 +374,63 @@ func TestRecoverStuckTasksRecordsMissingEndSnapshot(t *testing.T) {
 		t.Errorf("checkpoint_end = %q, want empty", got.CheckpointEnd)
 	}
 }
+
+func TestBundleCheckpointSkipsSharedRepositoryWorktrees(t *testing.T) {
+	setCheckpointEnabled(t, true)
+	client := withTestDB(t)
+	ctx := context.Background()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+
+	project := t.TempDir()
+	app := filepath.Join(project, "app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", app}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	runGit("init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(app, "f.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "f.txt")
+	runGit("commit", "-q", "-m", "initial")
+	runGit("worktree", "add", "-b", "hotfix", filepath.Join(project, "app-hotfix"))
+
+	created := client.Task.Create().
+		SetPrompt("twins").
+		SetStatus(task.StatusPending).
+		SaveX(ctx)
+
+	var lines []string
+	started, err := beginCheckpoint(ctx, created.ID, project, func(line string) { lines = append(lines, line) })
+	if err != nil {
+		t.Fatalf("beginCheckpoint: %v", err)
+	}
+	if started {
+		t.Fatal("shared-repository worktrees must skip the bundle checkpoint")
+	}
+	want := "repositories app and app-hotfix are working trees of the same repository"
+	if len(lines) != 1 || strings.TrimSpace(lines[0]) != "📸 checkpoint skipped: "+want {
+		t.Fatalf("lines = %q; want one skip line with %q", lines, want)
+	}
+	got := client.Task.GetX(ctx, created.ID)
+	if !strings.Contains(got.CheckpointError, want) {
+		t.Fatalf("checkpoint_error = %q; want %q", got.CheckpointError, want)
+	}
+	if refs := strings.TrimSpace(runGit("for-each-ref", "refs/shepherd/tasks")); refs != "" {
+		t.Fatalf("task refs = %q; want none", refs)
+	}
+}
