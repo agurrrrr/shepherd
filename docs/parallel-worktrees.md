@@ -651,13 +651,19 @@ Rules:
   unusable name makes the whole folder `ProjectNotRepository` and the reason
   names that folder.
 - `Supported` returns true for a bundle when `checkpoint.CheckGitVersion`
-  passes and every repository directly inside the project folder passes
-  `checkpoint.Probe`; a failing repository makes it false with a reason naming
-  that repository (for example `repository web: ...`). `GET /api/projects/:name`
+  passes, every repository directly inside the project folder passes
+  `checkpoint.Probe`, and every repository has its own common git directory; a
+  failing repository makes it false with a reason naming that repository (for
+  example `repository web: ...`). Two child folders that are working trees of
+  the same repository (`checkpoint.CommonGitDir` equal, for example a linked
+  worktree) make it false with `repositories app and app-hotfix are working
+  trees of the same repository`. `GET /api/projects/:name`
   lists the bundle's sorted child repository names in `repositories` (an empty
   list for a single repository or a folder without one) and reports support as
   `parallel_supported` with `parallel_unsupported_reason`; `PATCH` accepts
-  parallelism 2 or more for a supported bundle. The project settings screen
+  parallelism 2 or more for a supported bundle and refuses it for two child
+  folders that are working trees of the same repository, naming both folders.
+  The project settings screen
   shows a notice in its Parallelism section for a supported bundle: the number
   of repositories, their names, and the outside-file rule below.
 
@@ -894,8 +900,17 @@ Layout and behaviour:
   patch and moved baseline stay applied while its `Post` stays empty in the
   returned `Result.Repositories`, and a retry skips the repository. Viewing
   and reverting a task's changes for a bundle work per repository and are
-  checked all-or-nothing (see Dispatcher integration). Windows was not
-  measured (no test environment).
+  checked all-or-nothing (see Dispatcher integration). Two child folders that
+  are working trees of the same repository (sharing one common git directory)
+  are not supported: the branch and task ref names are per repository, so
+  parallelism 2 or more is refused with a reason naming both folders, and a
+  parallelism-1 bundle checkpoint is skipped with the same names in
+  `checkpoint_error` and the log instead of letting one folder overwrite the
+  other's task refs. A child folder whose `.git` is an empty folder still
+  counts as a repository; it fails the git check, so parallelism is refused
+  with `repository <name>: not inside a git working tree` and a parallelism-1
+  bundle checkpoint is skipped with that reason. Windows was not measured (no
+  test environment).
 
 Measured on 2026-12-23 in the Linux worker container (git 2.47.3, small
 repositories with one commit and one uncommitted file each, three runs per

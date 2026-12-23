@@ -58,6 +58,14 @@ func beginBundleCheckpoint(ctx context.Context, taskID int, dir string, layout w
 		entries[i].Name = name
 	}
 
+	if reason, err := worktree.SharedRepositoryReason(ctx, dir, layout.Repositories); err != nil || reason != "" {
+		if err != nil {
+			reason = err.Error()
+		}
+		emitCheckpointLine(emit, "📸 checkpoint skipped: "+reason)
+		return false, SetTaskBundleCheckpointStart(taskID, dir, entries, reason)
+	}
+
 	unlock, err := lockBundleRepositories(ctx, dir, layout.Repositories)
 	if err != nil {
 		reason := err.Error()
@@ -110,6 +118,14 @@ func finishBundleCheckpoint(ctx context.Context, taskID int, dir string, snaps [
 	names := make([]string, len(entries))
 	for i, entry := range entries {
 		names[i] = entry.Name
+	}
+
+	if reason, err := worktree.SharedRepositoryReason(ctx, dir, names); err != nil || reason != "" {
+		if err != nil {
+			reason = err.Error()
+		}
+		emitCheckpointLine(emit, "📸 checkpoint skipped: "+reason)
+		return SetTaskBundleCheckpointEnd(taskID, entries, reason)
 	}
 
 	unlock, err := lockBundleRepositories(ctx, dir, names)

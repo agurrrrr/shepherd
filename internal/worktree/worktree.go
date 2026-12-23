@@ -153,9 +153,11 @@ type RemoveOptions struct {
 
 // Supported reports whether the project's conversations can run in their own
 // worktrees: projectDir is inside a git working tree or is a repository bundle
-// whose every repository passes checkpoint.Probe, and git is new enough to
-// merge them back. When they cannot, reason says why on one line; for a bundle
-// repository that fails the probe the reason names that repository.
+// whose every repository passes checkpoint.Probe and has its own common git
+// directory, and git is new enough to merge them back. When they cannot,
+// reason says why on one line; for a bundle repository that fails the probe
+// the reason names that repository, and for two child folders that are working
+// trees of the same repository it names both folders.
 func Supported(ctx context.Context, projectDir string) (bool, string) {
 	if projectDir == "" {
 		return false, "project directory is empty"
@@ -176,6 +178,13 @@ func Supported(ctx context.Context, projectDir string) (bool, string) {
 				return false, fmt.Sprintf("repository %s: %v", name, err)
 			}
 		}
+		reason, err := SharedRepositoryReason(ctx, projectDir, layout.Repositories)
+		if err != nil {
+			return false, err.Error()
+		}
+		if reason != "" {
+			return false, reason
+		}
 		return true, ""
 	default:
 		if err != nil {
@@ -183,6 +192,25 @@ func Supported(ctx context.Context, projectDir string) (bool, string) {
 		}
 		return false, layout.Reason
 	}
+}
+
+// SharedRepositoryReason returns a one-line reason when two bundle
+// repositories share one common git directory (working trees of the same
+// repository), naming both folders. It returns "" when every repository has
+// its own common git directory.
+func SharedRepositoryReason(ctx context.Context, projectDir string, repos []string) (string, error) {
+	seen := make(map[string]string, len(repos))
+	for _, name := range repos {
+		common, err := checkpoint.CommonGitDir(ctx, filepath.Join(projectDir, name))
+		if err != nil {
+			return "", fmt.Errorf("repository %s: %w", name, err)
+		}
+		if first, ok := seen[common]; ok {
+			return fmt.Sprintf("repositories %s and %s are working trees of the same repository", first, name), nil
+		}
+		seen[common] = name
+	}
+	return "", nil
 }
 
 // Ensure returns the worktree for spec.Key, creating it when missing from
