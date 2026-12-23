@@ -13,9 +13,11 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/internal/procutil"
 	"github.com/agurrrrr/shepherd/internal/project"
 	"github.com/agurrrrr/shepherd/internal/taskrevert"
+	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
 // gitCmdTimeout caps local git operations (stage, unstage, abort).
@@ -99,6 +101,74 @@ func isValidFilePath(p string) bool {
 	return true
 }
 
+// gitRepo is one repository of a project folder. Path is relative to the
+// project folder and uses "/" separators; "" means the project folder itself.
+type gitRepo struct {
+	Path string `json:"path"`
+}
+
+// discoverGitRepos lists the repositories of a project folder. The folder
+// layout is decided in one place, worktree.Classify: a folder inside a git
+// working tree answers just itself (nested repositories are submodules and
+// stay out of the list), a bundle lists its repositories, and a folder that
+// is neither still lists the repositories the scan found — Classify rejects
+// the whole bundle when one child folder has an unsafe name, but the git tab
+// must still show the repositories that remain.
+func discoverGitRepos(ctx context.Context, root string) []gitRepo {
+	var names []string
+	layout, _ := worktree.Classify(ctx, root)
+	switch layout.Kind {
+	case worktree.ProjectSingleRepository:
+		names = []string{""}
+	case worktree.ProjectRepositoryBundle:
+		names = layout.Repositories
+	default:
+		names = worktree.ScanRepositories(root)
+	}
+	repos := make([]gitRepo, 0, len(names))
+	for _, name := range names {
+		repos = append(repos, gitRepo{Path: name})
+	}
+	return repos
+}
+
+// resolveGitRepo maps the optional ?repo= selection to an absolute directory
+// inside the project folder. An empty value means the project folder itself.
+// Any other value must equal one of the discovered repo paths exactly, which
+// rejects traversal (".."), absolute paths, symlinks pointing out of the
+// project, and folders discovery does not list.
+func resolveGitRepo(ctx context.Context, root, sel string) (string, bool) {
+	if sel == "" {
+		return root, true
+	}
+	for _, r := range discoverGitRepos(ctx, root) {
+		if r.Path == sel {
+			return filepath.Join(root, sel), true
+		}
+	}
+	return "", false
+}
+
+// gitRepoOf resolves the repository a git request acts on. It returns the
+// repo path, or an error message when the ?repo= value is not a listed repo.
+func gitRepoOf(c *fiber.Ctx, p *ent.Project) (string, string) {
+	repoPath, ok := resolveGitRepo(context.Background(), p.Path, c.Query("repo"))
+	if !ok {
+		return "", "invalid repo: not a git repository in this project"
+	}
+	return repoPath, ""
+}
+
+// GET /api/projects/:name/git/repos
+func (s *Server) handleGitRepos(c *fiber.Ctx) error {
+	name := paramDecoded(c, "name")
+	p, err := project.Get(name)
+	if err != nil {
+		return fail(c, fiber.StatusNotFound, "project not found")
+	}
+	return success(c, discoverGitRepos(context.Background(), p.Path))
+}
+
 // gitCommit represents a single commit for the log endpoint.
 type gitCommit struct {
 	Hash      string   `json:"hash"`
@@ -118,6 +188,10 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 
 	limit := c.QueryInt("limit", 100)
 	if limit < 1 || limit > 500 {
@@ -132,7 +206,7 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 	// conversation worktrees use shepherd/* branches; exclude both from --all
 	// and from %D decorations so the commit graph only shows real user history.
 	// --exclude must precede --all to take effect.
-	args := []string{"-C", p.Path, "log",
+	args := []string{"-C", repoPath, "log",
 		"--format=%H|%h|%an|%ae|%aI|%s|%P|%D",
 		"--exclude=refs/shepherd/*",
 		"--exclude=refs/heads/shepherd/*",
@@ -147,7 +221,7 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 			return fail(c, fiber.StatusBadRequest, "invalid branch name")
 		}
 		// Replace --all with specific branch
-		args = []string{"-C", p.Path, "log",
+		args = []string{"-C", repoPath, "log",
 			"--format=%H|%h|%an|%ae|%aI|%s|%P|%D",
 			"--decorate-refs-exclude=refs/shepherd/*",
 			"--decorate-refs-exclude=refs/heads/shepherd/*",
@@ -202,7 +276,7 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 	}
 
 	// Get total commit count
-	countCmd := newGitCmd("-C", p.Path, "rev-list", "--count",
+	countCmd := newGitCmd("-C", repoPath, "rev-list", "--count",
 		"--exclude=refs/shepherd/*", "--exclude=refs/heads/shepherd/*", "--all")
 	countOut, _ := countCmd.Output()
 	total, _ := strconv.Atoi(strings.TrimSpace(string(countOut)))
@@ -228,8 +302,12 @@ func (s *Server) handleGitBranches(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 
-	cmd := newGitCmd("-C", p.Path, "branch", "-a",
+	cmd := newGitCmd("-C", repoPath, "branch", "-a",
 		"--format=%(refname:short)|%(objectname:short)|%(HEAD)")
 	out, err := cmd.Output()
 	if err != nil {
@@ -267,6 +345,10 @@ func (s *Server) handleGitCommitDetail(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 
 	hash := c.Params("hash")
 	if !isValidCommitHash(hash) {
@@ -275,7 +357,7 @@ func (s *Server) handleGitCommitDetail(c *fiber.Ctx) error {
 
 	// Get commit metadata using NUL byte separator (%x00) to avoid issues
 	// with pipe characters or newlines in commit messages
-	cmd := newGitCmd("-C", p.Path, "log", "-1",
+	cmd := newGitCmd("-C", repoPath, "log", "-1",
 		"--format=%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00%P%x00%D",
 		hash)
 	out, err := cmd.Output()
@@ -318,7 +400,7 @@ func (s *Server) handleGitCommitDetail(c *fiber.Ctx) error {
 		Deletions int    `json:"deletions"`
 	}
 
-	statCmd := newGitCmd("-C", p.Path, "diff-tree",
+	statCmd := newGitCmd("-C", repoPath, "diff-tree",
 		"--no-commit-id", "--numstat", "-r", hash)
 	statOut, _ := statCmd.Output()
 
@@ -379,10 +461,14 @@ func (s *Server) handleGitChanges(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 
 	// Use porcelain v2 with branch info — gives us branch name, upstream,
 	// ahead/behind, and per-file XY status in a single call.
-	out, err := newGitCmd("-C", p.Path, "status",
+	out, err := newGitCmd("-C", repoPath, "status",
 		"--porcelain=v2", "--branch", "-z").Output()
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, "git status failed")
@@ -461,6 +547,10 @@ func (s *Server) handleGitStageOp(c *fiber.Ctx, stage bool) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 	var body struct {
 		Paths []string `json:"paths"`
 	}
@@ -488,7 +578,7 @@ func (s *Server) handleGitStageOp(c *fiber.Ctx, stage bool) error {
 		// unambiguous against branch names.
 		args = append([]string{"restore", "--staged", "--"}, body.Paths...)
 	}
-	out, err := runGitWithTimeout(p.Path, args, 30*time.Second)
+	out, err := runGitWithTimeout(repoPath, args, 30*time.Second)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError,
 			"git "+args[0]+" failed: "+strings.TrimSpace(string(out)))
@@ -502,6 +592,10 @@ func (s *Server) handleGitCommit(c *fiber.Ctx) error {
 	p, err := project.Get(name)
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
+	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
 	}
 
 	var body struct {
@@ -521,7 +615,7 @@ func (s *Server) handleGitCommit(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "commit message too large")
 	}
 
-	args := []string{"-C", p.Path, "commit", "-F", "-"}
+	args := []string{"-C", repoPath, "commit", "-F", "-"}
 	if body.Signoff {
 		args = append(args, "--signoff")
 	}
@@ -544,7 +638,7 @@ func (s *Server) handleGitCommit(c *fiber.Ctx) error {
 	}
 
 	// Best-effort: report the resulting commit hash.
-	hashOut, _ := newGitCmd("-C", p.Path, "rev-parse", "HEAD").Output()
+	hashOut, _ := newGitCmd("-C", repoPath, "rev-parse", "HEAD").Output()
 	return success(c, fiber.Map{
 		"hash":   strings.TrimSpace(string(hashOut)),
 		"output": string(out),
@@ -557,6 +651,10 @@ func (s *Server) handleGitPush(c *fiber.Ctx) error {
 	p, err := project.Get(name)
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
+	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
 	}
 
 	var body struct {
@@ -577,7 +675,7 @@ func (s *Server) handleGitPush(c *fiber.Ctx) error {
 
 	branch := body.Branch
 	if branch == "" {
-		bout, berr := newGitCmd("-C", p.Path,
+		bout, berr := newGitCmd("-C", repoPath,
 			"symbolic-ref", "--short", "HEAD").Output()
 		if berr != nil {
 			return fail(c, fiber.StatusBadRequest,
@@ -595,7 +693,7 @@ func (s *Server) handleGitPush(c *fiber.Ctx) error {
 	}
 	args = append(args, remote, branch)
 
-	out, cmdErr := runGitWithTimeout(p.Path, args, gitNetTimeout)
+	out, cmdErr := runGitWithTimeout(repoPath, args, gitNetTimeout)
 	if cmdErr != nil {
 		return fail(c, fiber.StatusInternalServerError,
 			"git push failed: "+strings.TrimSpace(string(out)))
@@ -616,6 +714,10 @@ func (s *Server) handleGitFetch(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 
 	var body struct {
 		Remote string `json:"remote"`
@@ -631,7 +733,7 @@ func (s *Server) handleGitFetch(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "invalid remote name")
 	}
 
-	out, cmdErr := runGitWithTimeout(p.Path, []string{"fetch", "--prune", remote}, gitNetTimeout)
+	out, cmdErr := runGitWithTimeout(repoPath, []string{"fetch", "--prune", remote}, gitNetTimeout)
 	if cmdErr != nil {
 		return fail(c, fiber.StatusInternalServerError,
 			"git fetch failed: "+strings.TrimSpace(string(out)))
@@ -652,6 +754,10 @@ func (s *Server) handleGitPull(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 
 	var body struct {
 		Mode string `json:"mode"`
@@ -664,13 +770,13 @@ func (s *Server) handleGitPull(c *fiber.Ctx) error {
 		mode = "ff-only"
 	}
 
-	branchOut, berr := newGitCmd("-C", p.Path, "symbolic-ref", "--short", "HEAD").Output()
+	branchOut, berr := newGitCmd("-C", repoPath, "symbolic-ref", "--short", "HEAD").Output()
 	if berr != nil {
 		return fail(c, fiber.StatusBadRequest, "cannot pull on a detached HEAD")
 	}
 	branch := strings.TrimSpace(string(branchOut))
 
-	upOut, uerr := newGitCmd("-C", p.Path,
+	upOut, uerr := newGitCmd("-C", repoPath,
 		"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}").Output()
 	if uerr != nil {
 		return fail(c, fiber.StatusBadRequest, "current branch has no upstream")
@@ -678,7 +784,7 @@ func (s *Server) handleGitPull(c *fiber.Ctx) error {
 	upstream := strings.TrimSpace(string(upOut))
 
 	// Pull rewrites the working tree an agent may be editing.
-	taskID, err := taskrevert.RunningTaskInRepo(context.Background(), p.Path)
+	taskID, err := taskrevert.RunningTaskInRepo(context.Background(), repoPath)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, "failed to check running tasks: "+err.Error())
 	}
@@ -687,7 +793,7 @@ func (s *Server) handleGitPull(c *fiber.Ctx) error {
 			fmt.Sprintf("task #%d is running in this repository; wait for it to finish before pulling", taskID))
 	}
 
-	if op := operationInProgress(p.Path); op != "" {
+	if op := operationInProgress(repoPath); op != "" {
 		return fail(c, fiber.StatusBadRequest,
 			"a "+op+" is already in progress; finish or abort it before pulling")
 	}
@@ -704,7 +810,7 @@ func (s *Server) handleGitPull(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "invalid pull mode: use ff-only, rebase, or merge")
 	}
 
-	out, cmdErr := runGitWithTimeout(p.Path, pullArgs, gitNetTimeout)
+	out, cmdErr := runGitWithTimeout(repoPath, pullArgs, gitNetTimeout)
 	if cmdErr == nil {
 		return success(c, fiber.Map{
 			"mode":     mode,
@@ -718,7 +824,7 @@ func (s *Server) handleGitPull(c *fiber.Ctx) error {
 	if mode == "ff-only" {
 		// A diverged branch cannot fast-forward; let the client choose
 		// rebase or merge instead of reporting a generic failure.
-		if diverged, _ := branchesDiverged(p.Path, upstream); diverged {
+		if diverged, _ := branchesDiverged(repoPath, upstream); diverged {
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 				"success":  false,
 				"message":  "local and remote branches have diverged; choose rebase or merge",
@@ -731,13 +837,13 @@ func (s *Server) handleGitPull(c *fiber.Ctx) error {
 	// A conflict stops rebase or merge mid-operation. List the conflicted
 	// files first, then abort so the working tree returns to its pre-pull
 	// state.
-	conflicts := unmergedFiles(p.Path)
+	conflicts := unmergedFiles(repoPath)
 	if len(conflicts) > 0 {
 		abortArgs := []string{"merge", "--abort"}
 		if mode == "rebase" {
 			abortArgs = []string{"rebase", "--abort"}
 		}
-		if _, abortErr := runGitWithTimeout(p.Path, abortArgs, gitCmdTimeout); abortErr != nil {
+		if _, abortErr := runGitWithTimeout(repoPath, abortArgs, gitCmdTimeout); abortErr != nil {
 			return fail(c, fiber.StatusInternalServerError, "git pull failed: "+msg)
 		}
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
@@ -944,6 +1050,10 @@ func (s *Server) handleGitCommitDiff(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusNotFound, "project not found")
 	}
+	repoPath, repoErr := gitRepoOf(c, p)
+	if repoErr != "" {
+		return fail(c, fiber.StatusBadRequest, repoErr)
+	}
 
 	hash := c.Params("hash")
 	if !isValidCommitHash(hash) {
@@ -958,7 +1068,7 @@ func (s *Server) handleGitCommitDiff(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "invalid file path")
 	}
 
-	cmd := newGitCmd("-C", p.Path, "show",
+	cmd := newGitCmd("-C", repoPath, "show",
 		"--format=", "-p", "--unified=3",
 		hash, "--", filePath)
 	out, err := cmd.Output()

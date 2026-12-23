@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/agurrrrr/shepherd/ent"
@@ -378,7 +379,9 @@ func RunningTaskInRepo(ctx context.Context, dir string) (int, error) {
 // findRunningTaskInRepo returns the ID of a running task working in the
 // repository whose top level is top, skipping skipTaskID, or 0 when none is.
 // A task's working directory is its checkpoint dir, falling back to its
-// project path.
+// project path. A task whose folder is not inside a git working tree — a
+// bundle folder holding repositories — runs any repository beneath it, so
+// folder containment counts as working in the repository.
 func findRunningTaskInRepo(ctx context.Context, top string, skipTaskID int) (int, error) {
 	running, err := queue.ListTasksByStatus(entTask.StatusRunning)
 	if err != nil {
@@ -396,11 +399,36 @@ func findRunningTaskInRepo(ctx context.Context, top string, skipTaskID int) (int
 			continue
 		}
 		otherTop, _, probeErr := checkpoint.Probe(ctx, dir)
-		if probeErr == nil && otherTop == top {
+		if probeErr == nil {
+			if otherTop == top {
+				return other.ID, nil
+			}
+			continue
+		}
+		if folderContains(dir, top) {
 			return other.ID, nil
 		}
 	}
 	return 0, nil
+}
+
+// folderContains reports whether parent is the folder child itself or one of
+// its ancestors. Symlinks are resolved on both sides, so a symlinked task
+// folder and a git-reported top level still compare as the same folder.
+func folderContains(parent, child string) bool {
+	parent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return false
+	}
+	child, err = filepath.EvalSymlinks(child)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func mapTransplantError(dir string, err error) error {

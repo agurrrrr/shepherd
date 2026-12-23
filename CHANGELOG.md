@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- The git tab supports a project folder that is a plain folder holding several git repositories: `GET /api/projects/:name/git/repos` lists them (repositories found directly inside the folder, sorted by name; hidden folders, `node_modules`, `*.worktrees`, symlinks and folders whose name cannot be used as a repository name are skipped), and every git endpoint takes `?repo=<folder-relative path>` to act on one of them. A value that is not one of the listed repositories — traversal, an absolute path, a symlink out of the folder, an unlisted folder — is answered with 400. The tab shows the repository picker when the folder holds more than one repository and keeps the choice in the `repo` URL parameter; a project folder that is itself a repository looks and behaves exactly as before, and a folder without any repository shows a notice instead of an error (#57)
+
 ### Changed
 - The project screen's conversation tab row opens with the default conversation and the conversations working now (a running or pending task, or a merge pending or in conflict) instead of every open conversation. Every other conversation opens as a tab from the new searchable, paged conversation list, a `?thread=<id>` link or **New conversation**; a conversation that starts work in another window joins the row. `GET /api/projects/:name/threads` keeps every thread for callers that ask with no parameters (CLI, worktree cleanup, Task History filter), returns that tab row for `view=active&include=<ids>`, and returns one page of all threads, most recently active first, for `limit`/`page`/`q`. A conversation's last activity is read from the covering index `task_dashboard` without touching task output, and Loading ends before conversation output is read (#50)
 

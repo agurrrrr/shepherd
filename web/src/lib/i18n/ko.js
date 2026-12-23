@@ -865,6 +865,8 @@ export default {
 	'gitTab.mergeTitle': '원격 브랜치를 로컬 브랜치에 병합합니다',
 	'gitTab.conflicts': '풀 중 충돌이 났습니다. pull 전 상태로 되돌렸습니다.',
 	'gitTab.conflictFiles': '충돌 파일 ({count}개)',
+	'gitTab.repository': '저장소',
+	'gitTab.noRepos': '이 프로젝트 폴더에는 git 저장소가 없습니다',
 	'gitTab.fetchTitle': '원격에서 가져오기',
 	'gitTab.pullTitle': '{upstream}에서 풀기',
 	'gitTab.pullDetached': '분리된 HEAD는 풀 수 없습니다. upstream이 있는 브랜치를 쓰세요',

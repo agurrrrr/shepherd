@@ -867,6 +867,8 @@ export default {
 	'gitTab.mergeTitle': 'Merge the remote branch into the local branch',
 	'gitTab.conflicts': 'The pull hit conflicts and was rolled back to its pre-pull state.',
 	'gitTab.conflictFiles': 'Conflicted files ({count})',
+	'gitTab.repository': 'Repository',
+	'gitTab.noRepos': 'No git repository found in this project folder',
 	'gitTab.fetchTitle': 'Fetch from the remote',
 	'gitTab.pullTitle': 'Pull from {upstream}',
 	'gitTab.pullDetached': 'Detached HEAD — pull needs a branch with an upstream',

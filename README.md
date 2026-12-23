@@ -44,7 +44,7 @@ Each project has a workspace with these tabs: **Live Output**, **Task History**,
 ![Project live output](assets/webui-project-output.png)
 
 - **Files**: browse and download project files.
-- **Git**: commit graph, branches, and diffs. Stage, commit, fetch, pull, and push from the browser. Fetch refreshes the ahead/behind counters from the remote without touching the working tree; pull updates the current branch from its upstream, and when the branches diverge it offers rebase or merge. A conflicted rebase or merge is rolled back to the pre-pull state and lists the conflicted files. Pull is refused while a task is running in the same repository.
+- **Git**: commit graph, branches, and diffs. Stage, commit, fetch, pull, and push from the browser. Fetch refreshes the ahead/behind counters from the remote without touching the working tree; pull updates the current branch from its upstream, and when the branches diverge it offers rebase or merge. A conflicted rebase or merge is rolled back to the pre-pull state and lists the conflicted files. Pull is refused while a task is running in the same repository. When the project folder is a plain folder that holds several git repositories, the tab lists them and the graph, branches and changes follow the repository you pick; a folder that is itself a repository behaves exactly as before.
 - **Issues**: a small tracker (design, feature, bug). **Execute** turns an issue into a queued task that stays linked to the issue.
 - **Schedules**: cron or interval jobs that create tasks automatically.
 - **Settings**: per-project options — the Parallelism setting, worktree preparation steps, the worktree list with **Clean now**, and which MCP servers the sheep can use.
