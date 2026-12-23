@@ -51,6 +51,22 @@
 //
 //	res, err = m.Sync(ctx, worktree.SyncSpec{ProjectDir: projectDir, Key: "thread-12"})
 //	// brings the project folder's current state into the worktree; same states
+//
+//	// Repository bundle: the same Ensure, Merge and Sync calls work for a
+//	// project folder whose child folders are repositories.
+//	res, err = m.Merge(ctx, worktree.MergeSpec{ProjectDir: projectDir, Key: "thread-12"})
+//	// res.Files and res.Conflicts use project-folder paths: "api/src/a.txt".
+//	// res.Repositories holds per-repository Pre/Post snapshots in name order;
+//	// res.Pre and res.Post are empty for a bundle. Every repository is checked
+//	// first; a conflict leaves all repositories unchanged. If an apply step
+//	// fails, the error names the applied and not-applied repositories, only the
+//	// applied repositories' baselines moved, and calling Merge again applies the rest.
+//	res, err = m.Sync(ctx, worktree.SyncSpec{ProjectDir: projectDir, Key: "thread-12"})
+//	// brings the project folder into every repository worktree; a repository
+//	// added to the project folder later is added to the bundle at its snapshot.
+//	res, err = m.SyncWithMarkers(ctx, worktree.SyncSpec{ProjectDir: projectDir, Key: "thread-12"})
+//	// on conflict writes git conflict markers into conflicting repositories and
+//	// brings clean project changes into the rest; resolve the markers and Merge.
 package worktree
 
 import (
