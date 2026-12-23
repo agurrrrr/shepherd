@@ -466,9 +466,11 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 //
 // For a repository bundle Remove removes every repository's worktree, the
 // optional branch and baseline ref, and the bundle folder itself (including
-// files left outside the repositories). If any repository is dirty, or the
-// bundle folder holds content other than its managed worktrees, nothing is
-// removed without Force and ErrDirtyWorktree is returned.
+// files left outside the repositories). Without Force nothing is removed and
+// ErrDirtyWorktree is returned when a repository is dirty, when OutsideChanges
+// reports a file or a truncated scan, or when the bundle folder holds other
+// content that neither a repository worktree nor a setup step put there.
+// What the setup steps left in the bundle does not block Remove.
 func (m Manager) Remove(ctx context.Context, projectDir, key string, opts RemoveOptions) error {
 	root, err := m.root()
 	if err != nil {

@@ -710,28 +710,41 @@ Layout and behaviour:
   (`docker-compose.yml`, `.env`, `CLAUDE.md`) enter only through `copy`/`link`
   setup steps. They are never merged. `Manager.OutsideChanges(ctx, projectDir,
   key)` returns an `OutsideReport` whose `Files` are project-folder-relative
-  paths of files the conversation created outside the repositories plus files
-  under a `copy` path whose content changed after setup; unchanged copies,
-  `link` paths while they are still symbolic links (they point at the project
-  original) and `run` outputs are left out. A copy record lists only the files
-  the copy step actually wrote; a file created or changed by a `run` step is
-  recorded as a run output when it is not a recorded copy, and a `run` change
-  to a recorded copy refreshes that copy's digest. Files already changed by the
-  conversation before setup stay conversation changes unless a copy step
-  overwrote them. Conversation edits and new files in a copy path stay in the
-  list when the step list changes or that copy step is skipped or not rerun;
-  rerunning a copy step overwrites a conversation edit of the copied file with
-  the project source, the same as a single repository. The scan is capped at
-  `maxBundleOutsideScanEntries` (1000 entries) and sets `Truncated` when it
-  stops early so callers know the list may be incomplete; the same cap applies
-  to a copy folder's recorded file list, and files under such a capped copy
-  with no recorded digest are left out while `Truncated` is set. Hitting the
-  cap in any setup scan or record is kept on the bundle and keeps
-  `Truncated` set on later reports. `Dirty` and `HasUnmergedChanges` do not count outside files
-  because there is nothing to merge, so closing a conversation discards
-  outside changes with the bundle (`Remove` with `Force`, or without it when
-  there are no reported changes); callers warn with `OutsideChanges` before
-  closing so those changes are not lost silently.
+  paths of files the conversation created outside the repositories plus
+  copied files whose content changed after setup; unchanged copies, `link`
+  paths while they are still symbolic links (they point at the project
+  original) and `run` outputs are left out. The state record keeps one entry
+  per file, by what the steps actually did. A file a `copy` step wrote is a
+  copy, recorded with the digest of the content setup left there: what the
+  copy step wrote, or what a `run` step of the same or a later setup run made
+  of it, so a `run` step that rewrites a copied `.env` on every setup run does
+  not turn it into a reported change. A file copied through overlapping paths
+  (`tools/app.ini`, later `tools`) still has that one digest. Any other file a
+  `run` step creates or changes is a run output and stays one when the
+  conversation edits it later; a folder the steps create is recorded as well.
+  A `link` step replaces whatever was at its path, and the records of the
+  files under that path go with it. Files the conversation had already
+  created or changed before a setup run stay conversation changes unless a
+  copy step overwrote them or a link step replaced them. When setup runs again
+  (changed step list, `Force`, a retry after a failure, or a repository that
+  was added or recreated), every copy step that runs overwrites its files in
+  the bundle with the project source, the same as a single repository, so a
+  conversation edit of such a file is lost and leaves the list. An edit of a
+  copied file stays in the list only where no copy step rewrites the file (the
+  step left the list, its source is gone, or the run failed before reaching
+  it); a new file the conversation created in a copied folder is not in the
+  project source, so copy steps leave it alone and it stays in the list. The
+  scan is capped at `maxBundleOutsideScanEntries` (1000 entries) and sets
+  `Truncated` when it stops early so callers know the list may be incomplete;
+  the same cap applies to the number of recorded copies, and the files of a
+  copy step that did not fit in the record are left out while `Truncated` is
+  set. Hitting the cap in any setup scan or record is kept on the bundle and
+  keeps `Truncated` set on later reports.
+  `Dirty` and `HasUnmergedChanges` do not count outside files because there
+  is nothing to merge, so closing a conversation discards outside changes
+  with the bundle (`Remove` with `Force`, or without it when there are no
+  reported changes); callers warn with `OutsideChanges` before closing so
+  those changes are not lost silently.
 - **Remove**: removes every repository's worktree, the optional
   `shepherd/<Key>` branch and baseline ref (`DeleteBranch`), applies
   `ResetBranchToBaseline` per repository, prunes stale worktree metadata per
@@ -743,9 +756,10 @@ Layout and behaviour:
   is truncated (including a setup scan that hit the cap and was kept on the
   bundle), or when the bundle folder holds other unmanaged content (for
   example a repository that disappeared from the project folder). Unchanged
-  setup copies, link paths, `run` outputs and the internal
-  `.shepherd-setup` record do not block a non-forced `Remove`. `Force` removes
-  everything. Removing a missing bundle is not an error.
+  setup copies, link paths, `run` outputs (files and the folders a `run` step
+  created, empty ones included) and the internal `.shepherd-setup` record do
+  not block a non-forced `Remove`, however many times setup has run. `Force`
+  removes everything. Removing a missing bundle is not an error.
 - **Locking**: repositories are locked per common git directory
   (`checkpoint.LockRepo`) in repository-name order; releasing happens in
   reverse order.
