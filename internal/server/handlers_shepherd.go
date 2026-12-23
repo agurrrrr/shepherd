@@ -486,7 +486,7 @@ func (s *Server) handleGetShepherdStatus(c *fiber.Ctx) error {
 	// too), and an off interval reports patrol_enabled=false with no time.
 	if next, ok := manager.NextPatrolAt(time.Now()); ok {
 		payload["patrol_enabled"] = true
-		payload["next_patrol_at"] = next.Format("2006-01-02 15:04:05")
+		payload["next_patrol_at"] = apiTime(next)
 		payload["patrol_interval"] = manager.PatrolInterval().String()
 	} else {
 		payload["patrol_enabled"] = false
@@ -654,13 +654,13 @@ func (s *Server) handleListShepherdTasks(c *fiber.Ctx) error {
 			"error":         t.Error,
 			"model":         t.Model,
 			"cost_usd":      t.CostUsd,
-			"created_at":    t.CreatedAt.Format("2006-01-02 15:04:05"),
+			"created_at":    apiTime(t.CreatedAt),
 		}
 		if !t.StartedAt.IsZero() {
-			item["started_at"] = t.StartedAt.Format("2006-01-02 15:04:05")
+			item["started_at"] = apiTime(t.StartedAt)
 		}
 		if !t.CompletedAt.IsZero() {
-			item["completed_at"] = t.CompletedAt.Format("2006-01-02 15:04:05")
+			item["completed_at"] = apiTime(t.CompletedAt)
 		}
 		items = append(items, item)
 	}

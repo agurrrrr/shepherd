@@ -151,7 +151,7 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 			DurationSec:      taskDurationSec(t),
 			Model:            t.Model,
 			ShepherdKind:     t.ShepherdKind,
-			CreatedAt:        t.CreatedAt.Format("2006-01-02 15:04:05"),
+			CreatedAt:        apiTime(t.CreatedAt),
 		}
 		if t.Edges.Sheep != nil {
 			item.Sheep = t.Edges.Sheep.Name
@@ -163,10 +163,10 @@ func (s *Server) handleListTasks(c *fiber.Ctx) error {
 			item.ThreadID = t.Edges.Thread.ID
 		}
 		if !t.RevertedAt.IsZero() {
-			item.RevertedAt = t.RevertedAt.Format("2006-01-02 15:04:05")
+			item.RevertedAt = apiTime(t.RevertedAt)
 		}
 		if !t.MergedAt.IsZero() {
-			item.MergedAt = t.MergedAt.Format("2006-01-02 15:04:05")
+			item.MergedAt = apiTime(t.MergedAt)
 		}
 		items = append(items, item)
 	}
@@ -336,19 +336,19 @@ func (s *Server) handleGetTask(c *fiber.Ctx) error {
 		// project link and shows a "no checkpoints" notice when it is non-empty.
 		"shepherd_kind": t.ShepherdKind,
 		"duration_sec":  taskDurationSec(t),
-		"created_at":    t.CreatedAt.Format("2006-01-02 15:04:05"),
+		"created_at":    apiTime(t.CreatedAt),
 	}
 	if !t.StartedAt.IsZero() {
-		result["started_at"] = t.StartedAt.Format("2006-01-02 15:04:05")
+		result["started_at"] = apiTime(t.StartedAt)
 	}
 	if !t.CompletedAt.IsZero() {
-		result["completed_at"] = t.CompletedAt.Format("2006-01-02 15:04:05")
+		result["completed_at"] = apiTime(t.CompletedAt)
 	}
 	if !t.RevertedAt.IsZero() {
-		result["reverted_at"] = t.RevertedAt.Format("2006-01-02 15:04:05")
+		result["reverted_at"] = apiTime(t.RevertedAt)
 	}
 	if !t.MergedAt.IsZero() {
-		result["merged_at"] = t.MergedAt.Format("2006-01-02 15:04:05")
+		result["merged_at"] = apiTime(t.MergedAt)
 	}
 	if t.Edges.Sheep != nil {
 		result["sheep"] = t.Edges.Sheep.Name

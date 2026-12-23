@@ -1,6 +1,7 @@
 <script>
 	import { tick } from 'svelte';
 	import { t } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 	import Icon from './Icon.svelte';
 
 	// Conversation tab row inside the project screen's Live Output tab (#21).
@@ -156,7 +157,10 @@
 </script>
 
 <div class="thread-tabs-bar">
-	<nav class="thread-tabs" role="tablist" aria-label={$t('threads.tabsAria')} bind:this={tabsEl} onkeydown={onKeydown}>
+	<!-- Roving tabindex lives on the tab buttons (APG tabs pattern), so the
+	     tablist container is deliberately not a focus stop of its own. -->
+	<!-- svelte-ignore a11y_interactive_supports_focus -->
+	<div class="thread-tabs" role="tablist" aria-label={$t('threads.tabsAria')} bind:this={tabsEl} onkeydown={onKeydown}>
 		{#each threads as th (th.id)}
 			<div class="thread-tab-wrap" class:active={th.id === activeId} class:closed={th.status === 'closed'}>
 				<button
@@ -210,7 +214,7 @@
 		{:else if threads.length === 0}
 			<span class="tt-empty text-muted">{$t('threads.empty')}</span>
 		{/if}
-	</nav>
+	</div>
 
 	<div class="thread-tab-tools">
 		{#if activeThread && editingId == null}
@@ -257,7 +261,7 @@
 							{#if th.status === 'closed'}
 								<span class="tt-closed-mark">{$t('threads.status.closed')}</span>
 							{/if}
-							<span class="tt-list-time mono num">{th.last_activity.slice(0, 16)}</span>
+							<span class="tt-list-time mono num">{formatDateTime(th.last_activity).slice(0, 16)}</span>
 						</button>
 					{/each}
 					{#if !listLoading && listItems.length === 0}

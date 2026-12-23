@@ -7,6 +7,7 @@
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	let schedules = $state([]);
 	let loaded = $state(false);
@@ -173,10 +174,10 @@
 						<p class="schedule-prompt">{truncate(sc.prompt, 220)}</p>
 						<div class="schedule-meta mono num">
 							{#if sc.next_run}
-								<span><span class="k">Next</span> {sc.next_run}</span>
+								<span><span class="k">Next</span> {formatDateTime(sc.next_run)}</span>
 							{/if}
 							{#if sc.last_run}
-								<span><span class="k">Last</span> {sc.last_run}</span>
+								<span><span class="k">Last</span> {formatDateTime(sc.last_run)}</span>
 							{/if}
 						</div>
 					</div>

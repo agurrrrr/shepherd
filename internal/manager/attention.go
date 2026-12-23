@@ -298,6 +298,19 @@ func attentionFailedTasks(ctx context.Context, projectIDs []int, now time.Time) 
 // while the same conflict stays (repeated merge attempts that still conflict
 // do not rewrite the row), and new when a resolved thread conflicts again.
 
+// threadDisplayName names a thread the way the conversation tab does
+// (threadLabel in web/src/lib/components/ThreadTabs.svelte): its title, or
+// the kind's default label when the user never renamed it.
+func threadDisplayName(th *ent.Thread) string {
+	if th.Title != "" {
+		return th.Title
+	}
+	if th.Kind == entThread.KindDefault {
+		return i18n.T().Attention.ThreadDefaultName
+	}
+	return i18n.T().Attention.ThreadUntitled
+}
+
 func attentionMergeConflicts(ctx context.Context, projectIDs []int) ([]AttentionItem, error) {
 	countQuery(AttentionMergeConflict)
 	threads, err := db.Client().Thread.Query().
@@ -318,21 +331,22 @@ func attentionMergeConflicts(ctx context.Context, projectIDs []int) ([]Attention
 			continue
 		}
 		files := queue.ParseMergeConflictFiles(th.MergeDetail)
+		name := threadDisplayName(th)
 		items = append(items, AttentionItem{
 			Kind:        AttentionMergeConflict,
 			Severity:    8,
 			Fingerprint: fmt.Sprintf("%s:%d:%d", AttentionMergeConflict, th.ID, th.UpdatedAt.UnixNano()),
-			Title:       fmt.Sprintf(i18n.T().Attention.MergeConflictTitleFmt, p.Name, th.Title),
+			Title:       fmt.Sprintf(i18n.T().Attention.MergeConflictTitleFmt, p.Name, name),
 			Message: fmt.Sprintf(i18n.T().Attention.MergeConflictMessageFmt,
 				th.ID, len(files), strings.Join(files, ", ")),
 			ActionKind: "resolve_merge_conflict",
 			TargetID:   th.ID,
-			TargetName: th.Title,
+			TargetName: name,
 			Project:    p.Name,
 			CreatedAt:  th.UpdatedAt,
 			Detail: map[string]interface{}{
 				"thread_id":      th.ID,
-				"thread_title":   th.Title,
+				"thread_title":   name,
 				"conflict_files": files,
 			},
 		})

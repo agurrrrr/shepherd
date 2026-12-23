@@ -119,7 +119,7 @@ func (s *Server) handleListFiles(c *fiber.Ctx) error {
 			Size:  info.Size(),
 		}
 		if !info.IsDir() {
-			fe.ModifiedAt = info.ModTime().Format("2006-01-02 15:04:05")
+			fe.ModifiedAt = apiTime(info.ModTime())
 		}
 
 		if fe.IsDir {
