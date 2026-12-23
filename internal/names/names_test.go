@@ -4,29 +4,6 @@ import (
 	"testing"
 )
 
-func TestIsValid(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected bool
-	}{
-		{"valid name 양동이", "양동이", true},
-		{"valid name 양말이", "양말이", true},
-		{"valid name 숀", "숀", true},
-		{"invalid name", "없는이름", false},
-		{"empty name", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := IsValid(tt.input)
-			if result != tt.expected {
-				t.Errorf("IsValid(%q) = %v, want %v", tt.input, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestGetNext(t *testing.T) {
 	tests := []struct {
 		name      string

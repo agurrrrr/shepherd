@@ -21,16 +21,16 @@ func issueToListItem(iss *ent.Issue, taskCount int) fiber.Map {
 		"body":       iss.Body,
 		"goal":       iss.Goal,
 		"task_count": taskCount,
-		"created_at": issue.FormatTime(iss.CreatedAt),
-		"updated_at": issue.FormatTime(iss.UpdatedAt),
+		"created_at": apiTime(iss.CreatedAt),
+		"updated_at": apiTime(iss.UpdatedAt),
 	}
 	if iss.ParentID != nil {
 		item["parent_id"] = *iss.ParentID
 	}
-	if s := issue.FormatTimePtr(iss.StartedAt); s != "" {
+	if s := apiTimePtr(iss.StartedAt); s != "" {
 		item["started_at"] = s
 	}
-	if s := issue.FormatTimePtr(iss.CompletedAt); s != "" {
+	if s := apiTimePtr(iss.CompletedAt); s != "" {
 		item["completed_at"] = s
 	}
 	// Shepherd (목자) delegation state (#597) — the issue board reads the flag.
@@ -73,16 +73,16 @@ func issueToDetail(iss *ent.Issue) fiber.Map {
 		"status":     string(iss.Status),
 		"body":       iss.Body,
 		"goal":       iss.Goal,
-		"created_at": issue.FormatTime(iss.CreatedAt),
-		"updated_at": issue.FormatTime(iss.UpdatedAt),
+		"created_at": apiTime(iss.CreatedAt),
+		"updated_at": apiTime(iss.UpdatedAt),
 	}
 	if iss.ParentID != nil {
 		result["parent_id"] = *iss.ParentID
 	}
-	if s := issue.FormatTimePtr(iss.StartedAt); s != "" {
+	if s := apiTimePtr(iss.StartedAt); s != "" {
 		result["started_at"] = s
 	}
-	if s := issue.FormatTimePtr(iss.CompletedAt); s != "" {
+	if s := apiTimePtr(iss.CompletedAt); s != "" {
 		result["completed_at"] = s
 	}
 	// Shepherd (목자) delegation state (#597).
@@ -91,7 +91,7 @@ func issueToDetail(iss *ent.Issue) fiber.Map {
 	if iss.ShepherdLastReview != "" {
 		result["shepherd_last_review"] = iss.ShepherdLastReview
 	}
-	if s := issue.FormatTimePtr(iss.ShepherdWatchedAt); s != "" {
+	if s := apiTimePtr(iss.ShepherdWatchedAt); s != "" {
 		result["shepherd_watched_at"] = s
 	}
 	// Per-issue provider/model overrides (#11): empty means follow the project.
@@ -104,10 +104,10 @@ func issueToDetail(iss *ent.Issue) fiber.Map {
 			"id":         t.ID,
 			"status":     string(t.Status),
 			"summary":    t.Summary,
-			"created_at": issue.FormatTime(t.CreatedAt),
+			"created_at": apiTime(t.CreatedAt),
 		}
 		if !t.CompletedAt.IsZero() {
-			tm["completed_at"] = issue.FormatTime(t.CompletedAt)
+			tm["completed_at"] = apiTime(t.CompletedAt)
 		}
 		tasks = append(tasks, tm)
 	}

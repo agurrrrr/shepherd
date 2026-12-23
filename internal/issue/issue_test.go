@@ -401,7 +401,7 @@ func TestCascadeEnqueueDelayPositive(t *testing.T) {
 // when sheep_name is the manager (목자) sheep: linked to the issue's project,
 // assigned to the manager, shepherd_kind empty. That exact shape used to be
 // invisible to both dispatch paths — worker.List() excludes the manager and
-// GetPendingShepherdTaskBySheep required a non-empty kind — so the task stuck
+// the manager-task pending query required a non-empty kind — so the task stuck
 // in pending forever (tasks #11015/#11016/#11027). The queue-side relaxation
 // (task.Or(ShepherdKindNEQ(""), HasProject())) keys off the project link, so
 // this test guards the half of the contract the issue package owns: the link
@@ -566,6 +566,40 @@ func TestConcurrentEnqueueLosesUniqueRace(t *testing.T) {
 		if _, err := queue.CreateTask("plain queue work", sh.ID, proj.ID, queue.ThreadSel{}); err != nil {
 			t.Fatalf("unlinked task %d: %v", i, err)
 		}
+	}
+}
+
+// TestDeleteIssueStopsActiveTasksAndReleasesThread (#37): deleting an issue
+// stops its pending task so the remaining issue thread can be closed and
+// deleted instead of staying as an unclosable open tab.
+func TestDeleteIssueStopsActiveTasksAndReleasesThread(t *testing.T) {
+	client := newTestDB(t)
+	ctx := context.Background()
+	proj := mustProject(t, client, "delete-issue", false)
+	iss := mustIssue(t, client, proj, "Issue to delete")
+
+	tk, err := queue.CreateTaskForIssue("run", 0, proj.ID, iss.ID)
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	th, err := client.Task.Query().Where(entTask.ID(tk.ID)).QueryThread().Only(ctx)
+	if err != nil {
+		t.Fatalf("thread of task: %v", err)
+	}
+
+	if err := Delete(proj.Name, iss.ID); err != nil {
+		t.Fatalf("delete issue: %v", err)
+	}
+	if got := client.Task.GetX(ctx, tk.ID); got.Status != entTask.StatusStopped {
+		t.Errorf("task after issue delete = %s, want stopped", got.Status)
+	}
+
+	// The issue edge was cleared, so the remaining thread closes and deletes.
+	if err := queue.CloseThread(ctx, client, client.Thread.GetX(ctx, th.ID)); err != nil {
+		t.Fatalf("close deleted issue thread: %v", err)
+	}
+	if err := queue.DeleteThread(ctx, client, th.ID, false); err != nil {
+		t.Fatalf("delete deleted issue thread: %v", err)
 	}
 }
 

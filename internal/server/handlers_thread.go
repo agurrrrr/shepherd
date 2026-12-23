@@ -16,8 +16,6 @@ import (
 	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
-const threadTimeLayout = "2006-01-02 15:04:05"
-
 // threadJSON renders one thread with what it is doing now. wait is why its
 // next pending task waits (queue.Wait), or null.
 func threadJSON(projectName string, t queue.ThreadSummary) map[string]interface{} {
@@ -34,16 +32,16 @@ func threadJSON(projectName string, t queue.ThreadSummary) map[string]interface{
 		"merge_detail":     th.MergeDetail,
 		"session_id":       th.SessionID,
 		"session_provider": th.SessionProvider,
-		"last_activity":    t.LastActivity.Format(threadTimeLayout),
+		"last_activity":    apiTime(t.LastActivity),
 		"running_task_id":  t.RunningTaskID,
 		"running_sheep":    t.RunningSheep,
 		"pending_count":    t.PendingCount,
-		"created_at":       th.CreatedAt.Format(threadTimeLayout),
-		"updated_at":       th.UpdatedAt.Format(threadTimeLayout),
+		"created_at":       apiTime(th.CreatedAt),
+		"updated_at":       apiTime(th.UpdatedAt),
 		"closed_at":        "",
 	}
 	if th.ClosedAt != nil {
-		out["closed_at"] = th.ClosedAt.Format(threadTimeLayout)
+		out["closed_at"] = apiTime(*th.ClosedAt)
 	}
 	if w := t.Wait; w != nil {
 		out["wait"] = map[string]interface{}{
@@ -177,8 +175,8 @@ func (s *Server) handleGetThread(c *fiber.Ctx) error {
 }
 
 // PATCH /api/threads/:id — body {"title": "...", "status": "open"|"closed"},
-// both optional. Default and shepherd threads, and threads with a pending or
-// running task, cannot be closed (409).
+// both optional. Default and shepherd threads, live-issue threads, and threads
+// with a pending or running task, cannot be closed (409).
 func (s *Server) handleUpdateThread(c *fiber.Ctx) error {
 	ctx := context.Background()
 	id, err := strconv.Atoi(c.Params("id"))

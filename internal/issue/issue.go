@@ -589,8 +589,10 @@ func Update(projectName string, id int, in UpdateInput) (*ent.Issue, error) {
 	return Get(projectName, updated.ID)
 }
 
-// Delete removes an issue. Linked tasks are preserved (issue edge cleared).
-// Children are reparented to null (become roots) so they are not deleted.
+// Delete removes an issue. Linked tasks are preserved (issue edge cleared);
+// its pending or running tasks are stopped so the remaining issue thread can be
+// closed and deleted. Children are reparented to null (become roots) so they
+// are not deleted.
 func Delete(projectName string, id int) error {
 	// Scope check
 	if _, err := Get(projectName, id); err != nil {
@@ -609,6 +611,14 @@ func Delete(projectName string, id int) error {
 	tasks, _ := client.Task.Query().Where(entTask.HasIssueWith(entIssue.ID(id))).All(ctx)
 	for _, t := range tasks {
 		_, _ = client.Task.UpdateOneID(t.ID).ClearIssue().Save(ctx)
+		switch t.Status {
+		case entTask.StatusPending:
+			_ = queue.CancelPendingTask(t.ID)
+		case entTask.StatusRunning:
+			if err := queue.StopTaskByID(t.ID, "issue deleted"); err != nil {
+				_ = queue.StopTaskWithOutput(t.ID, "issue deleted", nil)
+			}
+		}
 	}
 
 	if err := client.Issue.DeleteOneID(id).Exec(ctx); err != nil {

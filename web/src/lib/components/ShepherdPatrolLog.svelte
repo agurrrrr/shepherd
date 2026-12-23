@@ -2,7 +2,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { apiGet, apiPost } from '$lib/api.js';
 	import { onSSE } from '$lib/sse.js';
-	import { timeAgo } from '$lib/shepherdFormat.js';
+	import { timeAgo, formatDateTime } from '$lib/shepherdFormat.js';
 	import { t, translate } from '$lib/i18n/index.js';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -126,7 +126,7 @@
 	<div class="patrol-bar">
 		{#if status?.patrol_enabled}
 			<span class="cadence-chip chip mono" title={$t('patrol.cadenceTitle')}>
-				{$t('patrol.cadence', { interval: status.patrol_interval || '—', time: (status.next_patrol_at || '').slice(5, 16) || '—' })}
+				{$t('patrol.cadence', { interval: status.patrol_interval || '—', time: formatDateTime(status.next_patrol_at).slice(5, 16) || '—' })}
 			</span>
 		{:else if status}
 			<span class="cadence-chip chip cadence-off">

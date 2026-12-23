@@ -219,6 +219,42 @@ func TestDefaultMergeConflictNoticeDiscord(t *testing.T) {
 	}
 }
 
+// The conflict notice names an untitled thread the same way the conversation
+// tab does (#40): "대화" for a chat thread, "기본" for the project default.
+func TestAnnounceMergeConflictUntitledThread(t *testing.T) {
+	client := attentionTestDB(t)
+	ctx := context.Background()
+	proj := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
+	chat := client.Thread.Create().SetKind("chat").
+		SetProject(proj).SetMergeState("conflict").SetMergeDetail("a.txt").SaveX(ctx)
+	def := client.Thread.Create().SetKind("default").
+		SetProject(proj).SetMergeState("conflict").SetMergeDetail("b.txt").SaveX(ctx)
+
+	type notice struct {
+		threadID int
+		title    string
+	}
+	var got []notice
+	orig := mergeConflictNotice
+	t.Cleanup(func() { mergeConflictNotice = orig })
+	mergeConflictNotice = func(projectName, title string, threadID int, files []string) {
+		got = append(got, notice{threadID, title})
+	}
+
+	AnnounceMergeConflict(chat.ID)
+	AnnounceMergeConflict(def.ID)
+	want := map[int]string{chat.ID: "대화", def.ID: "기본"}
+	if len(got) != len(want) {
+		t.Fatalf("notices = %+v, want one per thread", got)
+	}
+	for _, n := range got {
+		if w, ok := want[n.threadID]; !ok || n.title != w {
+			t.Errorf("notice %+v: title = %q, want %q", n, n.title, w)
+		}
+		delete(want, n.threadID)
+	}
+}
+
 func TestMutedDelegatedCompletion(t *testing.T) {
 	f := newWakeFixture(t, true, entTask.StatusCompleted, "")
 	ctx := context.Background()

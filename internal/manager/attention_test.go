@@ -716,6 +716,55 @@ func TestAttentionMergeConflict(t *testing.T) {
 	}
 }
 
+// TestAttentionMergeConflictUntitledThread pins #40: a thread the user never
+// renamed shows the conversation tab's default name (threadLabel in
+// ThreadTabs.svelte) instead of leaving an empty hole that doubles the space.
+func TestAttentionMergeConflictUntitledThread(t *testing.T) {
+	client := attentionTestDB(t)
+	attentionConfig(t, 120, 60, 3)
+	ctx := context.Background()
+
+	p := client.Project.Create().SetName("bori").SetPath("/ws/bori").SaveX(ctx)
+	client.Thread.Create().SetKind("chat").SetProject(p).
+		SetMergeState("conflict").SetMergeDetail("a.txt").SaveX(ctx)
+	client.Thread.Create().SetKind("default").SetProject(p).
+		SetMergeState("conflict").SetMergeDetail("b.txt").SaveX(ctx)
+
+	items, err := CollectAttention(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflicts := itemsByKind(items)[AttentionMergeConflict]
+	if len(conflicts) != 2 {
+		t.Fatalf("want 2 merge_conflict items, got %d: %+v", len(conflicts), conflicts)
+	}
+	want := map[string]struct{ title, target string }{
+		"chat":    {"bori 프로젝트 대화 대화 — 병합 충돌", "대화"},
+		"default": {"bori 프로젝트 대화 기본 — 병합 충돌", "기본"},
+	}
+	for _, it := range conflicts {
+		th, _ := it.Detail["thread_id"].(int)
+		kind := client.Thread.GetX(ctx, th).Kind
+		w, ok := want[string(kind)]
+		if !ok {
+			t.Fatalf("unexpected thread kind %q", kind)
+		}
+		if it.Title != w.title {
+			t.Errorf("%s title = %q, want %q", kind, it.Title, w.title)
+		}
+		if strings.Contains(it.Title, "  ") {
+			t.Errorf("%s title has a double space: %q", kind, it.Title)
+		}
+		if it.TargetName != w.target {
+			t.Errorf("%s target_name = %q, want %q", kind, it.TargetName, w.target)
+		}
+		delete(want, string(kind))
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing items for kinds: %v", want)
+	}
+}
+
 // TestAttentionQueryCountFixed pins the "one query per kind, not per project"
 // rule: doubling the number of in-scope projects must not change any kind's
 // query count.
