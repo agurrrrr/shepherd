@@ -900,6 +900,8 @@ export default {
 	'projectSettings.parallelismHint': '이 프로젝트의 대화를 동시에 몇 개까지 실행할지 정합니다.',
 	'projectSettings.parallelismValue': '동시 실행 대화 수',
 	'projectSettings.parallelismUnsupported': '병렬 수 2 이상을 쓸 수 없습니다: {reason}',
+	'projectSettings.bundleRepositories': '이 프로젝트 폴더는 git 저장소 묶음입니다 ({count}개: {names}). 병렬 수가 2 이상이면 대화마다 저장소별 worktree를 담은 폴더를 따로 만들어 그 안에서 실행합니다.',
+	'projectSettings.bundleOutsideFiles': '저장소 밖 파일(폴더 맨 위의 .env, docker-compose.yml, CLAUDE.md 등)은 대화 폴더에 자동으로 들어오지 않고 병합되지도 않습니다 — 작업에 필요한 파일은 Worktree 준비 단계로 넣으세요.',
 	'projectSettings.parallelismSaved': '병렬 수를 저장했습니다',
 	'projectSettings.parallelismBlockedHint': '병렬 수를 1로 내리려면 모든 대화가 먼저 변경을 병합해야 합니다:',
 	'projectSettings.parallelismOpenThread': '대화 열기',
