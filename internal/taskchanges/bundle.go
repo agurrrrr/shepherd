@@ -16,6 +16,7 @@ import (
 )
 
 func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *ChangeSet {
+	cs.bundle = true
 	dir := checkpointDir(ctx, t)
 	cs.Dir = dir
 	cs.CheckpointError = t.CheckpointError
@@ -186,7 +187,7 @@ func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *Ch
 		cs.Repositories = append(cs.Repositories, rc)
 	}
 
-	cs.FilesModifiedMismatch = mismatchedFilesBundle(ctx, t, cs.Files)
+	cs.FilesModifiedMismatch = mismatchedFilesBundle(ctx, t, cs.Files, cs.RepositoriesMissing)
 	cs.Available = true
 	cs.Reason = ""
 	return cs
@@ -234,7 +235,7 @@ func resolveBundleRepoDir(ctx context.Context, t *ent.Task, name string) (string
 	return "", err
 }
 
-func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File) []string {
+func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File, missing []string) []string {
 	reported := t.FilesModified
 	if len(reported) == 0 {
 		return []string{}
@@ -309,13 +310,23 @@ func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File) []str
 	seen := map[string]bool{}
 	for _, raw := range reported {
 		normalized := normalize(raw)
-		if normalized == "" || matchesActual(normalized) || seen[normalized] {
+		if normalized == "" || matchesActual(normalized) || seen[normalized] ||
+			pathInMissingRepository(normalized, missing) {
 			continue
 		}
 		seen[normalized] = true
 		mismatch = append(mismatch, normalized)
 	}
 	return mismatch
+}
+
+func pathInMissingRepository(path string, missing []string) bool {
+	for _, name := range missing {
+		if path == name || strings.HasPrefix(path, name+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (cs *ChangeSet) repository(name string) *RepositoryChanges {
@@ -329,7 +340,7 @@ func (cs *ChangeSet) repository(name string) *RepositoryChanges {
 
 // FileDiff returns the unified diff of one prefixed path in the change set.
 func (cs *ChangeSet) FileDiff(ctx context.Context, filePath string) (string, error) {
-	if len(cs.Repositories) == 0 {
+	if !cs.bundle {
 		return checkpoint.FileDiff(ctx, cs.Dir, cs.Start, cs.End, filePath)
 	}
 	name, rest, ok := strings.Cut(filepath.ToSlash(filePath), "/")
@@ -354,7 +365,7 @@ func (cs *ChangeSet) FileDiff(ctx context.Context, filePath string) (string, err
 // the paths are prefixed with the repository folder so the patch applies at
 // the project folder.
 func (cs *ChangeSet) Patch(ctx context.Context, maxBytes int) (string, bool, error) {
-	if len(cs.Repositories) == 0 {
+	if !cs.bundle {
 		return checkpoint.Patch(ctx, cs.Dir, cs.Start, cs.End, maxBytes)
 	}
 	var b strings.Builder

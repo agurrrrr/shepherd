@@ -38,10 +38,8 @@ func bundleTargetRepos(ctx context.Context, root string, snaps []checkpoint.Repo
 		_, _, probeErr := checkpoint.Probe(ctx, dir)
 		if probeErr != nil {
 			if checkpoint.RepositoryFolderGone(dir) {
-				if !requireAll {
-					if unchanged, ok := snap.StartEndUnchanged(); ok && unchanged {
-						continue
-					}
+				if !requireAll && snap.StartEndTreeUnchanged() {
+					continue
 				}
 				missing = append(missing, snap.Name)
 				continue

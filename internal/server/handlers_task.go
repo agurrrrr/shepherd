@@ -455,6 +455,9 @@ func (s *Server) handleTaskChangesPatch(c *fiber.Ctx) error {
 	if truncated {
 		return fail(c, fiber.StatusRequestEntityTooLarge, "patch exceeds 20 MB")
 	}
+	if len(cs.RepositoriesMissing) > 0 {
+		c.Set("X-Shepherd-Repositories-Missing", strings.Join(cs.RepositoriesMissing, ", "))
+	}
 
 	c.Set(fiber.HeaderContentType, "text/x-diff")
 	c.Set(fiber.HeaderContentDisposition,

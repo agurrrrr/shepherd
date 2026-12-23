@@ -95,16 +95,27 @@ func readRepoFile(t *testing.T, repo string) string {
 }
 
 type bundleFixture struct {
-	root     string
-	api      string
-	docs     string
-	web      string
-	snaps    []checkpoint.RepositorySnapshot
-	client   *ent.Client
-	taskID   int
+	root   string
+	api    string
+	docs   string
+	web    string
+	snaps  []checkpoint.RepositorySnapshot
+	client *ent.Client
+	taskID int
 }
 
 func setupBundleFixture(t *testing.T, change map[string]string) *bundleFixture {
+	t.Helper()
+	return setupBundleFixtureOpts(t, bundleFixtureOpts{change: change})
+}
+
+type bundleFixtureOpts struct {
+	change       map[string]string
+	uncommitted  map[string]string
+	commitDuring []string
+}
+
+func setupBundleFixtureOpts(t *testing.T, opts bundleFixtureOpts) *bundleFixture {
 	t.Helper()
 	root := t.TempDir()
 	f := &bundleFixture{
@@ -117,13 +128,21 @@ func setupBundleFixture(t *testing.T, change map[string]string) *bundleFixture {
 	for _, repo := range []string{f.api, f.docs, f.web} {
 		newBundleRepo(t, repo, "base\n")
 	}
+	for name, content := range opts.uncommitted {
+		writeRepoFile(t, filepath.Join(root, name), content)
+	}
 	names := []string{"api", "docs", "web"}
 	starts := map[string]*checkpoint.Snapshot{}
 	for _, name := range names {
 		starts[name] = takeSnapshot(t, filepath.Join(root, name), name+" start")
 	}
-	for name, content := range change {
+	for name, content := range opts.change {
 		writeRepoFile(t, filepath.Join(root, name), content)
+	}
+	for _, name := range opts.commitDuring {
+		dir := filepath.Join(root, name)
+		runTestGit(t, dir, "add", "-A")
+		runTestGit(t, dir, "commit", "-q", "-m", "task commit")
 	}
 	ends := map[string]*checkpoint.Snapshot{}
 	for _, name := range names {
@@ -234,6 +253,43 @@ func TestBundleRevertRejectsMissingChangedRepositoryAllOrNothing(t *testing.T) {
 	}
 	if !f.task(t).RevertedAt.IsZero() {
 		t.Error("rejected revert saved reverted_at")
+	}
+}
+
+func TestBundleRevertSkipsMissingRepositoryWithSameTreeDifferentHead(t *testing.T) {
+	f := setupBundleFixtureOpts(t, bundleFixtureOpts{
+		change:       map[string]string{"api": "api task\n"},
+		uncommitted:  map[string]string{"docs": "user wip\n"},
+		commitDuring: []string{"docs"},
+	})
+	ctx := context.Background()
+	for _, snap := range f.task(t).RepositorySnapshots {
+		if snap.Name == "docs" && (!snap.StartEndTreeUnchanged() || snap.StartHead == snap.EndHead) {
+			t.Fatalf("docs snapshots = %+v, want same tree and different HEAD", snap)
+		}
+	}
+	if err := os.RemoveAll(f.docs); err != nil {
+		t.Fatal(err)
+	}
+
+	preview, err := Revert(ctx, f.task(t), true)
+	if err != nil {
+		t.Fatalf("dry-run revert: %v", err)
+	}
+	if !preview.Changed || len(preview.Files) != 1 || preview.Files[0].Path != "api/f.txt" {
+		t.Fatalf("preview = %+v, want only api/f.txt", preview)
+	}
+	if _, err := Revert(ctx, f.task(t), false); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if got := readRepoFile(t, f.api); got != "base\n" {
+		t.Fatalf("api after revert = %q, want base", got)
+	}
+	if _, err := Undo(ctx, f.task(t)); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if got := readRepoFile(t, f.api); got != "api task\n" {
+		t.Fatalf("api after undo = %q, want task", got)
 	}
 }
 

@@ -28,3 +28,10 @@ func (s RepositorySnapshot) StartEndUnchanged() (unchanged, ok bool) {
 	}
 	return s.StartTree == s.EndTree && s.StartHead == s.EndHead, true
 }
+
+// StartEndTreeUnchanged reports whether the task's start and end snapshots
+// have the same tree, so the task left no working-tree change in this
+// repository. HEAD is ignored because revert only changes the working tree.
+func (s RepositorySnapshot) StartEndTreeUnchanged() bool {
+	return s.StartTree != "" && s.StartTree == s.EndTree
+}

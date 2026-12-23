@@ -78,6 +78,7 @@ type ChangeSet struct {
 	Repositories          []RepositoryChanges `json:"repositories,omitempty"`
 	RepositoriesMissing   []string            `json:"repositories_missing,omitempty"`
 	repoDirs              map[string]string
+	bundle                bool
 }
 
 // Build resolves a task's checkpoint snapshots and diffs them. When live is

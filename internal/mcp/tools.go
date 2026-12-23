@@ -407,6 +407,10 @@ func writeCheckpointChanges(sb *strings.Builder, t *ent.Task) {
 	}
 
 	sb.WriteString("\n--- 변경 통계 (체크포인트) ---\n")
+	if len(cs.RepositoriesMissing) > 0 {
+		sb.WriteString(fmt.Sprintf("  저장소를 찾을 수 없어 변경 사항을 보여 주지 못했습니다: %s\n",
+			strings.Join(cs.RepositoriesMissing, ", ")))
+	}
 	const maxFiles = 100
 	shown := 0
 	for _, f := range cs.Files {
