@@ -92,7 +92,7 @@ func (s *Server) broadcastTaskUpdate(t *ent.Task, revertedAt time.Time) {
 		"task_id": t.ID,
 	}
 	if !revertedAt.IsZero() {
-		data["reverted_at"] = revertedAt.Format("2006-01-02 15:04:05")
+		data["reverted_at"] = apiTime(revertedAt)
 	} else {
 		data["reverted_at"] = ""
 	}

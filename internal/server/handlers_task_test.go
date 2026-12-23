@@ -368,8 +368,8 @@ func TestHandleGetTaskReportsMergedAt(t *testing.T) {
 		t.Fatalf("merged detail status = %d", code)
 	}
 	data := dataMap(out)
-	if got, _ := data["merged_at"].(string); got != mergedAt.Format("2006-01-02 15:04:05") {
-		t.Errorf("merged_at = %q, want %q", got, mergedAt.Format("2006-01-02 15:04:05"))
+	if got, _ := data["merged_at"].(string); got != mergedAt.Format(time.RFC3339) {
+		t.Errorf("merged_at = %q, want %q", got, mergedAt.Format(time.RFC3339))
 	}
 	if data["merge_pre"] != "pre-sha" || data["merge_post"] != "post-sha" {
 		t.Errorf("merge snapshots = %v/%v, want pre-sha/post-sha", data["merge_pre"], data["merge_post"])

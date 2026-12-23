@@ -4,6 +4,7 @@
 	import { apiGet, apiPatch, apiPost, apiPut } from '$lib/api.js';
 	import { t } from '$lib/i18n/index.js';
 	import { parallelismOptions, unmergedThreads } from '$lib/mergeActions.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	// The sheep rename/candidate UI moved to SheepManager (#11): sheep are no
 	// longer attached to a project, so renaming lives in the sheep pool screen.
@@ -364,7 +365,7 @@
 							</div>
 							<div class="worktree-meta">
 								<span class="mono">{formatSize(wt.size_bytes)}</span>
-								<span>{$t('projectSettings.worktreeLastActivity')}: {wt.last_activity}</span>
+								<span>{$t('projectSettings.worktreeLastActivity')}: {formatDateTime(wt.last_activity)}</span>
 								<span class="worktree-path mono">{wt.path}</span>
 							</div>
 						</div>

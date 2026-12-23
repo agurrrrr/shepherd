@@ -12,6 +12,7 @@
 	import DiffView from '$lib/components/DiffView.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import { translate, t } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	let task = $state(null);
 	let loading = $state(true);
@@ -351,7 +352,7 @@
 						<h1><span class="hash">#</span>{task.id}</h1>
 						<StatusBadge status={task.status} />
 						{#if task.reverted_at}
-							<span class="chip chip-queued" title={task.reverted_at}>{$t('taskDetail.revertChip', { time: task.reverted_at })}</span>
+							<span class="chip chip-queued" title={formatDateTime(task.reverted_at)}>{$t('taskDetail.revertChip', { time: formatDateTime(task.reverted_at) })}</span>
 						{/if}
 					</div>
 				</div>
@@ -389,18 +390,18 @@
 				</div>
 				<div class="meta-item">
 					<dt class="meta-label">Created</dt>
-					<dd class="mono num">{task.created_at || '–'}</dd>
+					<dd class="mono num">{formatDateTime(task.created_at) || '–'}</dd>
 				</div>
 				{#if task.started_at}
 					<div class="meta-item">
 						<dt class="meta-label">Started</dt>
-						<dd class="mono num">{task.started_at}</dd>
+						<dd class="mono num">{formatDateTime(task.started_at)}</dd>
 					</div>
 				{/if}
 				{#if task.completed_at}
 					<div class="meta-item">
 						<dt class="meta-label">Completed</dt>
-						<dd class="mono num">{task.completed_at}</dd>
+						<dd class="mono num">{formatDateTime(task.completed_at)}</dd>
 					</div>
 					<div class="meta-item">
 						<dt class="meta-label">Duration</dt>

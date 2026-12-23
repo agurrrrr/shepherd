@@ -4,6 +4,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import IssueDetailModal from '$lib/components/IssueDetailModal.svelte';
 	import { t, enumLabel } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	let { projectName }: { projectName: string } = $props();
 
@@ -303,7 +304,7 @@
 					{#if issue.task_count > 0}
 						<span class="task-count">{$t('issue.taskCount', { count: issue.task_count })}</span>
 					{/if}
-					<span class="issue-date mono">{issue.created_at}</span>
+					<span class="issue-date mono">{formatDateTime(issue.created_at)}</span>
 				</div>
 			</div>
 			{/each}
