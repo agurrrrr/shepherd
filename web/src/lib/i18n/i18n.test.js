@@ -143,12 +143,11 @@ describe('enumLabel', () => {
 });
 
 describe('timeAgo (shepherdFormat) follows the locale', () => {
-	// The API sends local wall-clock strings ("2026-10-27 22:20:06") and
-	// timeAgo parses them as local time, so the stamp is built in that shape.
+	// The API sends RFC 3339 with an offset; use UTC here so the test does not
+	// depend on the machine's timezone.
 	const stamp = (secondsAgo) => {
 		const d = new Date(Date.now() - secondsAgo * 1000); // truncated to the second, in the past
-		const p = (n) => String(n).padStart(2, '0');
-		return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+		return d.toISOString().replace(/\.\d+Z$/, 'Z');
 	};
 
 	it('prints Korean relative time for ko', () => {

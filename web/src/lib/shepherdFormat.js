@@ -27,6 +27,15 @@ export function timeAgo(dateStr) {
 	return translate('time.daysAgo', { count: Math.floor(diff / 86400) });
 }
 
+/** Local "YYYY-MM-DD HH:MM:SS" for an API timestamp; '' when missing/invalid. */
+export function formatDateTime(value) {
+	if (!value) return '';
+	const date = new Date(String(value).replace(' ', 'T'));
+	if (Number.isNaN(date.getTime())) return String(value);
+	const p = (n) => String(n).padStart(2, '0');
+	return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
+}
+
 /** USD amount → "$1,234" at ≥100, else two decimals. */
 export function fmtCost(n) {
 	const v = Number(n) || 0;
