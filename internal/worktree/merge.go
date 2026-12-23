@@ -61,6 +61,11 @@ type Result struct {
 	// Post is the snapshot commit of the destination folder after changes
 	// were applied. It is empty for UpToDate, Conflict and DryRun.
 	Post string
+	// Repositories holds per-repository snapshots when the project is a
+	// repository bundle, in repository-name order. It is nil for a single
+	// repository, whose snapshots are Pre and Post; for a bundle Pre and Post
+	// are empty.
+	Repositories []RepositoryResult
 }
 
 // Merge applies the changes a conversation made in its worktree to the
@@ -69,7 +74,22 @@ type Result struct {
 // State Conflict with the conflicting paths and leaves both folders untouched.
 // On success it advances the baseline so the next Merge does not reapply the
 // same changes. DryRun only reports the outcome.
+//
+// For a repository bundle every repository is snapshotted and checked with
+// MergeTree and "git apply --check" first. Any conflict returns State Conflict
+// with project-folder paths such as "api/src/a.txt" and applies nothing. When
+// all repositories are clean, only repositories with changes are applied and
+// their baselines move; Result.Repositories carries each repository's Pre and
+// Post snapshot, while Result.Pre and Result.Post are empty. If applying fails
+// partway, Result.Repositories is returned with the error and carries the
+// snapshots collected so far, the error lists the applied and not-applied
+// repositories, and the applied repositories keep their moved baselines, so
+// calling Merge again applies only the remaining repositories without
+// reapplying the earlier ones.
 func (m Manager) Merge(ctx context.Context, spec MergeSpec) (Result, error) {
+	if layout, ok := bundleProjectLayout(ctx, spec.ProjectDir); ok {
+		return m.mergeBundle(ctx, spec, layout)
+	}
 	top, workDir, unlock, err := m.openWorktree(ctx, spec.ProjectDir, spec.Key)
 	if err != nil {
 		return Result{}, err
@@ -149,6 +169,9 @@ func (m Manager) Merge(ctx context.Context, spec MergeSpec) (Result, error) {
 // untouched and return State Conflict with the conflicting paths. DryRun only
 // reports the outcome.
 func (m Manager) Sync(ctx context.Context, spec SyncSpec) (Result, error) {
+	if layout, ok := bundleProjectLayout(ctx, spec.ProjectDir); ok {
+		return m.syncBundle(ctx, spec, layout)
+	}
 	top, workDir, unlock, err := m.openWorktree(ctx, spec.ProjectDir, spec.Key)
 	if err != nil {
 		return Result{}, err
@@ -229,7 +252,18 @@ func (m Manager) Sync(ctx context.Context, spec SyncSpec) (Result, error) {
 // snapshot afterward, so a later Merge carries only the resolved worktree
 // changes. The project folder is never changed. DryRun reports the outcome
 // without touching folders or refs.
+//
+// For a repository bundle conflicting repositories receive conflict markers
+// and the remaining repositories receive clean project changes; Conflicts
+// uses project-folder paths. All repository patches are applied before any
+// baseline advances, so a failed apply leaves every baseline unchanged and a
+// retry still reports the conflicts. Result.Repositories carries the
+// per-repository snapshots, including snapshots collected so far when an apply
+// fails.
 func (m Manager) SyncWithMarkers(ctx context.Context, spec SyncSpec) (Result, error) {
+	if layout, ok := bundleProjectLayout(ctx, spec.ProjectDir); ok {
+		return m.syncBundleWithMarkers(ctx, spec, layout)
+	}
 	top, workDir, unlock, err := m.openWorktree(ctx, spec.ProjectDir, spec.Key)
 	if err != nil {
 		return Result{}, err
