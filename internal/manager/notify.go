@@ -225,7 +225,7 @@ func AnnounceMergeConflict(threadID int) {
 	if th.Kind == entThread.KindShepherd || th.Edges.Project == nil {
 		return
 	}
-	mergeConflictNotice(th.Edges.Project.Name, th.Title, th.ID, queue.ParseMergeConflictFiles(th.MergeDetail))
+	mergeConflictNotice(th.Edges.Project.Name, threadDisplayName(th), th.ID, queue.ParseMergeConflictFiles(th.MergeDetail))
 }
 
 func defaultMergeConflictNotice(projectName, threadTitle string, threadID int, files []string) {
