@@ -193,8 +193,13 @@ func mergeWorktreeRun(ctx context.Context, project *ent.Project, threadID int, t
 	case worktree.Merged:
 		if emit != nil {
 			if bundle {
-				emit(fmt.Sprintf("🔀 merged %d file(s) in %d repositories into the project folder\n",
-					len(res.Files), mergedRepositoryCount(res.Files)))
+				repos := mergedRepositoryCount(res.Files)
+				word := "repositories"
+				if repos == 1 {
+					word = "repository"
+				}
+				emit(fmt.Sprintf("🔀 merged %d file(s) in %d %s into the project folder\n",
+					len(res.Files), repos, word))
 			} else {
 				emit(fmt.Sprintf("🔀 merged %d file(s) into the project folder\n", len(res.Files)))
 			}

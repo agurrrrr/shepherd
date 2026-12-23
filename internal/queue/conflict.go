@@ -197,12 +197,14 @@ func DiscardThreadConflict(ctx context.Context, threadID int) error {
 	}
 
 	project := th.Edges.Project
-	if err := projectWorktreeManager(project.Path).Remove(ctx, project.Path, threadWorktreeKey(threadID), worktree.RemoveOptions{
+	mgr := projectWorktreeManager(project.Path)
+	if err := mgr.Remove(ctx, project.Path, threadWorktreeKey(threadID), worktree.RemoveOptions{
 		DeleteBranch: true,
 		Force:        true,
 	}); err != nil {
 		return fmt.Errorf("remove conflicted worktree: %w", err)
 	}
+	mgr.PruneEmptyRoot(project.Name)
 	setThreadMergeState(threadID, entThread.MergeStateNone, "")
 	return nil
 }

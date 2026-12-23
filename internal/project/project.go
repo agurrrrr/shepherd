@@ -188,6 +188,7 @@ func Remove(name string, force bool) error {
 				return fmt.Errorf("remove project branch shepherd/%s: %w", key, err)
 			}
 		}
+		mgr.PruneEmptyRoot(p.Name)
 	}
 
 	// The project's threads go with it; their tasks keep their history

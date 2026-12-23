@@ -49,7 +49,7 @@ func (s *Server) handleListProjects(c *fiber.Ctx) error {
 
 	projectSheep, _ := queue.ProjectSheepNames()
 
-	var result []projectItem
+	result := make([]projectItem, 0, len(projects))
 	for _, p := range projects {
 		item := projectItem{
 			Name:        p.Name,

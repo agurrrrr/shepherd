@@ -846,7 +846,8 @@ Layout and behaviour:
   repositories before applying any and conflict lists use project-folder paths.
   On success `mergeWorktreeRun`
   merges every repository all-or-nothing, records `merged`/`none`/`conflict`,
-  prints `🔀 merged N file(s) in M repositories into the project folder`, and
+  prints `🔀 merged N file(s) in M repositories into the project folder`
+  (`in 1 repository` when M is 1), and
   after that line prints `🔀 N file(s) outside the repositories were not merged: …`
   when `OutsideChanges` reports files (with `(scan truncated)` when the report
   is truncated). On conflict the thread's `merge_detail` holds project-folder
