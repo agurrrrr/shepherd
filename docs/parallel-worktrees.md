@@ -677,18 +677,89 @@ Layout and behaviour:
   repository has the managed worktree for the key. `List` returns one item per
   bundle (not one per repository) and excludes user worktrees and branches.
   `Dirty` is true when any repository's worktree has uncommitted or untracked
-  changes. `Branches` returns the sorted union of `shepherd/` keys across
-  repositories; `HasUnmergedChanges` is true when any repository has unmerged
-  changes; `ProjectRoot` is unchanged.
+  changes, except paths recorded as setup outputs for that repository (mapped
+  to repository-relative paths; baseline-tree paths are never excluded).
+  Files outside the repositories are not counted. `Branches` returns the
+  sorted union of `shepherd/` keys across repositories;
+  `HasUnmergedChanges` is true when any repository has unmerged changes (using
+  the same setup excludes and ignoring outside files); `ProjectRoot` is
+  unchanged.
+- **Preparation (`worktree_setup`)**: `RunSetup` works for a bundle with the
+  bundle folder as `WorkDir`. `copy` and `link` paths are relative to the
+  project folder and land at the same relative path in the bundle whether the
+  path is inside a repository (`api/.env`) or outside every repository
+  (`docker-compose.yml`, `CLAUDE.md`); folders are supported. `run` steps
+  execute in the bundle folder with the same environment variables as a single
+  repository. Completion (`Done`), the step-list hash, `Force`, and rerunning
+  from the first step after a failure follow the single-repository rules. A
+  `copy`/`link` target already in that repository's baseline tree is skipped
+  and never excluded; a `run` step that changes a baseline path in any
+  repository fails the setup with the project-folder path in the reason.
+  Setup-created paths inside a repository are excluded from that repository's
+  snapshots, dirty check, merge and unmerged check. The bundle state record is
+  stored at `<bundle folder>/.shepherd-setup/state.json`: it sits outside every
+  repository worktree (so it enters no snapshot or merge), is hidden and
+  reserved from setup paths, is skipped by the outside-file scan and by
+  `Remove`'s leftover check, and is deleted with the bundle folder. Each
+  repository worktree also keeps its own completion record in its git admin
+  directory; setup reruns when any current repository has no matching
+  completed record, for example a repository recreated after its folder was
+  removed or a repository added by a later sync.
+- **Outside-repository files**: only repository worktrees are created
+  automatically in a bundle; files and folders outside the repositories
+  (`docker-compose.yml`, `.env`, `CLAUDE.md`) enter only through `copy`/`link`
+  setup steps. They are never merged. `Manager.OutsideChanges(ctx, projectDir,
+  key)` returns an `OutsideReport` whose `Files` are project-folder-relative
+  paths of files the conversation created outside the repositories plus
+  copied files whose content changed after setup; unchanged copies, `link`
+  paths while they are still symbolic links (they point at the project
+  original) and `run` outputs are left out. The state record keeps one entry
+  per file, by what the steps actually did. A file a `copy` step wrote is a
+  copy, recorded with the digest of the content setup left there: what the
+  copy step wrote, or what a `run` step of the same or a later setup run made
+  of it, so a `run` step that rewrites a copied `.env` on every setup run does
+  not turn it into a reported change. A file copied through overlapping paths
+  (`tools/app.ini`, later `tools`) still has that one digest. Any other file a
+  `run` step creates or changes is a run output and stays one when the
+  conversation edits it later; a folder the steps create is recorded as well.
+  A `link` step replaces whatever was at its path, and the records of the
+  files under that path go with it. Files the conversation had already
+  created or changed before a setup run stay conversation changes unless a
+  copy step overwrote them or a link step replaced them. When setup runs again
+  (changed step list, `Force`, a retry after a failure, or a repository that
+  was added or recreated), every copy step that runs overwrites its files in
+  the bundle with the project source, the same as a single repository, so a
+  conversation edit of such a file is lost and leaves the list. An edit of a
+  copied file stays in the list only where no copy step rewrites the file (the
+  step left the list, its source is gone, or the run failed before reaching
+  it); a new file the conversation created in a copied folder is not in the
+  project source, so copy steps leave it alone and it stays in the list. The
+  scan is capped at `maxBundleOutsideScanEntries` (1000 entries) and sets
+  `Truncated` when it stops early so callers know the list may be incomplete;
+  the same cap applies to the number of recorded copies, and the files of a
+  copy step that did not fit in the record are left out while `Truncated` is
+  set. Hitting the cap in any setup scan or record is kept on the bundle and
+  keeps `Truncated` set on later reports.
+  `Dirty` and `HasUnmergedChanges` do not count outside files because there
+  is nothing to merge, so closing a conversation discards outside changes
+  with the bundle (`Remove` with `Force`, or without it when there are no
+  reported changes); callers warn with `OutsideChanges` before closing so
+  those changes are not lost silently.
 - **Remove**: removes every repository's worktree, the optional
   `shepherd/<Key>` branch and baseline ref (`DeleteBranch`), applies
   `ResetBranchToBaseline` per repository, prunes stale worktree metadata per
-  repository, and removes the bundle folder itself including files left
-  outside the repositories. If any repository is dirty, or the bundle folder
-  contains content other than its managed worktrees (for example a repository
-  that disappeared from the project folder, or a copied file), nothing is
-  removed without `Force` and `ErrDirtyWorktree` is returned. Removing a
-  missing bundle is not an error.
+  repository, and removes the bundle folder itself including its setup state
+  and files left outside the repositories. Without `Force`, `Remove` refuses
+  with `ErrDirtyWorktree` when any repository worktree is dirty (setup outputs
+  inside repositories excluded), when `OutsideChanges` reports a file (a new
+  outside file or a copied file whose content changed), when the outside scan
+  is truncated (including a setup scan that hit the cap and was kept on the
+  bundle), or when the bundle folder holds other unmanaged content (for
+  example a repository that disappeared from the project folder). Unchanged
+  setup copies, link paths, `run` outputs (files and the folders a `run` step
+  created, empty ones included) and the internal `.shepherd-setup` record do
+  not block a non-forced `Remove`, however many times setup has run. `Force`
+  removes everything. Removing a missing bundle is not an error.
 - **Locking**: repositories are locked per common git directory
   (`checkpoint.LockRepo`) in repository-name order; releasing happens in
   reverse order.
@@ -744,8 +815,9 @@ Layout and behaviour:
   folder is ignored by `Merge` and `HasUnmergedChanges`, so unmerged changes in
   its old bundle worktree are reported as `UpToDate` and false (`Remove` still
   requires `Force` while the bundle folder holds it). Files outside the
-  repositories are not merged (the preparation steps handle them; not
-  implemented in this stage). The bundle lock order is repository-name order,
+  repositories are not merged: preparation steps bring them in and
+  `OutsideChanges` reports changes to them for the merge output. The bundle
+  lock order is repository-name order,
   so two merges of the same project do not deadlock, but the lock is
   process-local and does not exclude external processes editing the same
   repositories. An apply failure is not rolled back, and the failed

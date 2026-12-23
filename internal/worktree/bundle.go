@@ -197,7 +197,7 @@ func (m Manager) dirtyBundle(ctx context.Context, root, projectDir string, layou
 			if e.Prunable || !pathIsDir(e.Path) {
 				break
 			}
-			dirty, err := worktreeDirty(ctx, e.Path, setupExcludes(ctx, e.Path))
+			dirty, err := worktreeDirty(ctx, e.Path, bundleExcludesForRepo(ctx, repo.Name, e.Path))
 			if err != nil {
 				return false, fmt.Errorf("repository %s: %w", repo.Name, err)
 			}
@@ -273,7 +273,7 @@ func (m Manager) removeBundle(ctx context.Context, root, projectDir, key string,
 			if st.managed == nil || st.managed.Prunable || !pathIsDir(st.managed.Path) {
 				continue
 			}
-			dirty, err := worktreeDirty(ctx, st.managed.Path, nil)
+			dirty, err := worktreeDirty(ctx, st.managed.Path, bundleExcludesForRepo(ctx, st.repo.Name, st.managed.Path))
 			if err != nil {
 				return fmt.Errorf("repository %s: %w", st.repo.Name, err)
 			}
@@ -310,21 +310,8 @@ func (m Manager) removeBundle(ctx context.Context, root, projectDir, key string,
 		}
 		sort.Strings(roots)
 		for _, br := range roots {
-			entries, err := os.ReadDir(br)
-			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					continue
-				}
-				return fmt.Errorf("read bundle folder %s: %w", br, err)
-			}
-			for _, entry := range entries {
-				child := filepath.Join(br, entry.Name())
-				if managedPaths[evalWithMissing(child)] {
-					continue
-				}
-				if pathHasContent(child) {
-					return fmt.Errorf("%w: %s", ErrDirtyWorktree, child)
-				}
+			if err := checkBundleLeftovers(layout, br, managedPaths); err != nil {
+				return err
 			}
 		}
 	}
@@ -392,7 +379,11 @@ func repoHasUnmergedChanges(ctx context.Context, top, root, prefix, key, repoNam
 		if prefix != "" {
 			workDir = filepath.Join(workDir, filepath.FromSlash(prefix))
 		}
-		dirty, err := worktreeDirty(ctx, workDir, setupExcludes(ctx, workDir))
+		excludes := setupExcludes(ctx, workDir)
+		if repoName != "" {
+			excludes = bundleExcludesForRepo(ctx, repoName, workDir)
+		}
+		dirty, err := worktreeDirty(ctx, workDir, excludes)
 		if err != nil {
 			return false, err
 		}

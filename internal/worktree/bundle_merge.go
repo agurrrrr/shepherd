@@ -69,10 +69,11 @@ func (e *bundleApplyError) Error() string {
 
 func (e *bundleApplyError) Unwrap() error { return e.Err }
 
-// bundleRepoExcludes is the seam where repository bundle preparation steps
-// (#60) supply snapshot exclusions for one repository.
-func bundleRepoExcludes(_ context.Context, _ bundleRepo, _ string) []string {
-	return nil
+// bundleRepoExcludes supplies the bundle preparation excludes for one
+// repository (#60): setup paths inside the repository become repo-relative
+// paths and baseline-tree paths are filtered out.
+func bundleRepoExcludes(ctx context.Context, repo bundleRepo, workDir string) []string {
+	return bundleExcludesForRepo(ctx, repo.Name, workDir)
 }
 
 func bundleProjectLayout(ctx context.Context, projectDir string) (ProjectLayout, bool) {

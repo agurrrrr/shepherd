@@ -201,9 +201,10 @@ func pathInside(root, target string) bool {
 }
 
 type setupState struct {
-	Done  bool     `json:"done"`
-	Hash  string   `json:"hash,omitempty"`
-	Paths []string `json:"paths,omitempty"`
+	Done   bool                 `json:"done"`
+	Hash   string               `json:"hash,omitempty"`
+	Paths  []string             `json:"paths,omitempty"`
+	Bundle *setupBundleManifest `json:"bundle,omitempty"`
 }
 
 func setupStatePath(ctx context.Context, workDir string) (string, error) {
@@ -223,6 +224,10 @@ func loadSetupState(ctx context.Context, workDir string) (setupState, error) {
 	if err != nil {
 		return setupState{}, err
 	}
+	return loadSetupStateFile(file)
+}
+
+func loadSetupStateFile(file string) (setupState, error) {
 	b, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return setupState{}, nil
@@ -242,6 +247,10 @@ func saveSetupState(ctx context.Context, workDir string, st setupState) error {
 	if err != nil {
 		return err
 	}
+	return writeSetupStateFile(file, st)
+}
+
+func writeSetupStateFile(file string, st setupState) error {
 	st.Paths = normalizePathList(st.Paths)
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -258,7 +267,11 @@ func setupExcludes(ctx context.Context, workDir string) []string {
 	if err != nil {
 		return nil
 	}
-	paths := normalizePathList(st.Paths)
+	return filterSetupExcludes(ctx, workDir, st.Paths)
+}
+
+func filterSetupExcludes(ctx context.Context, workDir string, paths []string) []string {
+	paths = normalizePathList(paths)
 	if len(paths) == 0 {
 		return nil
 	}
@@ -361,6 +374,15 @@ func emitSetupLine(emit func(string), format string, args ...interface{}) {
 // baseline tree is skipped with a log line and left out of the excludes, so it
 // keeps merging like any other baseline file; a run change that touches a
 // baseline path fails the setup with that path in the reason.
+//
+// For a repository bundle WorkDir is the bundle folder: copy and link paths are
+// relative to ProjectDir and land at the same relative path in the bundle
+// (inside a repository worktree or outside every repository), and run steps
+// execute in the bundle folder. The state file lives in the bundle's
+// .shepherd-setup folder and is removed with the bundle; each repository
+// worktree also keeps its own completion record in its git admin directory so
+// a recreated or newly added repository reruns the steps. Paths inside a
+// repository are excluded from that repository's snapshots and merges.
 func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	if opts.WorkDir == "" {
 		return false, errors.New("worktree setup: work directory is required")
@@ -370,6 +392,9 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	}
 	if err := ValidateSetupSteps(opts.Steps, opts.ProjectDir); err != nil {
 		return false, err
+	}
+	if layout, err := Classify(ctx, opts.ProjectDir); err == nil && layout.Kind == ProjectRepositoryBundle {
+		return runBundleSetup(ctx, opts, layout)
 	}
 	st, err := loadSetupState(ctx, opts.WorkDir)
 	if err != nil {
@@ -658,22 +683,38 @@ func secureSetupDest(workDir, rel string) (string, error) {
 }
 
 func copySetupPath(projectDir, workDir, rel string) error {
+	_, err := copySetupPathReporting(projectDir, workDir, rel)
+	return err
+}
+
+func copySetupPathReporting(projectDir, workDir, rel string) ([]string, error) {
 	realSrc, err := resolvedSetupSource(projectDir, rel)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rootReal, err := filepath.EvalSymlinks(projectDir)
 	if err != nil {
-		return fmt.Errorf("resolve project folder: %w", err)
+		return nil, fmt.Errorf("resolve project folder: %w", err)
 	}
 	dest, err := secureSetupDest(workDir, rel)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return copySetupEntry(realSrc, dest, rootReal, 0)
+	workReal, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve worktree folder: %w", err)
+	}
+	var written []string
+	err = copySetupEntry(realSrc, dest, rootReal, 0, func(dst string) {
+		if r, relErr := filepath.Rel(workReal, dst); relErr == nil {
+			written = append(written, filepath.ToSlash(r))
+		}
+	})
+	sort.Strings(written)
+	return written, err
 }
 
-func copySetupEntry(src, dst, projectRoot string, depth int) error {
+func copySetupEntry(src, dst, projectRoot string, depth int, record func(string)) error {
 	if depth > 32 {
 		return errors.New("copy setup source is nested too deeply (symbolic link loop?)")
 	}
@@ -689,7 +730,7 @@ func copySetupEntry(src, dst, projectRoot string, depth int) error {
 		if !pathInside(projectRoot, resolved) {
 			return fmt.Errorf("setup source symlink escapes the project folder")
 		}
-		return copySetupEntry(resolved, dst, projectRoot, depth+1)
+		return copySetupEntry(resolved, dst, projectRoot, depth+1, record)
 	}
 	if info.IsDir() {
 		if dstInfo, err := os.Lstat(dst); err == nil {
@@ -713,7 +754,7 @@ func copySetupEntry(src, dst, projectRoot string, depth int) error {
 			return fmt.Errorf("list setup source folder: %w", err)
 		}
 		for _, entry := range entries {
-			if err := copySetupEntry(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), projectRoot, depth+1); err != nil {
+			if err := copySetupEntry(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), projectRoot, depth+1, record); err != nil {
 				return err
 			}
 		}
@@ -740,6 +781,9 @@ func copySetupEntry(src, dst, projectRoot string, depth int) error {
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
 	if err != nil {
 		return fmt.Errorf("create setup destination file: %w", err)
+	}
+	if record != nil {
+		record(dst)
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
