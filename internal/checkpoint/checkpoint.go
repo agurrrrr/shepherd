@@ -148,6 +148,33 @@ func Probe(ctx context.Context, dir string) (toplevel, prefix string, err error)
 	return toplevel, prefix, nil
 }
 
+// RepositoryFolderGone reports whether dir is missing or is a linked git
+// worktree whose gitdir target no longer exists. An existing plain folder that
+// is not a repository is not gone.
+func RepositoryFolderGone(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return false
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if !ok {
+		return false
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	_, err = os.Stat(target)
+	return err != nil
+}
+
 // CommonGitDir returns the absolute common git directory for the repository
 // containing dir. It is the shared lock key for checkpoints and worktrees of
 // the same repository.

@@ -685,6 +685,7 @@ export default {
 	'changes.reason.shepherdTask': 'Shepherd tasks do not keep checkpoints.',
 	'changes.reason.running': 'The task is running. Press "View changes so far" to see the changes up to now.',
 	'changes.reason.unknown': 'The changes cannot be shown.',
+	'changes.missingRepositories': 'These repositories are missing, so their changes are not shown: {repositories}',
 
 	// Revert / undo (task detail)
 	'revert.previewFailed': 'Failed to load the revert preview.',
