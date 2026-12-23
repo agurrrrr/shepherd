@@ -401,7 +401,7 @@ func TestCascadeEnqueueDelayPositive(t *testing.T) {
 // when sheep_name is the manager (목자) sheep: linked to the issue's project,
 // assigned to the manager, shepherd_kind empty. That exact shape used to be
 // invisible to both dispatch paths — worker.List() excludes the manager and
-// GetPendingShepherdTaskBySheep required a non-empty kind — so the task stuck
+// the manager-task pending query required a non-empty kind — so the task stuck
 // in pending forever (tasks #11015/#11016/#11027). The queue-side relaxation
 // (task.Or(ShepherdKindNEQ(""), HasProject())) keys off the project link, so
 // this test guards the half of the contract the issue package owns: the link

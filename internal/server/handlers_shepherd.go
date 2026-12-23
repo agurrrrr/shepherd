@@ -451,7 +451,7 @@ func (s *Server) handleGetShepherdStatus(c *fiber.Ctx) error {
 	runningID, injectable, running := worker.GetRunningTaskID(names.ManagerName)
 
 	// The sheep row is the durable circuit-breaker state (same threshold the
-	// dispatcher gates on in processor.dispatchShepherd).
+	// dispatcher gates on in Processor.sheepCandidate).
 	tripped := mgr.ConsecutiveFailures >= queue.CircuitBreakerThreshold
 
 	// A working manager with no live in-memory task is a stale status (daemon
