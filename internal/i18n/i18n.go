@@ -195,6 +195,8 @@ type Messages struct {
 		CostCapMessage          string // 오늘 합산 비용이 상한을 넘었습니다...
 		MergeConflictTitleFmt   string // "%s 프로젝트 대화 %s — 병합 충돌"
 		MergeConflictMessageFmt string // "대화 #%d — 충돌 파일 %d개: %s. ..."
+		ThreadDefaultName       string // 제목 없는 default 대화의 탭 이름 ("기본")
+		ThreadUntitled          string // 제목 없는 대화의 탭 이름 ("대화")
 		MinutesFmt              string // "%d분"
 		HoursFmt                string // "%d시간"
 		DaysFmt                 string // "%d일"
@@ -511,6 +513,8 @@ var ko = &Messages{
 		CostCapMessage          string
 		MergeConflictTitleFmt   string
 		MergeConflictMessageFmt string
+		ThreadDefaultName       string
+		ThreadUntitled          string
 		MinutesFmt              string
 		HoursFmt                string
 		DaysFmt                 string
@@ -542,6 +546,8 @@ var ko = &Messages{
 		CostCapMessage:          "목자 작업과 감시 이슈 작업의 오늘 합산 비용이 상한을 넘었습니다. 자동 깨우기와 목자의 이슈 적재가 거부됩니다. 자정이 지나면 자동으로 풀립니다.",
 		MergeConflictTitleFmt:   "%s 프로젝트 대화 %s — 병합 충돌",
 		MergeConflictMessageFmt: "대화 #%d — 충돌 파일 %d개: %s. 양에게 맡기거나, 직접 고친 뒤 다시 병합하거나, 변경을 버리세요.",
+		ThreadDefaultName:       "기본",
+		ThreadUntitled:          "대화",
 		MinutesFmt:              "%d분",
 		HoursFmt:                "%d시간",
 		DaysFmt:                 "%d일",
@@ -915,6 +921,8 @@ var en = &Messages{
 		CostCapMessage          string
 		MergeConflictTitleFmt   string
 		MergeConflictMessageFmt string
+		ThreadDefaultName       string
+		ThreadUntitled          string
 		MinutesFmt              string
 		HoursFmt                string
 		DaysFmt                 string
@@ -946,6 +954,8 @@ var en = &Messages{
 		CostCapMessage:          "Today's combined spend of shepherd and watched-issue tasks passed the cap. Automatic waking and shepherd issue enqueue are refused. The cap lifts after midnight.",
 		MergeConflictTitleFmt:   "Project %s conversation %s — merge conflict",
 		MergeConflictMessageFmt: "Thread #%d — %d conflicting file(s): %s. Let a sheep resolve it, re-merge after fixing the project folder, or discard the changes.",
+		ThreadDefaultName:       "Default",
+		ThreadUntitled:          "Conversation",
 		MinutesFmt:              "%dm",
 		HoursFmt:                "%dh",
 		DaysFmt:                 "%dd",

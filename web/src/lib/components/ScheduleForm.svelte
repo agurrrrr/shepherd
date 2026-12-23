@@ -1,6 +1,7 @@
 <script>
 	import { apiGet } from '$lib/api.js';
 	import { t } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	let { schedule = null, projects = [], fixedProject = '', onSave, onCancel } = $props();
 
@@ -149,7 +150,7 @@
 			<div class="preview-box">
 				<div class="preview-title">Next runs:</div>
 				{#each previewTimes as runTime}
-					<div class="preview-time">{runTime}</div>
+					<div class="preview-time">{formatDateTime(runTime)}</div>
 				{/each}
 			</div>
 		{/if}

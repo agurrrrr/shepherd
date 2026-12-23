@@ -334,7 +334,7 @@ func (s *Server) handleDashboard(c *fiber.Ctx) error {
 			Status:      string(t.Status),
 			Summary:     truncate(t.Summary, 120),
 			Error:       truncate(t.Error, 120),
-			CreatedAt:   t.CreatedAt.Format("2006-01-02 15:04:05"),
+			CreatedAt:   apiTime(t.CreatedAt),
 			TotalTokens: t.PromptTokens + t.CompletionTokens,
 			DurationSec: taskDurationSec(t),
 		}

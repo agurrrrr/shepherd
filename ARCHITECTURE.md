@@ -210,7 +210,12 @@ internal/
 │   └── project.go       # Add, remove, list, default provider/model
 │
 ├── queue/               # Task lifecycle
-│   └── queue.go         # Create, process, complete, fail, list
+│   ├── queue.go         # Create, process, complete, fail, list
+│   ├── processor.go     # Dispatch loop: idle-sheep pick, concurrency limits, checkpoints, rate-limit retries
+│   ├── thread.go        # Which thread a task joins (default/issue/schedule/session) and thread change events
+│   ├── worktree.go      # Per-thread merge state machine (none/pending/merged/conflict), sync and merge after runs
+│   ├── conflict.go      # Conflict resolution: conflicting file list, priority resolve task, resolve merge
+│   └── worktree_prune.go # Retention-based cleanup of thread worktrees and orphan shepherd branches
 │
 ├── scheduler/           # Scheduled task execution
 │   └── scheduler.go     # Cron parser, interval timer, auto-task creation

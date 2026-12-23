@@ -5,7 +5,7 @@
 	import { apiGet } from '$lib/api.js';
 	import { onSSE } from '$lib/sse.js';
 	import { appendLiveOutput } from '$lib/liveOutput.js';
-	import { fmtCost } from '$lib/shepherdFormat.js';
+	import { fmtCost, formatDateTime } from '$lib/shepherdFormat.js';
 	import { shepherdAttention } from '$lib/stores.js';
 	import PageTabs from '$lib/components/PageTabs.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
@@ -305,7 +305,7 @@
 			<span class="status-chip" class:off={!status.patrol_enabled}
 				title={status.patrol_interval ? $t('shepherd.chip.patrolTitle', { interval: status.patrol_interval }) : ''}>
 				{#if status.patrol_enabled}
-					{$t('shepherd.chip.nextPatrol', { time: (status.next_patrol_at || '').slice(5, 16) || '—' })}
+					{$t('shepherd.chip.nextPatrol', { time: formatDateTime(status.next_patrol_at).slice(5, 16) || '—' })}
 				{:else}
 					{$t('shepherd.chip.patrolOff')}
 				{/if}

@@ -36,13 +36,18 @@ func (s *Server) handleListDocs(c *fiber.Ctx) error {
 			info, infoErr := d.Info()
 			modTime := ""
 			if infoErr == nil {
-				modTime = info.ModTime().Format("2006-01-02 15:04:05")
+				modTime = apiTime(info.ModTime())
 			}
 			docs = append(docs, map[string]interface{}{
 				"name":        d.Name(),
 				"path":        rel,
 				"modified_at": modTime,
-				"size":        func() int64 { if infoErr == nil { return info.Size() }; return 0 }(),
+				"size": func() int64 {
+					if infoErr == nil {
+						return info.Size()
+					}
+					return 0
+				}(),
 			})
 		}
 		return nil

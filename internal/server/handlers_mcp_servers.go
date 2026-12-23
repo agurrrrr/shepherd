@@ -54,8 +54,8 @@ func mcpServerToResp(s *ent.MCPServer) mcpServerResp {
 		URL:         s.URL,
 		Env:         s.Env,
 		Enabled:     s.Enabled,
-		CreatedAt:   s.CreatedAt.Format("2006-01-02T15:04:05Z"),
-		UpdatedAt:   s.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+		CreatedAt:   apiTime(s.CreatedAt),
+		UpdatedAt:   apiTime(s.UpdatedAt),
 	}
 }
 
