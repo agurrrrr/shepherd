@@ -29,7 +29,7 @@ func ensureThreadWorktree(t *testing.T, proj *ent.Project, th *ent.Thread) workt
 	if err != nil {
 		t.Fatal(err)
 	}
-	wt, err := projectWorktreeManager(proj.Path).Ensure(ctx, worktree.Spec{
+	wt, err := newProjectWorktreeManager(proj.Path).Ensure(ctx, worktree.Spec{
 		Project:    proj.Name,
 		ProjectDir: proj.Path,
 		Key:        threadWorktreeKey(th.ID),
@@ -175,7 +175,7 @@ func TestPruneWorktreeOrphans(t *testing.T) {
 	client := assignTestEnv(t)
 	ctx := context.Background()
 	proj := newGitProject(t, client, "orphans", 2)
-	mgr := projectWorktreeManager(proj.Path)
+	mgr := newProjectWorktreeManager(proj.Path)
 	snap, err := checkpoint.Take(ctx, proj.Path, "", "orphan start")
 	if err != nil {
 		t.Fatal(err)
@@ -445,5 +445,21 @@ func TestPruneRetentionRecreatesWorktreeOnNextTask(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(proj.Path, "second.txt")); err != nil || string(got) != "two\n" {
 		t.Errorf("project second.txt = %q, err %v; want merged", got, err)
+	}
+}
+
+func TestPruneProjectWorktreesDoesNotCreateRoot(t *testing.T) {
+	client := assignTestEnv(t)
+	ctx := context.Background()
+	proj := newGitProject(t, client, "solo", 1)
+	root := filepath.Join(filepath.Dir(proj.Path), filepath.Base(proj.Path)+".worktrees")
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("root exists before prune: %v", err)
+	}
+	if _, err := PruneProjectWorktrees(ctx, proj, time.Now(), 7); err != nil {
+		t.Fatalf("PruneProjectWorktrees: %v", err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("prune created root %s", root)
 	}
 }

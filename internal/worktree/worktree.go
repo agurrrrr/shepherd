@@ -3,9 +3,10 @@
 // It uses git plumbing commands and imports only internal/checkpoint and the
 // standard library. A Manager owns a Root directory; worktrees are created at
 // <Root>/<Project>/<Key> on branch shepherd/<Key>. Per
-// docs/parallel-worktrees.md, callers should put Root beside the project
-// folder when that parent is writable (for example
-// <parent>/<project>.worktrees) and fall back to a config directory otherwise.
+// docs/parallel-worktrees.md, callers put Root beside the project folder
+// when that folder exists or can be created (for example
+// <parent>/<project>.worktrees; ManagerForProject and ManagerForNewWorktree
+// choose it) and fall back to a config directory otherwise.
 // Root must not be inside the project working tree.
 //
 // Example:
