@@ -174,7 +174,8 @@ internal/
 │   └── actions.go       # 20+ 액션 (클릭, 입력, 스크린샷 등)
 │
 ├── checkpoint/          # 숨은 git ref로 작업 트리 스냅샷
-│   └── checkpoint.go    # Probe, Take, Changes, Transplant, 작업 ref
+│   ├── checkpoint.go    # Probe, Take, Changes, Transplant, 작업 ref
+│   └── gitversion.go    # CheckGitVersion (MergeTree에 필요한 git 2.40 이상)
 │
 ├── config/              # Viper 기반 YAML 설정
 │   └── config.go        # 기본값, 로드, get/set, 파일 경로
@@ -260,7 +261,7 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 - **Ref 구조**: `refs/shepherd/tasks/<id>/start`, `end`, `pre-revert`, `reverted`, `merge-pre`, `merge-post`. 이 prefix만 조회·삭제하므로 호출 버그가 사용자의 브랜치나 태그를 건드릴 수 없습니다.
 - **임시 인덱스**: 스냅샷마다 실제 인덱스를 mtime을 보존해 복사한 뒤 git 공통 디렉터리 아래 `shepherd-ckpt-index-<랜덤>`을 만들고 `GIT_INDEX_FILE`로 `git add -A`를 실행합니다. 사용자의 실제 인덱스는 바뀌지 않으며, 임시 인덱스와 lock 파일은 성공·실패 모두에서 지웁니다. 커밋이 없는 저장소에서는 부모 없는 스냅샷 커밋을 만듭니다.
 - **크기 제한**: 추적되지 않은 파일 20,000개, 파일 하나 50MB, 합계 200MB. 제한을 넘으면 `ErrTooLarge`를 돌려주고 ref를 만들지 않습니다. 큰 파일만 빼고 찍으면 시작과 종료 스냅샷의 대상이 달라져 가짜 추가·삭제가 생기기 때문입니다.
-- **Diff와 복원**: diff에는 항상 `--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/`를 붙여 사용자 git 설정이 파싱을 깨지 않게 합니다. 복원은 `git merge-tree --write-tree`로 3-way 병합하고 `git apply`(`--index` 없이)로 적용해 사용자의 인덱스를 건드리지 않습니다. 충돌이면 파일 목록을 돌려주고 작업 트리는 바꾸지 않습니다.
+- **Diff와 복원**: diff에는 항상 `--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/`를 붙여 사용자 git 설정이 파싱을 깨지 않게 합니다. 복원은 `git merge-tree --write-tree --merge-base`로 3-way 병합하고 `git apply`(`--index` 없이)로 적용해 사용자의 인덱스를 건드리지 않습니다. `--merge-base`는 git 2.40부터 있으므로, `MergeTree`는 더 오래된 git에 "git 2.40 or newer is required (found …)"로 답합니다(`CheckGitVersion`). 충돌이면 파일 목록을 돌려주고 작업 트리는 바꾸지 않습니다.
 - **worktree 작업**: 병렬 수 2 이상 프로젝트의 작업은 대화별 worktree 안에서 체크포인트를 찍고, 스냅샷 커밋과 ref는 저장소의 공통 git 디렉터리에 있습니다. worktree가 지워진 뒤에는 변경 보기가 프로젝트 폴더에서 스냅샷을 읽고, 하위 폴더 프로젝트의 경로 접두사도 worktree와 프로젝트 폴더에서 같게 나옵니다. 병렬 수 1 작업은 예전처럼 프로젝트 폴더에서 체크포인트를 찍습니다.
 - **병합 기록**: worktree 작업의 병합이 프로젝트 폴더에 적용되면 프로세서가 프로젝트 폴더의 병합 전후 스냅샷을 `merge-pre`, `merge-post` ref로 남기고 작업 행에 `merged_at`, `merge_pre`, `merge_post`를 저장합니다. 작업 응답에는 `merged_at`이 들어가고, 작업 상세 응답에는 두 스냅샷 SHA도 들어갑니다.
 - **되돌리기 규칙**: 병렬 수 1 작업은 예전처럼 프로젝트 폴더에서 되돌립니다. 병합된 worktree 작업은 프로젝트 폴더에서 기존 3-way `Transplant`로 되돌리며(다른 대화가 병합한 변경과 사용자의 미커밋 변경은 남고, 충돌이면 파일 목록을 돌려주고 아무것도 바꾸지 않음) 다음 작업 시작 때 `Sync`가 worktree를 맞춥니다. 아직 병합되지 않은 worktree 작업(대화 상태 `pending` 또는 `conflict`)은 그 대화의 worktree만 되돌리고 프로젝트 폴더는 건드리지 않으며, worktree가 이미 지워졌으면 명확한 오류를 돌려줍니다. 되돌리기 취소도 같은 대상을 따릅니다.
@@ -311,6 +312,7 @@ web/                     # Svelte SPA (순수 JavaScript, TypeScript 미사용)
 
 `internal/worktree`는 대화(스레드)마다 호출자가 정한 `Manager.Root` 아래 git worktree 하나를 관리합니다. `internal/checkpoint`와 표준 라이브러리만 import하고 `ent`, `queue`, `server`는 import하지 않습니다.
 
+- **지원 판정**: `Supported`는 프로젝트의 대화를 worktree에서 실행할 수 있는지 알려 줍니다. 프로젝트 폴더가 git 작업 트리 안에 있고(`checkpoint.Probe`) git이 2.40 이상이어야 합니다(`checkpoint.CheckGitVersion`). 이유는 저장소가 아닌 폴더(바로 안쪽에서 찾은 저장소 이름을 함께 알림), git 실행 파일 없음, git이 30초 제한 안에 응답하지 않음, "dubious ownership" 같은 git의 거부, git 디렉터리나 bare 저장소 안의 폴더, 오래된 git을 구분합니다. `GET /api/projects/:name`은 이것을 `parallel_supported`와 `parallel_unsupported_reason`으로 돌려주고, `PATCH`는 병렬 수 2 이상을 이 이유로 거부하며, 지원을 잃은 프로젝트의 실행은 프로젝트 폴더로 돌아가고, 정리 경로는 worktree 단계를 건너뜁니다. 통과한 버전 확인은 프로세스가 사는 동안 기억하므로, 실패할 때만 `git --version`을 다시 실행합니다.
 - **위치**: worktree는 `<Root>/<Project>/<Key>`에 있고 브랜치는 `shepherd/<Key>`입니다. `docs/parallel-worktrees.md`에 따라 호출자는 쓸 수 있는 부모 폴더가 있으면 프로젝트 폴더 옆(`<parent>/<project>.worktrees`)을 `Root`로 두고, 아니면 설정 디렉터리 경로를 씁니다. 프로젝트 작업 트리 안에는 두지 않습니다. worktree는 항상 저장소 전체이고, 프로젝트가 하위 폴더면 `WorkDir`는 worktree 최상위에 그 하위 폴더 prefix를 붙인 경로입니다.
 - **시작점**: `Ensure`는 새 worktree를 `StartPoint` 스냅샷 커밋에서 만들고(미커밋 변경이 포함되고 커밋이 없는 저장소도 동작) 그 커밋을 기준점 ref `refs/shepherd/worktrees/<Key>/base`에 기록합니다. 같은 키의 worktree가 있으면 그대로 다시 쓰고 `StartPoint`는 무시합니다. 브랜치는 있는데 폴더가 지워졌으면 오래된 메타데이터를 prune한 뒤 그 브랜치에서 다시 만듭니다.
 - **제거**: `Remove`는 깨끗하지 않거나 추적되지 않은 파일이 있는 worktree를 `Force` 없이 지우면 `ErrDirtyWorktree`를 돌려줍니다. 이미 없는 worktree를 지우는 호출은 성공입니다. `DeleteBranch`는 어느 worktree도 checkout하지 않은 `shepherd/<Key>` 브랜치와 기준점 ref를 지웁니다.
@@ -367,7 +369,7 @@ Project 0:N Skill        # 프로젝트는 프로젝트 범위 스킬을 가질 
 | 세션은 대화에 | 다음 작업을 어느 양이 실행해도 대화가 이어짐. 브라우저 세션과 양의 기억은 양 단위로 둠: 양 하나는 한 번에 작업 하나만 하므로 동시에 나눠 쓰는 일이 없음 |
 | 성공하면 자동 병합, 충돌에서만 확인 요청 | 병렬 대화는 수작업 없이 한 폴더로 모여야 하고, 틀린 추측이 손해를 보는 유일한 경우가 충돌이므로 여기서 멈추고 묻는다(해결/병합/버리기) |
 | 양 하나는 작업 하나 | 양 상태, 서킷 브레이커, 실시간 출력, 브라우저 프로필이 모두 "양 하나 = 실행 하나"를 전제로 한다. 병렬을 늘리려면 양을 더 만든다 |
-| git이 아닌 프로젝트는 직렬 | worktree에는 git 저장소가 필요하다. 병렬 수를 1로 고정하고 설정 화면이 이유를 보여 준다 |
+| git이 아닌 프로젝트는 직렬 | worktree에는 git 저장소와 git 2.40 이상이 필요하다. 병렬 수를 1로 고정하고 설정 화면이 이유를 보여 준다 |
 | 대화 단위로 일 | 이슈가 곧 대화(재시도·검토 회차가 같은 worktree와 브랜치를 재사용)이고, 그 옆에 자유롭게 "새 대화"를 연다. 세션은 양이 아니라 대화에 산다 |
 
 검토하고 버린 방식:

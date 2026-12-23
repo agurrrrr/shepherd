@@ -12,7 +12,7 @@
 //
 //	m := worktree.Manager{Root: filepath.Join(configDir, "worktrees")}
 //
-//	ok, reason := worktree.Supported(ctx, projectDir) // false and a reason when not a git repo
+//	ok, reason := worktree.Supported(ctx, projectDir) // false and a reason when worktrees cannot be used
 //
 //	wt, err := m.Ensure(ctx, worktree.Spec{
 //		Project:    "myapp",     // project name (path segment)
@@ -106,17 +106,63 @@ type RemoveOptions struct {
 	ResetBranchToBaseline bool
 }
 
-// Supported reports whether projectDir is inside a git working tree. When it
-// is not, reason explains why.
+// Supported reports whether the project's conversations can run in their own
+// worktrees: projectDir is inside a git working tree and git is new enough to
+// merge them back. When they cannot, reason says why on one line.
 func Supported(ctx context.Context, projectDir string) (bool, string) {
 	if projectDir == "" {
 		return false, "project directory is empty"
 	}
 	_, _, err := checkpoint.Probe(ctx, projectDir)
 	if err == nil {
-		return true, ""
+		err = checkpoint.CheckGitVersion(ctx)
 	}
-	return false, err.Error()
+	var gitFailed *checkpoint.ProbeError
+	switch {
+	case err == nil:
+		return true, ""
+	case errors.Is(err, checkpoint.ErrNotGitRepo) && !errors.As(err, &gitFailed):
+		return false, notRepositoryReason(projectDir)
+	default:
+		return false, err.Error()
+	}
+}
+
+// maxScannedEntries bounds how many entries of a project folder are inspected
+// for repositories, so a huge folder cannot slow the answer down.
+const maxScannedEntries = 1000
+
+func notRepositoryReason(projectDir string) string {
+	const reason = "the project folder is not a git repository"
+	repos := childRepositories(projectDir)
+	if len(repos) == 0 {
+		return reason
+	}
+	names := strings.Join(repos[:min(len(repos), 3)], ", ")
+	if len(repos) > 3 {
+		names += fmt.Sprintf(" and %d more", len(repos)-3)
+	}
+	return fmt.Sprintf("%s; it contains repositories (%s) that can each be added as their own project to use parallelism", reason, names)
+}
+
+func childRepositories(dir string) []string {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	entries, _ := f.ReadDir(maxScannedEntries)
+	var repos []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), ".git")); err == nil {
+			repos = append(repos, e.Name())
+		}
+	}
+	sort.Strings(repos)
+	return repos
 }
 
 // Ensure returns the worktree for spec.Key, creating it when missing from
