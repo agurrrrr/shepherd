@@ -1009,6 +1009,43 @@ func TestBundleSyncWithMarkersRetryAfterFailureKeepsConflict(t *testing.T) {
 	}
 }
 
+func TestBundleRecreatedWorktreeAfterFolderDeleteKeepsMergedChange(t *testing.T) {
+	project, repos := newBundleProject(t, "api", "docs", "web")
+	m := newManager(t)
+	wt := ensureThread(t, m, project, "bundleproj", "thread", "")
+
+	writeFile(t, filepath.Join(wt.Root, "api"), "keep.txt", "api-task1\n")
+	if res := mergeThread(t, m, project, "thread"); res.State != Merged {
+		t.Fatalf("first Merge State = %q; want %q", res.State, Merged)
+	}
+	if got := readFile(t, repos["api"], "keep.txt"); got != "api-task1\n" {
+		t.Fatalf("project api keep.txt after first Merge = %q; want api-task1", got)
+	}
+
+	if err := os.RemoveAll(wt.Root); err != nil {
+		t.Fatal(err)
+	}
+	recreated := ensureThread(t, m, project, "bundleproj", "thread", "")
+	if !recreated.Recreated {
+		t.Fatal("recreated.Recreated = false; want true")
+	}
+	if got := readFile(t, filepath.Join(recreated.Root, "api"), "keep.txt"); got != "api-task1\n" {
+		t.Fatalf("recreated bundle api keep.txt = %q; want last merged content", got)
+	}
+	writeFile(t, filepath.Join(recreated.Root, "api"), "f.txt", "api-task2\n")
+	res := mergeThread(t, m, project, "thread")
+	if res.State != Merged {
+		t.Fatalf("second Merge State = %q; want %q", res.State, Merged)
+	}
+	assertFiles(t, res.Files, "api/f.txt")
+	if got := readFile(t, repos["api"], "keep.txt"); got != "api-task1\n" {
+		t.Fatalf("project api keep.txt after second Merge = %q; want first merge kept", got)
+	}
+	if got := readFile(t, repos["api"], "f.txt"); got != "api-task2\n" {
+		t.Fatalf("project api f.txt after second Merge = %q; want api-task2", got)
+	}
+}
+
 func TestBundleHasUnmergedAndResetBranch(t *testing.T) {
 	ctx := context.Background()
 	project, repos := newBundleProject(t, "api", "web")
