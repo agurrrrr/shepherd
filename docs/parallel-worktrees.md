@@ -650,10 +650,14 @@ Rules:
   the characters `/\:*?"<>|~^[` are rejected. A child repository with an
   unusable name makes the whole folder `ProjectNotRepository` and the reason
   names that folder.
-- `Supported` keeps its previous answer for bundles: it returns false with the
-  current reason ("the project folder is not a git repository; it contains
-  repositories (...) that can each be added as their own project to use
-  parallelism"). Bundles are enabled later (4/6).
+- `Supported` returns true for a bundle when `checkpoint.CheckGitVersion`
+  passes and every repository directly inside the project folder passes
+  `checkpoint.Probe`; a failing repository makes it false with a reason naming
+  that repository (for example `repository web: ...`). `GET /api/projects/:name`
+  lists the bundle's sorted child repository names in `repositories` (an empty
+  list for a single repository or a folder without one) and reports support as
+  `parallel_supported` with `parallel_unsupported_reason`; `PATCH` accepts
+  parallelism 2 or more for a supported bundle.
 
 Layout and behaviour:
 
@@ -809,6 +813,61 @@ Layout and behaviour:
   so the same change is not applied twice. This is a no-rollback policy:
   rolling back would require reversing a possibly partial `git apply`, which
   can fail for the same reason the apply failed.
+- **Dispatcher integration**: when a bundle project's parallelism is 2 or
+  more, `beginWorktreeRun` creates the bundle if missing (each repository starts
+  from its own snapshot, not from a snapshot of the project folder), syncs it
+  if present, and runs in the bundle folder (`SHEPHERD_WORKTREE` is that folder,
+  `SHEPHERD_PROJECT_DIR` is the project folder). A sync conflict sets the
+  thread to `conflict` and does not start the run. A conflicting thread's
+  resolution task uses `SyncWithMarkers`; its prompt lists project-folder paths
+  (`web/f.txt`), which match the bundle folder as the run folder, and its
+  `RunSetup` executes in the bundle folder. The thread's session is saved with
+  the bundle folder as `session_dir`, so a second task of the same thread reuses
+  the same bundle and session. Task checkpoints are skipped with
+  `not a git repository` because the bundle folder itself is not a repository;
+  the skip does not fail the run or the merge. On success `mergeWorktreeRun`
+  merges every repository all-or-nothing, records `merged`/`none`/`conflict`,
+  prints `🔀 merged N file(s) in M repositories into the project folder`, and
+  after that line prints `🔀 N file(s) outside the repositories were not merged: …`
+  when `OutsideChanges` reports files (with `(scan truncated)` when the report
+  is truncated). On conflict the thread's `merge_detail` holds project-folder
+  paths such as `web/f.txt` and no project repository changes. A failed or
+  stopped run whose bundle is dirty sets the thread `pending` before the task
+  takes its terminal status, recovery marks it pending through the same
+  `markThreadsPendingForRecoveredWorktrees` path, and the three conflict actions
+  (`resolve`, retry merge, `discard`) end in the same states as a single
+  repository. Thread delete, project delete (`force`), the pruner ("clean now"),
+  the worktree list, and lowering parallelism (refused with 400 while a thread
+  is `pending` or `conflict`) use the bundle-aware manager methods, so cleanup
+  removes the bundle folder and every repository's worktree, `shepherd/` branch
+  and baseline ref. If support is lost while parallelism is already 2 or more
+  (all repositories removed or git starts refusing one), the run falls back to
+  the project folder, prints the reason, and does not merge.
+- **Layout changes**: a folder that changes between bundle and single
+  repository is classified afresh on every call. Existing worktrees and branches
+  of the old layout are not part of the new layout's managed list: a bundle
+  worktree's branches live in its child repositories, and a single-repository
+  worktree lives in the outer repository. The new layout's `Find` does not see
+  them, and `List` reports none of the old worktrees. Verified behaviour:
+  - *Bundle to single* (for example `git init` in the project folder): `List`
+    is empty and prune leaves the old bundle folder alone. A new task for the
+    same key fails with `ensure worktree: worktree path is already occupied:
+    <Root>/<Project>/<Key>` instead of overwriting it, and a forced thread
+    delete does not remove the old bundle folder or its unmerged changes
+    either (the old branches live in the child repositories). A pruner that
+    runs after the thread is gone sees the folder as an orphan: it removes it
+    only when empty and keeps and logs it when it still holds files.
+  - *Single to bundle* (for example removing the outer `.git` after a child
+    repository appears): the bundle creates its repository worktree below the
+    old single-repository worktree folder where that target does not exist,
+    leaving the old worktree's other files in place at the bundle root. The
+    next merge applies the new repository's changes, and `OutsideChanges`
+    reports those old files (including the old `.git` file and tracked files
+    such as `outer.txt`) after the merge line as files outside the repositories
+    that were not merged; the project folder's own copies stay unchanged, and
+    the old worktree's changed files remain in the bundle folder until it is
+    removed (cleanup of the bundle then removes the whole bundle folder as
+    usual).
 - **Known limits**: a repository added to the project folder later is added by
   `Sync` (or `Ensure`), not by `Merge`; `Merge` requires the bundle to have a
   worktree for every current repository. A repository removed from the project
@@ -824,8 +883,9 @@ Layout and behaviour:
   repository's working tree may need inspection if the filesystem error
   happened mid-patch. When the post snapshot itself fails, that repository's
   patch and moved baseline stay applied while its `Post` stays empty in the
-  returned `Result.Repositories`, and a retry skips the repository. Windows was
-  not measured (no test environment).
+  returned `Result.Repositories`, and a retry skips the repository. Viewing and
+  reverting a task's changes for a bundle remain unsupported until the
+  checkpoint stage. Windows was not measured (no test environment).
 
 Measured on 2026-12-23 in the Linux worker container (git 2.47.3, small
 repositories with one commit and one uncommitted file each, three runs per
