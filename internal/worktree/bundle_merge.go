@@ -556,7 +556,7 @@ func (m Manager) syncBundle(ctx context.Context, spec SyncSpec, layout ProjectLa
 	for _, i := range newRepos {
 		r := repos[i].Repo
 		target := filepath.Join(bundleRoot, r.Name)
-		if _, err := ensureRepoWorktree(ctx, r.Top, target, branch, spec.Key, "", r.Dir,
+		if _, _, err := ensureRepoWorktree(ctx, r.Top, target, branch, spec.Key, "", r.Dir,
 			fmt.Sprintf("shepherd worktree start point for %s", spec.Key)); err != nil {
 			return Result{}, fmt.Errorf("repository %s: %w", r.Name, err)
 		}
@@ -684,7 +684,7 @@ func (m Manager) syncBundleWithMarkers(ctx context.Context, spec SyncSpec, layou
 	for _, i := range newRepos {
 		r := repos[i].Repo
 		target := filepath.Join(bundleRoot, r.Name)
-		if _, err := ensureRepoWorktree(ctx, r.Top, target, branch, spec.Key, "", r.Dir,
+		if _, _, err := ensureRepoWorktree(ctx, r.Top, target, branch, spec.Key, "", r.Dir,
 			fmt.Sprintf("shepherd worktree start point for %s", spec.Key)); err != nil {
 			return Result{}, fmt.Errorf("repository %s: %w", r.Name, err)
 		}

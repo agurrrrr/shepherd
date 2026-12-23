@@ -211,6 +211,47 @@ func TestMergeDifferentFilesSequentialAndRepeat(t *testing.T) {
 	}
 }
 
+func TestRecreatedWorktreeAfterFolderDeleteKeepsMergedChange(t *testing.T) {
+	repo := newRepo(t)
+	writeFile(t, repo, "a.txt", "a0\n")
+	writeFile(t, repo, "f.txt", "f0\n")
+	commitAll(t, repo, "init")
+	start := takeSnapshot(t, repo)
+
+	m := newManager(t)
+	wt := ensureThread(t, m, repo, "p", "thread", start)
+	writeFile(t, wt.WorkDir, "a.txt", "a1\n")
+	if res := mergeThread(t, m, repo, "thread"); res.State != Merged {
+		t.Fatalf("first Merge State = %q; want %q", res.State, Merged)
+	}
+	if got := readFile(t, repo, "a.txt"); got != "a1\n" {
+		t.Fatalf("project a.txt after first Merge = %q; want a1", got)
+	}
+
+	if err := os.RemoveAll(wt.Root); err != nil {
+		t.Fatal(err)
+	}
+	recreated := ensureThread(t, m, repo, "p", "thread", start)
+	if !recreated.Recreated {
+		t.Fatal("recreated.Recreated = false; want true")
+	}
+	if got := readFile(t, recreated.Root, "a.txt"); got != "a1\n" {
+		t.Fatalf("recreated a.txt = %q; want last merged content a1", got)
+	}
+	writeFile(t, recreated.WorkDir, "f.txt", "f1\n")
+	res := mergeThread(t, m, repo, "thread")
+	if res.State != Merged {
+		t.Fatalf("second Merge State = %q; want %q", res.State, Merged)
+	}
+	assertFiles(t, res.Files, "f.txt")
+	if got := readFile(t, repo, "a.txt"); got != "a1\n" {
+		t.Fatalf("project a.txt after second Merge = %q; want first merge kept", got)
+	}
+	if got := readFile(t, repo, "f.txt"); got != "f1\n" {
+		t.Fatalf("project f.txt after second Merge = %q; want f1", got)
+	}
+}
+
 func TestMergeSameFileDifferentLinesAndUserEdit(t *testing.T) {
 	repo := newRepo(t)
 	writeFile(t, repo, "f.txt", "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n")

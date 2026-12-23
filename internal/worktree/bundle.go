@@ -60,8 +60,9 @@ func (m Manager) ensureBundle(ctx context.Context, root string, spec Spec, layou
 	target := filepath.Join(root, spec.Project, spec.Key)
 	branch := branchPrefix + spec.Key
 	created := false
+	recreated := false
 	for _, repo := range repos {
-		repoCreated, err := ensureRepoWorktree(ctx, repo.Top, filepath.Join(target, repo.Name),
+		repoCreated, repoRecreated, err := ensureRepoWorktree(ctx, repo.Top, filepath.Join(target, repo.Name),
 			branch, spec.Key, "", repo.Dir,
 			fmt.Sprintf("shepherd worktree start point for %s", spec.Key))
 		if err != nil {
@@ -70,8 +71,11 @@ func (m Manager) ensureBundle(ctx context.Context, root string, spec Spec, layou
 		if repoCreated {
 			created = true
 		}
+		if repoRecreated {
+			recreated = true
+		}
 	}
-	return worktreeResult(target, "", branch, created), nil
+	return worktreeResult(target, "", branch, created, recreated), nil
 }
 
 func (m Manager) findBundle(ctx context.Context, root, projectDir string, layout ProjectLayout, key string) (Worktree, error) {
@@ -113,7 +117,7 @@ func (m Manager) findBundle(ctx context.Context, root, projectDir string, layout
 			return Worktree{}, fmt.Errorf("%w: %s", ErrWorktreeNotFound, key)
 		}
 	}
-	return worktreeResult(bundleRoot, "", branch, false), nil
+	return worktreeResult(bundleRoot, "", branch, false, false), nil
 }
 
 func (m Manager) listBundle(ctx context.Context, root, projectDir string, layout ProjectLayout) ([]Worktree, error) {
@@ -165,7 +169,7 @@ func (m Manager) listBundle(ctx context.Context, root, projectDir string, layout
 		if !complete {
 			continue
 		}
-		result = append(result, worktreeResult(bundleRoot, "", branchPrefix+gk.key, false))
+		result = append(result, worktreeResult(bundleRoot, "", branchPrefix+gk.key, false, false))
 	}
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].Root < result[j].Root
@@ -334,6 +338,7 @@ func (m Manager) removeBundle(ctx context.Context, root, projectDir, key string,
 		if err := os.RemoveAll(br); err != nil {
 			return fmt.Errorf("remove bundle folder %s: %w", br, err)
 		}
+		pruneEmptyProjectDirs(root, filepath.Dir(br))
 	}
 	return nil
 }

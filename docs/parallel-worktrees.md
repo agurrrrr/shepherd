@@ -676,9 +676,19 @@ Layout and behaviour:
   so `StartPoint` is used only for a single repository. Calling Ensure again
   with the same key reuses existing worktrees, adds a repository that appeared
   in the project folder later from its snapshot, and completes a bundle that
-  was created only partway by an earlier failed call. A repository removed
-  from the project folder is left untouched in the bundle folder. Errors such
-  as `ErrPathOccupied` and `ErrBranchInUse` include the repository name.
+  was created only partway by an earlier failed call. If a repository's
+  worktree folder was removed while its branch remains, stale metadata is
+  pruned and the branch is moved to that repository's recorded baseline ref
+  before the worktree is added, so changes already merged into the project
+  folder are not reverted by the next `Merge`; unmerged commits on the branch
+  are discarded with the missing folder. Without a baseline ref the worktree
+  is recreated from the branch. The same rule applies to a single
+  repository's `Ensure`. The task output reports `🌳 worktree folder was
+  missing; recreated from the last merged state`, and a thread in `pending`
+  or `conflict` merge state returns to `none` because its unmerged worktree
+  changes are gone. A repository removed from the project folder is left
+  untouched in the bundle folder. Errors such as `ErrPathOccupied` and
+  `ErrBranchInUse` include the repository name.
 - **Find / List / Dirty**: `Find` reports the bundle only when every current
   repository has the managed worktree for the key. `List` returns one item per
   bundle (not one per repository) and excludes user worktrees and branches.
@@ -794,9 +804,9 @@ Layout and behaviour:
   to the bundle from its project snapshot following the `Ensure` rule, but not
   on a `Conflict` or `DryRun` call. If a repository's bundle worktree folder is
   missing or prunable while its branch still exists, `Sync` returns
-  `ErrWorktreeNotFound` instead of recreating it; the caller runs `Ensure`, so a
-  dry run or a conflict cannot restore the old branch start point over changes
-  that were already merged.
+  `ErrWorktreeNotFound` instead of recreating it; the caller runs `Ensure`, which
+  resets the branch to its baseline ref before recreating, so a dry run or a
+  conflict cannot recreate the worktree over changes that were already merged.
 - **SyncWithMarkers**: conflicting repositories receive the merge result with
   git conflict markers, and the remaining repositories receive clean project
   changes; conflicts use project-folder paths. All repository patches are
@@ -836,7 +846,8 @@ Layout and behaviour:
   repositories before applying any and conflict lists use project-folder paths.
   On success `mergeWorktreeRun`
   merges every repository all-or-nothing, records `merged`/`none`/`conflict`,
-  prints `🔀 merged N file(s) in M repositories into the project folder`, and
+  prints `🔀 merged N file(s) in M repositories into the project folder`
+  (`in 1 repository` when M is 1), and
   after that line prints `🔀 N file(s) outside the repositories were not merged: …`
   when `OutsideChanges` reports files (with `(scan truncated)` when the report
   is truncated). On conflict the thread's `merge_detail` holds project-folder
