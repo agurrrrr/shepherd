@@ -657,7 +657,9 @@ Rules:
   lists the bundle's sorted child repository names in `repositories` (an empty
   list for a single repository or a folder without one) and reports support as
   `parallel_supported` with `parallel_unsupported_reason`; `PATCH` accepts
-  parallelism 2 or more for a supported bundle.
+  parallelism 2 or more for a supported bundle. The project settings screen
+  shows a notice in its Parallelism section for a supported bundle: the number
+  of repositories, their names, and the outside-file rule below.
 
 Layout and behaviour:
 
@@ -930,6 +932,42 @@ baseline ref update):
 |---|---|---|
 | 3 | 0.207–0.210 s | 0.088–0.092 s |
 | 10 | 0.686–0.692 s | 0.289–0.304 s |
+
+The tables above time single package calls. What a task pays from end to end
+was measured through a running daemon on 2026-12-24 (same container, git
+2.47.3, repositories on tmpfs, a stub provider CLI that answers at once, no
+preparation steps, three runs per cell). **Start** is the time from the task's
+`started_at` to the start of the provider process: creating the conversation's
+worktrees or syncing them with the project folder, and the task's start
+snapshots. **End** is the time from the exit of the provider process to the
+task's `completed_at`: the end snapshots, the merge with its merge record, and
+the outside-file report. With parallelism 1 the task runs in the project
+folder, so those rows hold the snapshots alone.
+
+| Project | Parallelism | Start: first task of a conversation | Start: later task, project folder changed in every repository | Start: later task, nothing to sync | End: every repository changed | End: one repository changed |
+|---|---|---|---|---|---|---|
+| Single repository | 1 | 0.082–0.098 s | — | — | 0.036–0.041 s | — |
+| Bundle, 3 repositories | 1 | 0.105–0.121 s | — | — | 0.070–0.078 s | — |
+| Bundle, 10 repositories | 1 | 0.255–0.267 s | — | — | 0.205–0.217 s | — |
+| Single repository | 2 | 0.143–0.156 s | 0.184–0.190 s | 0.153–0.156 s | 0.136–0.144 s | 0.136–0.142 s |
+| Bundle, 3 repositories | 2 | 0.275–0.293 s | 0.408–0.421 s | 0.294–0.301 s | 0.378–0.400 s | 0.313–0.324 s |
+| Bundle, 10 repositories | 2 | 0.805–0.806 s | 1.270–1.279 s | 0.873–0.901 s | 1.251–1.267 s | 0.925–0.931 s |
+
+The repositories above hold a handful of files. With 2,000 tracked files added
+to every repository (parallelism 2):
+
+| Project | Start: first task of a conversation | Start: later task, project folder changed in every repository | Start: later task, nothing to sync | End: every repository changed | End: one repository changed |
+|---|---|---|---|---|---|
+| Single repository | 0.360–0.378 s | 0.373–0.387 s | 0.276–0.288 s | 0.300–0.325 s | 0.305–0.311 s |
+| Bundle, 3 repositories | 0.911–0.942 s | 0.983–1.000 s | 0.695–0.738 s | 0.825–0.872 s | 0.727–0.738 s |
+| Bundle, 10 repositories | 2.853–2.917 s | 3.181–3.284 s | 2.171–2.326 s | 2.776–2.854 s | 2.237–2.334 s |
+
+The time grows with the number of repositories, because the repositories are
+handled one after another, and with the size of each repository. A task that
+changed one repository still pays most of the end time of a task that changed
+all of them (0.93 s against 1.25 s with 10 small repositories): every
+repository is snapshotted and compared before the merge. Windows was not
+measured (no test environment).
 
 ---
 

@@ -24,6 +24,7 @@
 	let parallelSupported = $state(true);
 	let parallelUnsupportedReason = $state('');
 	let parallelMax = $state(1);
+	let repositories = $state([]);
 	let parallelSaving = $state(false);
 	let parallelMsg = $state('');
 	let parallelMsgError = $state(false);
@@ -65,6 +66,7 @@
 			parallelSupported = projectRes.data.parallel_supported !== false;
 			parallelUnsupportedReason = projectRes.data.parallel_unsupported_reason || '';
 			parallelMax = projectRes.data.parallelism_max || 1;
+			repositories = projectRes.data.repositories || [];
 			const list = projectRes.data.worktree_setup || [];
 			steps = list.map((step) => ({
 				kind: step.kind || 'copy',
@@ -217,6 +219,14 @@
 					<Icon name="alert-triangle" size={13} />
 					<span>{$t('projectSettings.parallelismUnsupported', { reason: parallelUnsupportedReason })}</span>
 				</p>
+			{:else if repositories.length > 0}
+				<div class="parallel-bundle" role="note">
+					<Icon name="folder" size={13} />
+					<div>
+						<p>{$t('projectSettings.bundleRepositories', { count: repositories.length, names: repositories.join(', ') })}</p>
+						<p>{$t('projectSettings.bundleOutsideFiles')}</p>
+					</div>
+				</div>
 			{/if}
 			<div class="parallel-row">
 				<label class="parallel-label" for="parallelism-select">{$t('projectSettings.parallelismValue')}</label>
@@ -630,6 +640,33 @@
 		font-size: var(--fs-xs);
 		color: var(--warning);
 		margin: 4px 0 10px;
+	}
+
+	.parallel-bundle {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		margin: 4px 0 10px;
+		padding: 8px 10px;
+		font-size: var(--fs-xs);
+		color: var(--text-secondary);
+		background: var(--card-2);
+		box-shadow: var(--px-ring);
+	}
+
+	.parallel-bundle :global(svg) {
+		flex-shrink: 0;
+		margin-top: 3px;
+		color: var(--info);
+	}
+
+	.parallel-bundle p {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.parallel-bundle p + p {
+		margin-top: 4px;
 	}
 
 	.parallel-row {
