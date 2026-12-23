@@ -317,6 +317,15 @@
 			const hash = commit.hash;
 			const parents = commit.parents || [];
 
+			// Lanes that carry a line into the top of this row: the previous
+			// row leaves a pending parent hash in each of them, and draws a
+			// line down to the bottom of that lane. Computed before this row
+			// claims or frees a lane.
+			const incoming = [];
+			for (let l = 0; l < activeLanes.length; l++) {
+				if (activeLanes[l] !== null) incoming.push(l);
+			}
+
 			// Find which lane this commit is in
 			let lane = activeLanes.indexOf(hash);
 			if (lane === -1) {
@@ -390,6 +399,7 @@
 
 			rows.push({
 				lane,
+				incoming,
 				connections,
 				maxLane: Math.max(activeLanes.length, lane + 1),
 				commit,
@@ -451,7 +461,7 @@
 				{@const gw = graphWidth(graphData)}
 				<div class="commit-list-scroll">
 					<div class="commit-list" style="position:relative;">
-						{#each graphData as row, i}
+						{#each graphData as row}
 							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 							<div class="commit-row" class:selected={selectedCommit?.hash === row.commit.hash}
 								onclick={() => selectCommit(row.commit)}
@@ -493,19 +503,16 @@
 										{/if}
 									{/each}
 
-									<!-- Vertical line from top to dot (if previous row connects) -->
-									{#if i > 0}
-										{@const prevRow = graphData[i - 1]}
-										{#if prevRow.connections.some(c => (c.type === 'direct' || c.type === 'merge' || c.type === 'branch') && c.to === row.lane)}
-											<line
-												x1={row.lane * LANE_WIDTH + LANE_WIDTH / 2}
-												y1="0"
-												x2={row.lane * LANE_WIDTH + LANE_WIDTH / 2}
-												y2={ROW_HEIGHT / 2}
-												stroke={LANE_COLORS[row.lane % LANE_COLORS.length]}
-												stroke-width="2"
-											/>
-										{/if}
+									<!-- Vertical line from top to dot when a line enters this lane -->
+									{#if row.incoming.includes(row.lane)}
+										<line
+											x1={row.lane * LANE_WIDTH + LANE_WIDTH / 2}
+											y1="0"
+											x2={row.lane * LANE_WIDTH + LANE_WIDTH / 2}
+											y2={ROW_HEIGHT / 2}
+											stroke={LANE_COLORS[row.lane % LANE_COLORS.length]}
+											stroke-width="2"
+										/>
 									{/if}
 
 									<!-- Commit node: a square in a black ring -->
