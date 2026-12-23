@@ -205,11 +205,13 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 	// Build git log command. Checkpoint snapshots live under refs/shepherd/* and
 	// conversation worktrees use shepherd/* branches; exclude both from --all
 	// and from %D decorations so the commit graph only shows real user history.
-	// --exclude must precede --all to take effect.
+	// --all also walks the HEAD of every linked worktree, so --single-worktree
+	// keeps a checked-out shepherd/* branch out. Both must precede --all.
 	args := []string{"-C", repoPath, "log",
 		"--format=%H|%h|%an|%ae|%aI|%s|%P|%D",
 		"--exclude=refs/shepherd/*",
 		"--exclude=refs/heads/shepherd/*",
+		"--single-worktree",
 		"--all",
 		"--decorate-refs-exclude=refs/shepherd/*",
 		"--decorate-refs-exclude=refs/heads/shepherd/*",
@@ -277,7 +279,7 @@ func (s *Server) handleGitLog(c *fiber.Ctx) error {
 
 	// Get total commit count
 	countCmd := newGitCmd("-C", repoPath, "rev-list", "--count",
-		"--exclude=refs/shepherd/*", "--exclude=refs/heads/shepherd/*", "--all")
+		"--exclude=refs/shepherd/*", "--exclude=refs/heads/shepherd/*", "--single-worktree", "--all")
 	countOut, _ := countCmd.Output()
 	total, _ := strconv.Atoi(strings.TrimSpace(string(countOut)))
 
