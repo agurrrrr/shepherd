@@ -319,6 +319,7 @@ func pruneProject(ctx context.Context, client *ent.Client, p *ent.Project, globa
 	if removed > 0 {
 		log.Printf("[worktree] removed %d worktrees in %s", removed, p.Name)
 	}
+	mgr.PruneEmptyRoot(p.Name)
 	return removed, errors.Join(errs...)
 }
 

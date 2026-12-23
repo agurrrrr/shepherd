@@ -51,6 +51,38 @@ func besideProjectRoot(projectDir string) (string, bool) {
 	return filepath.Join(parent, base+".worktrees"), true
 }
 
+// PruneEmptyRoot removes <Root>/<project> and Root itself when they are empty
+// directories. A non-empty folder, a symlink or a file is left untouched.
+func (m Manager) PruneEmptyRoot(project string) {
+	root, err := m.root()
+	if err != nil || validateProject(project) != nil {
+		return
+	}
+	pruneEmptyProjectDirs(root, filepath.Join(root, project))
+}
+
+func pruneEmptyProjectDirs(root, projectDir string) {
+	if _, ok := relativeUnder(root, projectDir); !ok {
+		return
+	}
+	if !removeDirIfEmpty(projectDir) {
+		return
+	}
+	removeDirIfEmpty(root)
+}
+
+func removeDirIfEmpty(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) > 0 {
+		return false
+	}
+	return os.Remove(dir) == nil
+}
+
 // ProjectRoot returns the directory holding project's managed worktrees below
 // Root (<Root>/<Project>).
 func (m Manager) ProjectRoot(project string) (string, error) {

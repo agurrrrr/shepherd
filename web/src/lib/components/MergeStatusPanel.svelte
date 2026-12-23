@@ -125,9 +125,9 @@
 		min-width: 0;
 	}
 
-	.merge-icon.pending { color: var(--warning); }
-	.merge-icon.conflict { color: var(--danger-text); }
-	.merge-icon.merged { color: var(--success); }
+	.merge-head :global(.merge-icon.pending) { color: var(--warning); }
+	.merge-head :global(.merge-icon.conflict) { color: var(--danger-text); }
+	.merge-head :global(.merge-icon.merged) { color: var(--success); }
 
 	.merge-title {
 		font-size: var(--fs-xs);
