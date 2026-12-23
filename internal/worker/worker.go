@@ -44,9 +44,9 @@ func CreateWithOptions(opts CreateOptions) (*ent.Sheep, error) {
 	ctx := context.Background()
 	client := db.Client()
 
-	name := opts.Name
-
-	// Auto-assign if name is empty
+	// Custom names use the same rule as Rename (names.ValidateCustom); empty
+	// means "assign the next pool name" (#38).
+	name := strings.TrimSpace(opts.Name)
 	if name == "" {
 		usedNames, err := getUsedNames(ctx, client)
 		if err != nil {
@@ -57,9 +57,8 @@ func CreateWithOptions(opts CreateOptions) (*ent.Sheep, error) {
 			return nil, fmt.Errorf("no available names (max %d sheep)", names.Count())
 		}
 	} else {
-		// Validate name
-		if !names.IsValid(name) {
-			return nil, fmt.Errorf("'%s' is not a valid sheep name", name)
+		if err := names.ValidateCustom(name); err != nil {
+			return nil, err
 		}
 	}
 
@@ -217,9 +216,8 @@ func StatusToKorean(status sheep.Status) string {
 	}
 }
 
-// Rename changes a sheep's name to a user-chosen name.
-// Unlike Create, this accepts arbitrary names that aren't in the seeded pool —
-// users can give their sheep custom names like "감자" or "쫑쫑이".
+// Rename changes a sheep's name to a user-chosen name. Create accepts the same
+// arbitrary names — users can give their sheep custom names like "감자" or "쫑쫑이".
 //
 // Guards (issue #638 §6): the new name goes through names.ValidateCustom, the
 // manager sheep is off-limits, and a sheep that is working cannot be renamed.
