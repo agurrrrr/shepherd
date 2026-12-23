@@ -14,7 +14,6 @@ import (
 	entSheep "github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
 	entThread "github.com/agurrrrr/shepherd/ent/thread"
-	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/i18n"
@@ -416,7 +415,7 @@ func (s *Server) handleTaskChangesDiff(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusNotFound, "file not in task changes")
 	}
 
-	raw, err := checkpoint.FileDiff(context.Background(), cs.Dir, cs.Start, cs.End, filePath)
+	raw, err := cs.FileDiff(context.Background(), filePath)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
@@ -449,7 +448,7 @@ func (s *Server) handleTaskChangesPatch(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusNotFound, "changes unavailable: "+cs.Reason)
 	}
 
-	patch, truncated, err := checkpoint.Patch(context.Background(), cs.Dir, cs.Start, cs.End, maxTaskPatchBytes)
+	patch, truncated, err := cs.Patch(context.Background(), maxTaskPatchBytes)
 	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}

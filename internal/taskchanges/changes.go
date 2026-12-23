@@ -48,23 +48,35 @@ type Commit struct {
 	Subject string `json:"subject"`
 }
 
+// RepositoryChanges holds one repository's checkpoint range for a bundle task.
+type RepositoryChanges struct {
+	Name      string   `json:"name"`
+	Start     string   `json:"start"`
+	End       string   `json:"end"`
+	HeadStart string   `json:"head_start"`
+	HeadEnd   string   `json:"head_end"`
+	Commits   []Commit `json:"commits_during_task"`
+}
+
 // ChangeSet is the response body of GET /api/tasks/:id/changes.
 type ChangeSet struct {
-	Available             bool     `json:"available"`
-	Reason                string   `json:"reason"`
-	Live                  bool     `json:"live"`
-	Dir                   string   `json:"dir"`
-	Start                 string   `json:"start"`
-	End                   string   `json:"end"`
-	HeadStart             string   `json:"head_start"`
-	HeadEnd               string   `json:"head_end"`
-	Commits               []Commit `json:"commits_during_task"`
-	Files                 []File   `json:"files"`
-	Additions             int      `json:"additions"`
-	Deletions             int      `json:"deletions"`
-	FilesModifiedMismatch []string `json:"files_modified_mismatch"`
-	CheckpointError       string   `json:"checkpoint_error,omitempty"`
-	Warning               string   `json:"warning,omitempty"`
+	Available             bool                `json:"available"`
+	Reason                string              `json:"reason"`
+	Live                  bool                `json:"live"`
+	Dir                   string              `json:"dir"`
+	Start                 string              `json:"start"`
+	End                   string              `json:"end"`
+	HeadStart             string              `json:"head_start"`
+	HeadEnd               string              `json:"head_end"`
+	Commits               []Commit            `json:"commits_during_task"`
+	Files                 []File              `json:"files"`
+	Additions             int                 `json:"additions"`
+	Deletions             int                 `json:"deletions"`
+	FilesModifiedMismatch []string            `json:"files_modified_mismatch"`
+	CheckpointError       string              `json:"checkpoint_error,omitempty"`
+	Warning               string              `json:"warning,omitempty"`
+	Repositories          []RepositoryChanges `json:"repositories,omitempty"`
+	repoDirs              map[string]string
 }
 
 // Build resolves a task's checkpoint snapshots and diffs them. When live is
@@ -87,6 +99,9 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 	if t.ShepherdKind != "" {
 		cs.Reason = ReasonShepherd
 		return cs
+	}
+	if len(t.RepositorySnapshots) > 0 {
+		return buildBundle(ctx, t, live, cs)
 	}
 	dir := checkpointDir(ctx, t)
 	cs.Dir = dir
@@ -190,7 +205,7 @@ func Build(ctx context.Context, t *ent.Task, live bool) *ChangeSet {
 // worktree task falls back to its project folder when the worktree was removed:
 // snapshot commits and task refs live in the repository's common git dir.
 func checkpointDir(ctx context.Context, t *ent.Task) string {
-	if t.CheckpointDir == "" && t.CheckpointStart == "" && t.CheckpointEnd == "" {
+	if t.CheckpointDir == "" && t.CheckpointStart == "" && t.CheckpointEnd == "" && len(t.RepositorySnapshots) == 0 {
 		return ""
 	}
 	if t.CheckpointDir != "" && dirExists(t.CheckpointDir) {

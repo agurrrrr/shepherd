@@ -823,9 +823,16 @@ Layout and behaviour:
   (`web/f.txt`), which match the bundle folder as the run folder, and its
   `RunSetup` executes in the bundle folder. The thread's session is saved with
   the bundle folder as `session_dir`, so a second task of the same thread reuses
-  the same bundle and session. Task checkpoints are skipped with
-  `not a git repository` because the bundle folder itself is not a repository;
-  the skip does not fail the run or the merge. On success `mergeWorktreeRun`
+  the same bundle and session. Task checkpoints run for every repository in the
+  bundle: start snapshots are taken with `worktree.Classify`'s repository list,
+  end snapshots use the same list (a repository removed before the end fails
+  the end snapshot naming it, a repository added during the task is not included
+  in that task's snapshots), each repository gets the task's start/end refs,
+  and a failure in one repository is all-or-nothing for the bundle with a
+  `checkpoint_error` naming the repository. Task changes, diffs, patches, live
+  changes, revert, and undo revert use project-folder paths; revert checks all
+  repositories before applying any and conflict lists use project-folder paths.
+  On success `mergeWorktreeRun`
   merges every repository all-or-nothing, records `merged`/`none`/`conflict`,
   prints `🔀 merged N file(s) in M repositories into the project folder`, and
   after that line prints `🔀 N file(s) outside the repositories were not merged: …`
@@ -883,9 +890,10 @@ Layout and behaviour:
   repository's working tree may need inspection if the filesystem error
   happened mid-patch. When the post snapshot itself fails, that repository's
   patch and moved baseline stay applied while its `Post` stays empty in the
-  returned `Result.Repositories`, and a retry skips the repository. Viewing and
-  reverting a task's changes for a bundle remain unsupported until the
-  checkpoint stage. Windows was not measured (no test environment).
+  returned `Result.Repositories`, and a retry skips the repository. Viewing
+  and reverting a task's changes for a bundle work per repository and are
+  checked all-or-nothing (see Dispatcher integration). Windows was not
+  measured (no test environment).
 
 Measured on 2026-12-23 in the Linux worker container (git 2.47.3, small
 repositories with one commit and one uncommitted file each, three runs per

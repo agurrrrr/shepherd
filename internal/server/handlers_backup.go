@@ -17,6 +17,7 @@ import (
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
 	entThread "github.com/agurrrrr/shepherd/ent/thread"
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/queue"
@@ -119,6 +120,9 @@ func (s *Server) handleExportTasks(c *fiber.Ctx) error {
 			"merge_pre":        t.MergePre,
 			"merge_post":       t.MergePost,
 		}
+		if len(t.RepositorySnapshots) > 0 {
+			rec["repository_snapshots"] = t.RepositorySnapshots
+		}
 		if th := t.Edges.Thread; th != nil {
 			rec["thread_id"] = th.ID
 			rec["thread_kind"] = string(th.Kind)
@@ -197,6 +201,8 @@ type taskRecord struct {
 	MergedAt        string `json:"merged_at"`
 	MergePre        string `json:"merge_pre"`
 	MergePost       string `json:"merge_post"`
+
+	RepositorySnapshots []checkpoint.RepositorySnapshot `json:"repository_snapshots,omitempty"`
 }
 
 // legacySheepRecord is an old-format sheep line (or inline sheep object) whose
@@ -537,6 +543,9 @@ func (s *Server) handleImportTasks(c *fiber.Ctx) error {
 		}
 		if r.MergePost != "" {
 			creator = creator.SetMergePost(r.MergePost)
+		}
+		if len(r.RepositorySnapshots) > 0 {
+			creator = creator.SetRepositorySnapshots(r.RepositorySnapshots)
 		}
 		if r.MergedAt != "" {
 			if t, err := parseFlexibleTime(r.MergedAt); err == nil {

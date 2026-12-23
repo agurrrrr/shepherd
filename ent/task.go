@@ -15,6 +15,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/ent/thread"
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
 )
 
 // Task is the model entity for the Task schema.
@@ -74,6 +75,8 @@ type Task struct {
 	MergePre string `json:"merge_pre,omitempty"`
 	// 프로젝트 폴더 병합 직후 스냅샷 SHA
 	MergePost string `json:"merge_post,omitempty"`
+	// 저장소 묶음 작업의 저장소별 체크포인트·병합·되돌리기 스냅숏
+	RepositorySnapshots []checkpoint.RepositorySnapshot `json:"repository_snapshots,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -150,7 +153,7 @@ func (*Task) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case task.FieldFilesModified, task.FieldOutput:
+		case task.FieldFilesModified, task.FieldOutput, task.FieldRepositorySnapshots:
 			values[i] = new([]byte)
 		case task.FieldCostUsd:
 			values[i] = new(sql.NullFloat64)
@@ -349,6 +352,14 @@ func (_m *Task) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.MergePost = value.String
 			}
+		case task.FieldRepositorySnapshots:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field repository_snapshots", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.RepositorySnapshots); err != nil {
+					return fmt.Errorf("unmarshal field repository_snapshots: %w", err)
+				}
+			}
 		case task.FieldCreatedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field created_at", values[i])
@@ -516,6 +527,9 @@ func (_m *Task) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("merge_post=")
 	builder.WriteString(_m.MergePost)
+	builder.WriteString(", ")
+	builder.WriteString("repository_snapshots=")
+	builder.WriteString(fmt.Sprintf("%v", _m.RepositorySnapshots))
 	builder.WriteString(", ")
 	builder.WriteString("created_at=")
 	builder.WriteString(_m.CreatedAt.Format(time.ANSIC))

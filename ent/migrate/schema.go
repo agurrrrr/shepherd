@@ -308,6 +308,7 @@ var (
 		{Name: "merged_at", Type: field.TypeTime, Nullable: true},
 		{Name: "merge_pre", Type: field.TypeString, Nullable: true},
 		{Name: "merge_post", Type: field.TypeString, Nullable: true},
+		{Name: "repository_snapshots", Type: field.TypeJSON, Nullable: true},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "issue_tasks", Type: field.TypeInt, Nullable: true},
 		{Name: "project_tasks", Type: field.TypeInt, Nullable: true},
@@ -322,25 +323,25 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "tasks_issues_tasks",
-				Columns:    []*schema.Column{TasksColumns[28]},
+				Columns:    []*schema.Column{TasksColumns[29]},
 				RefColumns: []*schema.Column{IssuesColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "tasks_projects_tasks",
-				Columns:    []*schema.Column{TasksColumns[29]},
+				Columns:    []*schema.Column{TasksColumns[30]},
 				RefColumns: []*schema.Column{ProjectsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "tasks_sheep_tasks",
-				Columns:    []*schema.Column{TasksColumns[30]},
+				Columns:    []*schema.Column{TasksColumns[31]},
 				RefColumns: []*schema.Column{SheepColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "tasks_threads_tasks",
-				Columns:    []*schema.Column{TasksColumns[31]},
+				Columns:    []*schema.Column{TasksColumns[32]},
 				RefColumns: []*schema.Column{ThreadsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
@@ -354,42 +355,42 @@ var (
 			{
 				Name:    "task_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[27]},
+				Columns: []*schema.Column{TasksColumns[28]},
 			},
 			{
 				Name:    "task_status_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[4], TasksColumns[27]},
+				Columns: []*schema.Column{TasksColumns[4], TasksColumns[28]},
 			},
 			{
 				Name:    "task_by_project",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[29]},
+				Columns: []*schema.Column{TasksColumns[30]},
 			},
 			{
 				Name:    "task_by_sheep",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[30]},
+				Columns: []*schema.Column{TasksColumns[31]},
 			},
 			{
 				Name:    "task_by_issue",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[28]},
+				Columns: []*schema.Column{TasksColumns[29]},
 			},
 			{
 				Name:    "task_by_thread",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[31]},
+				Columns: []*schema.Column{TasksColumns[32]},
 			},
 			{
 				Name:    "task_dashboard",
 				Unique:  false,
-				Columns: []*schema.Column{TasksColumns[27], TasksColumns[4], TasksColumns[6], TasksColumns[10], TasksColumns[11], TasksColumns[12], TasksColumns[16], TasksColumns[17], TasksColumns[29], TasksColumns[30], TasksColumns[28], TasksColumns[31]},
+				Columns: []*schema.Column{TasksColumns[28], TasksColumns[4], TasksColumns[6], TasksColumns[10], TasksColumns[11], TasksColumns[12], TasksColumns[16], TasksColumns[17], TasksColumns[30], TasksColumns[31], TasksColumns[29], TasksColumns[32]},
 			},
 			{
 				Name:    "task_issue_tasks",
 				Unique:  true,
-				Columns: []*schema.Column{TasksColumns[28]},
+				Columns: []*schema.Column{TasksColumns[29]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "status IN ('pending', 'running')",
 				},

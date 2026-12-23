@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"path/filepath"
 	"time"
 
 	entTask "github.com/agurrrrr/shepherd/ent/task"
@@ -72,6 +73,7 @@ func PruneTaskCheckpoints(ctx context.Context, retentionDays int) (int, error) {
 			entTask.FieldCheckpointDir,
 			entTask.FieldCompletedAt,
 			entTask.FieldRevertedAt,
+			entTask.FieldRepositorySnapshots,
 		).
 		WithProject().
 		All(ctx)
@@ -90,6 +92,14 @@ func PruneTaskCheckpoints(ctx context.Context, retentionDays int) (int, error) {
 		candidates := []string{t.CheckpointDir}
 		if t.Edges.Project != nil {
 			candidates = append(candidates, t.Edges.Project.Path)
+		}
+		baseCandidates := append([]string(nil), candidates...)
+		for _, snap := range t.RepositorySnapshots {
+			for _, base := range baseCandidates {
+				if base != "" {
+					candidates = append(candidates, filepath.Join(base, snap.Name))
+				}
+			}
 		}
 		for _, dir := range candidates {
 			usable := usableGitDir(ctx, dir)

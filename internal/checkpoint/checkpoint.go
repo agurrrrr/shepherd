@@ -327,6 +327,16 @@ func Changes(ctx context.Context, dir, from, to string) ([]FileChange, error) {
 
 // FileDiff returns the raw unified diff for one path between two snapshots.
 func FileDiff(ctx context.Context, dir, from, to, path string) (string, error) {
+	return fileDiff(ctx, dir, from, to, path, "")
+}
+
+// FileDiffPrefixed is FileDiff with prefix prepended to every path, matching
+// PatchPrefixed for repository bundle members.
+func FileDiffPrefixed(ctx context.Context, dir, from, to, path, prefix string) (string, error) {
+	return fileDiff(ctx, dir, from, to, path, strings.Trim(prefix, "/"))
+}
+
+func fileDiff(ctx context.Context, dir, from, to, path, prefix string) (string, error) {
 	gitPath := filepath.ToSlash(path)
 	paths := []string{gitPath}
 	if changes, err := Changes(ctx, dir, from, to); err == nil {
@@ -342,7 +352,21 @@ func FileDiff(ctx context.Context, dir, from, to, path string) (string, error) {
 		}
 	}
 
-	args := diffArgs("--unified=3", from, to, "--")
+	var args []string
+	if prefix == "" {
+		args = diffArgs("--unified=3", from, to, "--")
+	} else {
+		args = []string{
+			"diff",
+			"--no-color",
+			"--no-ext-diff",
+			"--no-textconv",
+			"--src-prefix=a/" + prefix + "/",
+			"--dst-prefix=b/" + prefix + "/",
+			"--unified=3",
+			from, to, "--",
+		}
+	}
 	for _, p := range paths {
 		args = append(args, ":(top,literal)"+p)
 	}
@@ -357,6 +381,37 @@ func FileDiff(ctx context.Context, dir, from, to, path string) (string, error) {
 // positive and the patch is larger, it is truncated and truncated is true.
 func Patch(ctx context.Context, dir, from, to string, maxBytes int) (patch string, truncated bool, err error) {
 	args := diffArgs("--binary", "--full-index", from, to, "--", ".")
+	out, err := GitOutput(ctx, dir, nil, nil, args...)
+	if err != nil {
+		return "", false, fmt.Errorf("build patch: %w", err)
+	}
+	if maxBytes > 0 && len(out) > maxBytes {
+		return string(out[:maxBytes]), true, nil
+	}
+	return string(out), false, nil
+}
+
+// PatchPrefixed returns a binary-safe patch between two snapshots with prefix
+// prepended to every path, so patches from repository bundle members can be
+// concatenated into one patch that applies at the project folder. When
+// maxBytes is positive and the patch is larger, it is truncated and truncated
+// is true.
+func PatchPrefixed(ctx context.Context, dir, from, to, prefix string, maxBytes int) (patch string, truncated bool, err error) {
+	prefix = strings.Trim(prefix, "/")
+	if prefix == "" {
+		return Patch(ctx, dir, from, to, maxBytes)
+	}
+	args := []string{
+		"diff",
+		"--no-color",
+		"--no-ext-diff",
+		"--no-textconv",
+		"--src-prefix=a/" + prefix + "/",
+		"--dst-prefix=b/" + prefix + "/",
+		"--binary",
+		"--full-index",
+		from, to, "--", ".",
+	}
 	out, err := GitOutput(ctx, dir, nil, nil, args...)
 	if err != nil {
 		return "", false, fmt.Errorf("build patch: %w", err)

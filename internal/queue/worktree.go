@@ -142,7 +142,7 @@ func recordMergeResult(ctx context.Context, projectDir string, threadID, current
 	switch res.State {
 	case worktree.Merged:
 		recordMergedThreadTasks(ctx, projectDir, threadID, currentTaskID,
-			threadWorktreeKey(threadID), res.Pre, res.Post)
+			threadWorktreeKey(threadID), res.Pre, res.Post, res.Repositories)
 		setThreadMergeState(threadID, entThread.MergeStateMerged, "")
 	case worktree.UpToDate:
 		setThreadMergeState(threadID, entThread.MergeStateNone, "")
@@ -221,7 +221,7 @@ func mergedRepositoryCount(files []worktree.FileChange) int {
 // unmerged in the same worktree (a failed run or a conflict that a later run
 // resolved). The task detail reads merged_at and the merge refs back to decide
 // whether a revert changes the project folder or the thread's worktree.
-func recordMergedThreadTasks(ctx context.Context, projectDir string, threadID, currentTaskID int, key, pre, post string) {
+func recordMergedThreadTasks(ctx context.Context, projectDir string, threadID, currentTaskID int, key, pre, post string, repos []worktree.RepositoryResult) {
 	workDir := ""
 	if wt, err := projectWorktreeManager(projectDir).Find(ctx, projectDir, key); err == nil {
 		workDir = wt.WorkDir
@@ -238,10 +238,17 @@ func recordMergedThreadTasks(ctx context.Context, projectDir string, threadID, c
 		log.Printf("[queue] thread #%d merge record: list tasks: %v", threadID, err)
 	}
 	now := time.Now()
+	record := func(taskID int) {
+		if len(repos) > 0 {
+			recordTaskMergeBundle(ctx, projectDir, taskID, repos, now)
+		} else {
+			recordTaskMerge(ctx, projectDir, taskID, pre, post, now)
+		}
+	}
 	recordedCurrent := false
 	for _, t := range tasks {
 		if t.ID == currentTaskID {
-			recordTaskMerge(ctx, projectDir, t.ID, pre, post, now)
+			record(t.ID)
 			recordedCurrent = true
 			continue
 		}
@@ -251,10 +258,10 @@ func recordMergedThreadTasks(ctx context.Context, projectDir string, threadID, c
 		if !isTerminalTaskStatus(t.Status) {
 			continue
 		}
-		recordTaskMerge(ctx, projectDir, t.ID, pre, post, now)
+		record(t.ID)
 	}
 	if currentTaskID != 0 && !recordedCurrent {
-		recordTaskMerge(ctx, projectDir, currentTaskID, pre, post, now)
+		record(currentTaskID)
 	}
 }
 

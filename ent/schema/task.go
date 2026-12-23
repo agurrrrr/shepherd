@@ -8,6 +8,7 @@ import (
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
 )
 
 // Task holds the schema definition for the Task entity.
@@ -103,6 +104,9 @@ func (Task) Fields() []ent.Field {
 		field.String("merge_post").
 			Optional().
 			Comment("프로젝트 폴더 병합 직후 스냅샷 SHA"),
+		field.JSON("repository_snapshots", []checkpoint.RepositorySnapshot{}).
+			Optional().
+			Comment("저장소 묶음 작업의 저장소별 체크포인트·병합·되돌리기 스냅숏"),
 		field.Time("created_at").
 			Default(time.Now).
 			Immutable(),

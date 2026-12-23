@@ -27,6 +27,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/ent/wikipage"
 	"github.com/agurrrrr/shepherd/ent/wikipageversion"
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/worktree"
 )
 
@@ -10477,56 +10478,58 @@ func (m *SkillMutation) ResetEdge(name string) error {
 // TaskMutation represents an operation that mutates the Task nodes in the graph.
 type TaskMutation struct {
 	config
-	op                   Op
-	typ                  string
-	id                   *int
-	prompt               *string
-	summary              *string
-	files_modified       *[]string
-	appendfiles_modified []string
-	status               *task.Status
-	error                *string
-	model                *string
-	provider_override    *string
-	shepherd_kind        *string
-	output               *[]string
-	appendoutput         []string
-	cost_usd             *float64
-	addcost_usd          *float64
-	prompt_tokens        *int64
-	addprompt_tokens     *int64
-	completion_tokens    *int64
-	addcompletion_tokens *int64
-	owner_pid            *int
-	addowner_pid         *int
-	priority             *int
-	addpriority          *int
-	handoff_depth        *int
-	addhandoff_depth     *int
-	started_at           *time.Time
-	completed_at         *time.Time
-	checkpoint_dir       *string
-	checkpoint_start     *string
-	checkpoint_end       *string
-	checkpoint_error     *string
-	reverted_at          *time.Time
-	revert_pre           *string
-	merged_at            *time.Time
-	merge_pre            *string
-	merge_post           *string
-	created_at           *time.Time
-	clearedFields        map[string]struct{}
-	sheep                *int
-	clearedsheep         bool
-	project              *int
-	clearedproject       bool
-	issue                *int
-	clearedissue         bool
-	thread               *int
-	clearedthread        bool
-	done                 bool
-	oldValue             func(context.Context) (*Task, error)
-	predicates           []predicate.Task
+	op                         Op
+	typ                        string
+	id                         *int
+	prompt                     *string
+	summary                    *string
+	files_modified             *[]string
+	appendfiles_modified       []string
+	status                     *task.Status
+	error                      *string
+	model                      *string
+	provider_override          *string
+	shepherd_kind              *string
+	output                     *[]string
+	appendoutput               []string
+	cost_usd                   *float64
+	addcost_usd                *float64
+	prompt_tokens              *int64
+	addprompt_tokens           *int64
+	completion_tokens          *int64
+	addcompletion_tokens       *int64
+	owner_pid                  *int
+	addowner_pid               *int
+	priority                   *int
+	addpriority                *int
+	handoff_depth              *int
+	addhandoff_depth           *int
+	started_at                 *time.Time
+	completed_at               *time.Time
+	checkpoint_dir             *string
+	checkpoint_start           *string
+	checkpoint_end             *string
+	checkpoint_error           *string
+	reverted_at                *time.Time
+	revert_pre                 *string
+	merged_at                  *time.Time
+	merge_pre                  *string
+	merge_post                 *string
+	repository_snapshots       *[]checkpoint.RepositorySnapshot
+	appendrepository_snapshots []checkpoint.RepositorySnapshot
+	created_at                 *time.Time
+	clearedFields              map[string]struct{}
+	sheep                      *int
+	clearedsheep               bool
+	project                    *int
+	clearedproject             bool
+	issue                      *int
+	clearedissue               bool
+	thread                     *int
+	clearedthread              bool
+	done                       bool
+	oldValue                   func(context.Context) (*Task, error)
+	predicates                 []predicate.Task
 }
 
 var _ ent.Mutation = (*TaskMutation)(nil)
@@ -12033,6 +12036,71 @@ func (m *TaskMutation) ResetMergePost() {
 	delete(m.clearedFields, task.FieldMergePost)
 }
 
+// SetRepositorySnapshots sets the "repository_snapshots" field.
+func (m *TaskMutation) SetRepositorySnapshots(cs []checkpoint.RepositorySnapshot) {
+	m.repository_snapshots = &cs
+	m.appendrepository_snapshots = nil
+}
+
+// RepositorySnapshots returns the value of the "repository_snapshots" field in the mutation.
+func (m *TaskMutation) RepositorySnapshots() (r []checkpoint.RepositorySnapshot, exists bool) {
+	v := m.repository_snapshots
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRepositorySnapshots returns the old "repository_snapshots" field's value of the Task entity.
+// If the Task object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TaskMutation) OldRepositorySnapshots(ctx context.Context) (v []checkpoint.RepositorySnapshot, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRepositorySnapshots is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRepositorySnapshots requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRepositorySnapshots: %w", err)
+	}
+	return oldValue.RepositorySnapshots, nil
+}
+
+// AppendRepositorySnapshots adds cs to the "repository_snapshots" field.
+func (m *TaskMutation) AppendRepositorySnapshots(cs []checkpoint.RepositorySnapshot) {
+	m.appendrepository_snapshots = append(m.appendrepository_snapshots, cs...)
+}
+
+// AppendedRepositorySnapshots returns the list of values that were appended to the "repository_snapshots" field in this mutation.
+func (m *TaskMutation) AppendedRepositorySnapshots() ([]checkpoint.RepositorySnapshot, bool) {
+	if len(m.appendrepository_snapshots) == 0 {
+		return nil, false
+	}
+	return m.appendrepository_snapshots, true
+}
+
+// ClearRepositorySnapshots clears the value of the "repository_snapshots" field.
+func (m *TaskMutation) ClearRepositorySnapshots() {
+	m.repository_snapshots = nil
+	m.appendrepository_snapshots = nil
+	m.clearedFields[task.FieldRepositorySnapshots] = struct{}{}
+}
+
+// RepositorySnapshotsCleared returns if the "repository_snapshots" field was cleared in this mutation.
+func (m *TaskMutation) RepositorySnapshotsCleared() bool {
+	_, ok := m.clearedFields[task.FieldRepositorySnapshots]
+	return ok
+}
+
+// ResetRepositorySnapshots resets all changes to the "repository_snapshots" field.
+func (m *TaskMutation) ResetRepositorySnapshots() {
+	m.repository_snapshots = nil
+	m.appendrepository_snapshots = nil
+	delete(m.clearedFields, task.FieldRepositorySnapshots)
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (m *TaskMutation) SetCreatedAt(t time.Time) {
 	m.created_at = &t
@@ -12259,7 +12327,7 @@ func (m *TaskMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *TaskMutation) Fields() []string {
-	fields := make([]string, 0, 27)
+	fields := make([]string, 0, 28)
 	if m.prompt != nil {
 		fields = append(fields, task.FieldPrompt)
 	}
@@ -12338,6 +12406,9 @@ func (m *TaskMutation) Fields() []string {
 	if m.merge_post != nil {
 		fields = append(fields, task.FieldMergePost)
 	}
+	if m.repository_snapshots != nil {
+		fields = append(fields, task.FieldRepositorySnapshots)
+	}
 	if m.created_at != nil {
 		fields = append(fields, task.FieldCreatedAt)
 	}
@@ -12401,6 +12472,8 @@ func (m *TaskMutation) Field(name string) (ent.Value, bool) {
 		return m.MergePre()
 	case task.FieldMergePost:
 		return m.MergePost()
+	case task.FieldRepositorySnapshots:
+		return m.RepositorySnapshots()
 	case task.FieldCreatedAt:
 		return m.CreatedAt()
 	}
@@ -12464,6 +12537,8 @@ func (m *TaskMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldMergePre(ctx)
 	case task.FieldMergePost:
 		return m.OldMergePost(ctx)
+	case task.FieldRepositorySnapshots:
+		return m.OldRepositorySnapshots(ctx)
 	case task.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
 	}
@@ -12657,6 +12732,13 @@ func (m *TaskMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetMergePost(v)
 		return nil
+	case task.FieldRepositorySnapshots:
+		v, ok := value.([]checkpoint.RepositorySnapshot)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRepositorySnapshots(v)
+		return nil
 	case task.FieldCreatedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -12841,6 +12923,9 @@ func (m *TaskMutation) ClearedFields() []string {
 	if m.FieldCleared(task.FieldMergePost) {
 		fields = append(fields, task.FieldMergePost)
 	}
+	if m.FieldCleared(task.FieldRepositorySnapshots) {
+		fields = append(fields, task.FieldRepositorySnapshots)
+	}
 	return fields
 }
 
@@ -12927,6 +13012,9 @@ func (m *TaskMutation) ClearField(name string) error {
 	case task.FieldMergePost:
 		m.ClearMergePost()
 		return nil
+	case task.FieldRepositorySnapshots:
+		m.ClearRepositorySnapshots()
+		return nil
 	}
 	return fmt.Errorf("unknown Task nullable field %s", name)
 }
@@ -13012,6 +13100,9 @@ func (m *TaskMutation) ResetField(name string) error {
 		return nil
 	case task.FieldMergePost:
 		m.ResetMergePost()
+		return nil
+	case task.FieldRepositorySnapshots:
+		m.ResetRepositorySnapshots()
 		return nil
 	case task.FieldCreatedAt:
 		m.ResetCreatedAt()

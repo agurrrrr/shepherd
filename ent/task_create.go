@@ -15,6 +15,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/ent/thread"
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
 )
 
 // TaskCreate is the builder for creating a Task entity.
@@ -364,6 +365,12 @@ func (_c *TaskCreate) SetNillableMergePost(v *string) *TaskCreate {
 	return _c
 }
 
+// SetRepositorySnapshots sets the "repository_snapshots" field.
+func (_c *TaskCreate) SetRepositorySnapshots(v []checkpoint.RepositorySnapshot) *TaskCreate {
+	_c.mutation.SetRepositorySnapshots(v)
+	return _c
+}
+
 // SetCreatedAt sets the "created_at" field.
 func (_c *TaskCreate) SetCreatedAt(v time.Time) *TaskCreate {
 	_c.mutation.SetCreatedAt(v)
@@ -673,6 +680,10 @@ func (_c *TaskCreate) createSpec() (*Task, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.MergePost(); ok {
 		_spec.SetField(task.FieldMergePost, field.TypeString, value)
 		_node.MergePost = value
+	}
+	if value, ok := _c.mutation.RepositorySnapshots(); ok {
+		_spec.SetField(task.FieldRepositorySnapshots, field.TypeJSON, value)
+		_node.RepositorySnapshots = value
 	}
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(task.FieldCreatedAt, field.TypeTime, value)
