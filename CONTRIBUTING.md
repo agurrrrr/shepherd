@@ -32,6 +32,9 @@ go test ./...
 
 ### Project Structure
 
+Key packages only — `internal/` also holds smaller helper packages (e.g.
+`envutil`, `procutil`, `push`, `namegen`). The tree below is not exhaustive.
+
 ```
 shepherd/
 ├── cmd/shepherd/          # CLI entrypoint (main.go)

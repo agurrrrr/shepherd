@@ -149,7 +149,7 @@ func TestDispatchShepherdDispatchesWithWorkspace(t *testing.T) {
 	p := NewProcessor(time.Second)
 	p.checkAndExecutePendingTasks()
 
-	// Claim happened synchronously inside dispatchShepherd.
+	// Claim happened synchronously inside checkAndExecutePendingTasks.
 	if !worker.IsTaskRunning(names.ManagerName) {
 		t.Fatalf("manager sheep was not claimed for dispatch")
 	}
@@ -194,7 +194,7 @@ func TestDispatchShepherdIgnoresTasksWithoutKind(t *testing.T) {
 // #629 regression: a manager task WITH a project link but an empty
 // shepherd_kind — exactly the shape issue_execute creates — must dispatch.
 // Before the fix neither dispatcher saw it: worker.List() excludes the manager,
-// and GetPendingShepherdTaskBySheep filtered on a non-empty kind, so the task
+// and the manager-task pending query filtered on a non-empty kind, so the task
 // sat pending forever (tasks #11015/#11016/#11027).
 func TestDispatchShepherdDispatchesProjectLinkedKindlessTask(t *testing.T) {
 	client, _ := shepherdDispatchTestEnv(t)
