@@ -338,6 +338,7 @@ func (m Manager) removeBundle(ctx context.Context, root, projectDir, key string,
 		if err := os.RemoveAll(br); err != nil {
 			return fmt.Errorf("remove bundle folder %s: %w", br, err)
 		}
+		pruneEmptyProjectDirs(root, filepath.Dir(br))
 	}
 	return nil
 }

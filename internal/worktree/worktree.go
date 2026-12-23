@@ -526,10 +526,12 @@ func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string
 	}
 
 	var managed *worktreeEntry
+	project := ""
 	for i := range entries {
-		_, entryKey, entryRepo, ok := parseManagedLayout(root, entries[i])
+		projectName, entryKey, entryRepo, ok := parseManagedLayout(root, entries[i])
 		if ok && entryRepo == repoName && entryKey == key {
 			managed = &entries[i]
+			project = projectName
 			break
 		}
 	}
@@ -570,6 +572,11 @@ func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string
 				return fmt.Errorf("remove worktree %s: %s", managed.Path, msg)
 			}
 		}
+	}
+
+	if managed != nil {
+		projectDir := filepath.Join(root, project)
+		pruneEmptyProjectDirs(root, projectDir)
 	}
 
 	if !opts.DeleteBranch {
