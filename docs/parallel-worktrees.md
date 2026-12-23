@@ -712,15 +712,22 @@ Layout and behaviour:
   key)` returns an `OutsideReport` whose `Files` are project-folder-relative
   paths of files the conversation created outside the repositories plus files
   under a `copy` path whose content changed after setup; unchanged copies,
-  `link` paths (they point at the project original) and `run` outputs are left
-  out. Rerunning setup refreshes copy records only for files the copy step
-  actually wrote, so conversation edits and new files in a copy path stay in
-  the list when the step list changes, a source disappears, or an earlier
-  step fails. The scan is capped at `maxBundleOutsideScanEntries` (1000
-  entries) and sets `Truncated` when it stops early so callers know the list
-  may be incomplete; the same cap applies to a copy folder's recorded file
-  list, and files under such a capped copy with no recorded digest are left
-  out while `Truncated` is set. `Dirty` and `HasUnmergedChanges` do not count outside files
+  `link` paths while they are still symbolic links (they point at the project
+  original) and `run` outputs are left out. A copy record lists only the files
+  the copy step actually wrote; a file created or changed by a `run` step is
+  recorded as a run output when it is not a recorded copy, and a `run` change
+  to a recorded copy refreshes that copy's digest. Files already changed by the
+  conversation before setup stay conversation changes unless a copy step
+  overwrote them. Conversation edits and new files in a copy path stay in the
+  list when the step list changes or that copy step is skipped or not rerun;
+  rerunning a copy step overwrites a conversation edit of the copied file with
+  the project source, the same as a single repository. The scan is capped at
+  `maxBundleOutsideScanEntries` (1000 entries) and sets `Truncated` when it
+  stops early so callers know the list may be incomplete; the same cap applies
+  to a copy folder's recorded file list, and files under such a capped copy
+  with no recorded digest are left out while `Truncated` is set. Hitting the
+  cap in any setup scan or record is kept on the bundle and keeps
+  `Truncated` set on later reports. `Dirty` and `HasUnmergedChanges` do not count outside files
   because there is nothing to merge, so closing a conversation discards
   outside changes with the bundle (`Remove` with `Force`, or without it when
   there are no reported changes); callers warn with `OutsideChanges` before
@@ -733,7 +740,8 @@ Layout and behaviour:
   with `ErrDirtyWorktree` when any repository worktree is dirty (setup outputs
   inside repositories excluded), when `OutsideChanges` reports a file (a new
   outside file or a copied file whose content changed), when the outside scan
-  is truncated, or when the bundle folder holds other unmanaged content (for
+  is truncated (including a setup scan that hit the cap and was kept on the
+  bundle), or when the bundle folder holds other unmanaged content (for
   example a repository that disappeared from the project folder). Unchanged
   setup copies, link paths, `run` outputs and the internal
   `.shepherd-setup` record do not block a non-forced `Remove`. `Force` removes

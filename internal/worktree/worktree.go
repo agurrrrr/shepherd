@@ -79,8 +79,9 @@
 //	outside, err := m.OutsideChanges(ctx, projectDir, "thread-12")
 //	// outside.Files lists project-folder paths outside every repository that
 //	// the conversation created or changed after a copy step; unchanged copies,
-//	// link paths and run outputs are left out. outside.Truncated reports that
-//	// the bounded scan stopped at its entry limit. These files are never merged.
+//	// link paths (while still symbolic links) and run outputs are left out.
+//	// outside.Truncated reports that a scan stopped at its entry limit.
+//	// These files are never merged.
 package worktree
 
 import (

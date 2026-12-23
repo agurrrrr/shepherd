@@ -683,22 +683,38 @@ func secureSetupDest(workDir, rel string) (string, error) {
 }
 
 func copySetupPath(projectDir, workDir, rel string) error {
+	_, err := copySetupPathReporting(projectDir, workDir, rel)
+	return err
+}
+
+func copySetupPathReporting(projectDir, workDir, rel string) ([]string, error) {
 	realSrc, err := resolvedSetupSource(projectDir, rel)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rootReal, err := filepath.EvalSymlinks(projectDir)
 	if err != nil {
-		return fmt.Errorf("resolve project folder: %w", err)
+		return nil, fmt.Errorf("resolve project folder: %w", err)
 	}
 	dest, err := secureSetupDest(workDir, rel)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return copySetupEntry(realSrc, dest, rootReal, 0)
+	workReal, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve worktree folder: %w", err)
+	}
+	var written []string
+	err = copySetupEntry(realSrc, dest, rootReal, 0, func(dst string) {
+		if r, relErr := filepath.Rel(workReal, dst); relErr == nil {
+			written = append(written, filepath.ToSlash(r))
+		}
+	})
+	sort.Strings(written)
+	return written, err
 }
 
-func copySetupEntry(src, dst, projectRoot string, depth int) error {
+func copySetupEntry(src, dst, projectRoot string, depth int, record func(string)) error {
 	if depth > 32 {
 		return errors.New("copy setup source is nested too deeply (symbolic link loop?)")
 	}
@@ -714,7 +730,7 @@ func copySetupEntry(src, dst, projectRoot string, depth int) error {
 		if !pathInside(projectRoot, resolved) {
 			return fmt.Errorf("setup source symlink escapes the project folder")
 		}
-		return copySetupEntry(resolved, dst, projectRoot, depth+1)
+		return copySetupEntry(resolved, dst, projectRoot, depth+1, record)
 	}
 	if info.IsDir() {
 		if dstInfo, err := os.Lstat(dst); err == nil {
@@ -738,7 +754,7 @@ func copySetupEntry(src, dst, projectRoot string, depth int) error {
 			return fmt.Errorf("list setup source folder: %w", err)
 		}
 		for _, entry := range entries {
-			if err := copySetupEntry(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), projectRoot, depth+1); err != nil {
+			if err := copySetupEntry(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), projectRoot, depth+1, record); err != nil {
 				return err
 			}
 		}
@@ -765,6 +781,9 @@ func copySetupEntry(src, dst, projectRoot string, depth int) error {
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
 	if err != nil {
 		return fmt.Errorf("create setup destination file: %w", err)
+	}
+	if record != nil {
+		record(dst)
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()

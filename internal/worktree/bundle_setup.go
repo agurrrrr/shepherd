@@ -26,9 +26,10 @@ const (
 )
 
 type setupBundleManifest struct {
-	Copies []setupCopyManifest `json:"copies,omitempty"`
-	Links  []string            `json:"links,omitempty"`
-	Run    []string            `json:"run,omitempty"`
+	Copies    []setupCopyManifest `json:"copies,omitempty"`
+	Links     []string            `json:"links,omitempty"`
+	Run       []string            `json:"run,omitempty"`
+	Truncated bool                `json:"truncated,omitempty"`
 }
 
 type setupCopyManifest struct {
@@ -46,8 +47,8 @@ type setupFileDigest struct {
 // conversation changed and that a merge will not apply (#60). Paths are
 // relative to the project folder, sorted, and contain new files plus copied
 // files whose content changed after setup. Unchanged copies, link targets and
-// run-step outputs are left out. Truncated is true when the scan hit its entry
-// limit, so Files may be incomplete.
+// run-step outputs are left out. Truncated is true when the current scan or a
+// setup scan or record hit its entry limit, so Files may be incomplete.
 type OutsideReport struct {
 	Files     []string
 	Truncated bool
@@ -61,6 +62,18 @@ type bundleStepResolution struct {
 type outsideEntry struct {
 	isDir  bool
 	digest string
+}
+
+type bundleCopyRecord struct {
+	files     map[string]string
+	truncated bool
+}
+
+type bundleOutsideState struct {
+	copies    map[string]*bundleCopyRecord
+	links     map[string]bool
+	run       map[string]bool
+	truncated bool
 }
 
 func bundleSetupStatePath(workDir string) string {
@@ -103,6 +116,11 @@ func splitBundleRepoPath(rel string, repos []string) (repoName, repoRel string, 
 	return "", rel, false, false
 }
 
+func outsideBundleRepos(rel string, repos []string) bool {
+	_, _, inside, _ := splitBundleRepoPath(rel, repos)
+	return !inside
+}
+
 func bundleRepoExcludesFromKnown(known map[string]bool, tracked map[string]map[string]bool, repoName string) []string {
 	prefix := repoName + "/"
 	out := make([]string, 0)
@@ -141,6 +159,156 @@ func bundleExcludesForRepo(ctx context.Context, repoName, workDir string) []stri
 		return nil
 	}
 	return bundleRepoExcludesFromPaths(ctx, repoName, workDir, st.Paths)
+}
+
+func newBundleOutsideState(prev *setupBundleManifest, repos []string) *bundleOutsideState {
+	s := &bundleOutsideState{
+		copies: make(map[string]*bundleCopyRecord),
+		links:  make(map[string]bool),
+		run:    make(map[string]bool),
+	}
+	if prev == nil {
+		return s
+	}
+	s.truncated = prev.Truncated
+	for _, c := range prev.Copies {
+		p, ok := cleanBundlePath(c.Path)
+		if !ok || isBundleSetupInternalPath(p) || !outsideBundleRepos(p, repos) {
+			continue
+		}
+		rec := &bundleCopyRecord{files: make(map[string]string, len(c.Files)), truncated: c.Truncated}
+		for _, f := range c.Files {
+			if fp, ok := cleanBundlePath(f.Path); ok {
+				rec.files[fp] = f.Digest
+			}
+		}
+		if rec.truncated {
+			s.truncated = true
+		}
+		s.copies[p] = rec
+	}
+	for _, raw := range prev.Links {
+		p, ok := cleanBundlePath(raw)
+		if !ok || isBundleSetupInternalPath(p) || !outsideBundleRepos(p, repos) {
+			continue
+		}
+		s.links[p] = true
+	}
+	for _, raw := range prev.Run {
+		p, ok := cleanBundlePath(raw)
+		if !ok || isBundleSetupInternalPath(p) || !outsideBundleRepos(p, repos) {
+			continue
+		}
+		s.run[p] = true
+	}
+	return s
+}
+
+func isSymlinkEntry(ent outsideEntry) bool {
+	return strings.HasPrefix(ent.digest, "symlink:")
+}
+
+// copyContaining returns the longest recorded copy root containing p.
+func (s *bundleOutsideState) copyContaining(p string) (string, *bundleCopyRecord) {
+	best := ""
+	var rec *bundleCopyRecord
+	for root, candidate := range s.copies {
+		if p != root && !strings.HasPrefix(p, root+"/") {
+			continue
+		}
+		if len(root) > len(best) {
+			best, rec = root, candidate
+		}
+	}
+	return best, rec
+}
+
+func (s *bundleOutsideState) removeCopiedPath(p string) {
+	root, rec := s.copyContaining(p)
+	if rec == nil {
+		return
+	}
+	if p == root {
+		delete(s.copies, root)
+		return
+	}
+	delete(rec.files, p)
+}
+
+func (s *bundleOutsideState) report(entries map[string]outsideEntry, scanTruncated bool) OutsideReport {
+	report := OutsideReport{Files: []string{}, Truncated: scanTruncated || s.truncated}
+	for _, rec := range s.copies {
+		if rec.truncated {
+			report.Truncated = true
+		}
+	}
+	paths := make([]string, 0, len(entries))
+	for p, ent := range entries {
+		if !ent.isDir {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		ent := entries[p]
+		if s.links[p] && isSymlinkEntry(ent) {
+			continue
+		}
+		if s.run[p] {
+			continue
+		}
+		if _, rec := s.copyContaining(p); rec != nil {
+			if want, ok := rec.files[p]; ok {
+				if want != ent.digest {
+					report.Files = append(report.Files, p)
+				}
+			} else if rec.truncated {
+				report.Truncated = true
+			} else {
+				report.Files = append(report.Files, p)
+			}
+			continue
+		}
+		report.Files = append(report.Files, p)
+	}
+	return report
+}
+
+func (s *bundleOutsideState) manifest(workDir string) (*setupBundleManifest, error) {
+	for p := range s.links {
+		info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p)))
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			delete(s.links, p)
+		}
+	}
+	for p := range s.run {
+		if _, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p))); err != nil {
+			delete(s.run, p)
+		}
+	}
+	outCopies := make([]setupCopyManifest, 0, len(s.copies))
+	for p, rec := range s.copies {
+		if _, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p))); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				delete(s.copies, p)
+				continue
+			}
+			return nil, err
+		}
+		files := make([]setupFileDigest, 0, len(rec.files))
+		for fp, digest := range rec.files {
+			files = append(files, setupFileDigest{Path: fp, Digest: digest})
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+		outCopies = append(outCopies, setupCopyManifest{Path: p, Files: files, Truncated: rec.truncated})
+	}
+	sort.Slice(outCopies, func(i, j int) bool { return outCopies[i].Path < outCopies[j].Path })
+	return &setupBundleManifest{
+		Copies:    outCopies,
+		Links:     sortedKeys(s.links),
+		Run:       sortedKeys(s.run),
+		Truncated: s.truncated,
+	}, nil
 }
 
 func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout) (bool, error) {
@@ -206,22 +374,6 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 		known[p] = true
 	}
 
-	// Only copy and link paths cover their descendants. A folder recorded as
-	// a run output must not swallow new files a later run creates under it.
-	covering := make(map[string]bool)
-	if st.Bundle != nil {
-		for _, c := range st.Bundle.Copies {
-			if p, ok := cleanBundlePath(c.Path); ok && !isBundleSetupInternalPath(p) {
-				covering[p] = true
-			}
-		}
-		for _, raw := range st.Bundle.Links {
-			if p, ok := cleanBundlePath(raw); ok && !isBundleSetupInternalPath(p) {
-				covering[p] = true
-			}
-		}
-	}
-
 	resolved := make([]bundleStepResolution, len(steps))
 	for i, step := range steps {
 		if step.Kind != SetupCopy && step.Kind != SetupLink {
@@ -243,9 +395,10 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 		resolved[i] = r
 		if !r.conflict {
 			known[clean] = true
-			covering[clean] = true
 		}
 	}
+
+	state := newBundleOutsideState(st.Bundle, repos)
 
 	hasRun := false
 	for _, step := range steps {
@@ -257,6 +410,7 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 
 	preCommits := make(map[string]string, len(repos))
 	var preOutside map[string]outsideEntry
+	preConversation := make(map[string]bool)
 	if hasRun {
 		repoExcludes := make(map[string][]string, len(repos))
 		for _, name := range repos {
@@ -273,14 +427,24 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 			}
 			preCommits[name] = pre.Commit
 		}
-		preOutside, _, err = scanOutsideTree(layout, opts.WorkDir, maxBundleOutsideScanEntries)
+		var preTruncated bool
+		preOutside, preTruncated, err = scanOutsideTree(layout, opts.WorkDir, maxBundleOutsideScanEntries)
 		if err != nil {
 			return false, fmt.Errorf("scan bundle outside folders before setup: %w", err)
+		}
+		if preTruncated {
+			state.truncated = true
+		}
+		preReport := state.report(preOutside, preTruncated)
+		for _, p := range preReport.Files {
+			preConversation[p] = true
+		}
+		if preReport.Truncated {
+			state.truncated = true
 		}
 	}
 
 	var stepErr error
-	copied := make(map[string]bool)
 	for i, step := range steps {
 		n := len(steps)
 		prefix := fmt.Sprintf("🧰 worktree setup: [%d/%d] %s", i+1, n, step.Kind)
@@ -299,12 +463,20 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 			} else {
 				emitSetupLine(opts.Emit, "%s %s", prefix, r.clean)
 				if step.Kind == SetupCopy {
-					stepErr = copySetupPath(opts.ProjectDir, opts.WorkDir, r.clean)
-					if stepErr == nil {
-						copied[r.clean] = true
+					written, copyErr := copySetupPathReporting(opts.ProjectDir, opts.WorkDir, r.clean)
+					stepErr = copyErr
+					if recErr := recordBundleCopy(state, opts.WorkDir, r.clean, written, repos, preConversation); recErr != nil {
+						if stepErr == nil {
+							stepErr = recErr
+						} else {
+							stepErr = fmt.Errorf("%w; %v", stepErr, recErr)
+						}
 					}
 				} else {
 					stepErr = linkSetupPath(opts.ProjectDir, opts.WorkDir, r.clean)
+					if stepErr == nil {
+						recordBundleLink(state, r.clean, repos, preConversation)
+					}
 				}
 			}
 		case SetupRun:
@@ -324,7 +496,6 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 		}
 	}
 
-	outsideRunOutputs := make(map[string]bool)
 	if hasRun {
 		repoExcludes := make(map[string][]string, len(repos))
 		for _, name := range repos {
@@ -375,26 +546,16 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 			}
 		}
 
-		postOutside, _, err := scanOutsideTree(layout, opts.WorkDir, maxBundleOutsideScanEntries)
+		postOutside, postTruncated, err := scanOutsideTree(layout, opts.WorkDir, maxBundleOutsideScanEntries)
 		if err != nil {
 			if stepErr == nil {
 				stepErr = fmt.Errorf("scan bundle outside folders after setup: %w", err)
 			}
 		} else {
-			baseKnown := make(map[string]bool, len(known))
-			for p := range known {
-				baseKnown[p] = true
+			if postTruncated {
+				state.truncated = true
 			}
-			for p, postEnt := range postOutside {
-				if baseKnown[p] || coveredByKnownSetupPath(p, covering) {
-					continue
-				}
-				if preEnt, existed := preOutside[p]; existed && preEnt == postEnt {
-					continue
-				}
-				known[p] = true
-				outsideRunOutputs[p] = true
-			}
+			classifyRunOutsideChanges(state, preOutside, postOutside, preConversation, known)
 		}
 		if len(trackedChanged) > 0 {
 			trackedErr := fmt.Errorf("setup changed tracked file(s) in the worktree baseline tree: %s", strings.Join(sortedKeys(trackedChanged), ", "))
@@ -407,13 +568,16 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 		}
 	}
 
-	manifest, err := updateBundleManifest(opts.ProjectDir, opts.WorkDir, layout, steps, resolved, st, copied, outsideRunOutputs)
+	manifest, err := state.manifest(opts.WorkDir)
 	if err != nil {
 		if stepErr == nil {
 			stepErr = err
 		} else {
 			stepErr = fmt.Errorf("%w; %v", stepErr, err)
 		}
+	}
+	if manifest == nil {
+		manifest = &setupBundleManifest{Truncated: state.truncated}
 	}
 
 	st.Paths = sortedKeys(known)
@@ -437,13 +601,87 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 	return true, nil
 }
 
-func coveredByKnownSetupPath(rel string, known map[string]bool) bool {
-	for k := range known {
-		if rel == k || strings.HasPrefix(rel, k+"/") {
-			return true
+func recordBundleCopy(state *bundleOutsideState, workDir, root string, written []string, repos []string, preConversation map[string]bool) error {
+	if len(written) == 0 {
+		return nil
+	}
+	for _, p := range written {
+		delete(preConversation, p)
+		delete(state.run, p)
+		delete(state.links, p)
+	}
+	delete(state.links, root)
+	if !outsideBundleRepos(root, repos) {
+		return nil
+	}
+	rec := state.copies[root]
+	if rec == nil {
+		rec = &bundleCopyRecord{files: make(map[string]string)}
+		state.copies[root] = rec
+	}
+	for _, p := range written {
+		if _, ok := rec.files[p]; !ok && len(rec.files) >= maxBundleOutsideScanEntries {
+			rec.truncated = true
+			state.truncated = true
+			continue
+		}
+		digest, ok, err := bundleFileDigest(workDir, p)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		rec.files[p] = digest
+	}
+	return nil
+}
+
+func recordBundleLink(state *bundleOutsideState, rel string, repos []string, preConversation map[string]bool) {
+	prefix := rel + "/"
+	for p := range preConversation {
+		if p == rel || strings.HasPrefix(p, prefix) {
+			delete(preConversation, p)
 		}
 	}
-	return false
+	delete(state.run, rel)
+	state.removeCopiedPath(rel)
+	if outsideBundleRepos(rel, repos) {
+		state.links[rel] = true
+	}
+}
+
+func classifyRunOutsideChanges(state *bundleOutsideState, preOutside, postOutside map[string]outsideEntry, preConversation, known map[string]bool) {
+	for p, postEnt := range postOutside {
+		if postEnt.isDir {
+			continue
+		}
+		if preEnt, existed := preOutside[p]; existed && preEnt == postEnt {
+			continue
+		}
+		if preConversation[p] {
+			continue
+		}
+		if state.links[p] && isSymlinkEntry(postEnt) {
+			known[p] = true
+			continue
+		}
+		if _, rec := state.copyContaining(p); rec != nil {
+			if _, ok := rec.files[p]; ok {
+				rec.files[p] = postEnt.digest
+				delete(state.run, p)
+				known[p] = true
+				continue
+			}
+			if rec.truncated {
+				state.truncated = true
+				known[p] = true
+				continue
+			}
+		}
+		state.run[p] = true
+		known[p] = true
+	}
 }
 
 func bundleReposPrepared(ctx context.Context, workDir string, repos []string, hash string) (bool, error) {
@@ -467,236 +705,6 @@ func saveBundleRepoStates(ctx context.Context, workDir string, repos []string, d
 		}
 	}
 	return nil
-}
-
-func updateBundleManifest(projectDir, workDir string, layout ProjectLayout, steps []SetupStep, resolved []bundleStepResolution, st setupState, copied map[string]bool, outsideRunOutputs map[string]bool) (*setupBundleManifest, error) {
-	currentKind := make(map[string]SetupKind)
-	for i, step := range steps {
-		if step.Kind != SetupCopy && step.Kind != SetupLink {
-			continue
-		}
-		if resolved[i].conflict {
-			continue
-		}
-		currentKind[resolved[i].clean] = step.Kind
-	}
-
-	prevCopies := make(map[string]setupCopyManifest)
-	if st.Bundle != nil {
-		for _, c := range st.Bundle.Copies {
-			p, ok := cleanBundlePath(c.Path)
-			if !ok || isBundleSetupInternalPath(p) {
-				continue
-			}
-			if _, _, inside, _ := splitBundleRepoPath(p, layout.Repositories); inside {
-				continue
-			}
-			prevCopies[p] = c
-		}
-	}
-
-	copyPaths := make(map[string]bool)
-	for p := range prevCopies {
-		if kind, ok := currentKind[p]; ok && kind != SetupCopy {
-			continue
-		}
-		copyPaths[p] = true
-	}
-	for p, kind := range currentKind {
-		if kind != SetupCopy {
-			continue
-		}
-		if _, _, inside, _ := splitBundleRepoPath(p, layout.Repositories); inside {
-			continue
-		}
-		copyPaths[p] = true
-	}
-
-	linkSet := make(map[string]bool)
-	if st.Bundle != nil {
-		for _, raw := range st.Bundle.Links {
-			p, ok := cleanBundlePath(raw)
-			if !ok || isBundleSetupInternalPath(p) {
-				continue
-			}
-			if _, _, inside, _ := splitBundleRepoPath(p, layout.Repositories); inside {
-				continue
-			}
-			if kind, ok := currentKind[p]; ok && kind != SetupLink {
-				continue
-			}
-			linkSet[p] = true
-		}
-	}
-	for p, kind := range currentKind {
-		if kind != SetupLink {
-			continue
-		}
-		if _, _, inside, _ := splitBundleRepoPath(p, layout.Repositories); inside {
-			continue
-		}
-		linkSet[p] = true
-	}
-	for p := range linkSet {
-		info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p)))
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			delete(linkSet, p)
-		}
-	}
-
-	runSet := make(map[string]bool)
-	if st.Bundle != nil {
-		for _, raw := range st.Bundle.Run {
-			p, ok := cleanBundlePath(raw)
-			if !ok || isBundleSetupInternalPath(p) {
-				continue
-			}
-			if _, _, inside, _ := splitBundleRepoPath(p, layout.Repositories); inside {
-				continue
-			}
-			if _, ok := currentKind[p]; ok {
-				continue
-			}
-			runSet[p] = true
-		}
-	}
-	for p := range outsideRunOutputs {
-		if isBundleSetupInternalPath(p) {
-			continue
-		}
-		if _, _, inside, _ := splitBundleRepoPath(p, layout.Repositories); inside {
-			continue
-		}
-		if _, ok := currentKind[p]; ok {
-			continue
-		}
-		runSet[p] = true
-	}
-	for p := range runSet {
-		if _, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p))); err != nil {
-			delete(runSet, p)
-		}
-	}
-
-	copies := make([]setupCopyManifest, 0, len(copyPaths))
-	for p := range copyPaths {
-		prev, hasPrev := prevCopies[p]
-		if copied[p] {
-			files, truncated, err := buildCopyManifest(projectDir, workDir, p, prev, maxBundleOutsideScanEntries)
-			if err != nil {
-				return nil, err
-			}
-			copies = append(copies, setupCopyManifest{Path: p, Files: files, Truncated: truncated})
-			continue
-		}
-		if !hasPrev {
-			continue
-		}
-		if _, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p))); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return nil, err
-		}
-		prev.Path = p
-		copies = append(copies, prev)
-	}
-	sort.Slice(copies, func(i, j int) bool { return copies[i].Path < copies[j].Path })
-	return &setupBundleManifest{
-		Copies: copies,
-		Links:  sortedKeys(linkSet),
-		Run:    sortedKeys(runSet),
-	}, nil
-}
-
-func buildCopyManifest(projectDir, workDir, rel string, prev setupCopyManifest, limit int) ([]setupFileDigest, bool, error) {
-	hashes := make(map[string]string, len(prev.Files))
-	for _, f := range prev.Files {
-		if fp, ok := cleanBundlePath(f.Path); ok {
-			hashes[fp] = f.Digest
-		}
-	}
-	srcFiles, truncated, err := listCopySourceFiles(projectDir, rel, limit)
-	if err != nil {
-		return nil, false, err
-	}
-	for _, relPath := range srcFiles {
-		digest, ok, err := bundleFileDigest(workDir, relPath)
-		if err != nil {
-			return nil, false, err
-		}
-		if !ok {
-			continue
-		}
-		hashes[relPath] = digest
-	}
-	files := make([]setupFileDigest, 0, len(hashes))
-	for fp, digest := range hashes {
-		files = append(files, setupFileDigest{Path: fp, Digest: digest})
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	return files, truncated, nil
-}
-
-func listCopySourceFiles(projectDir, rel string, limit int) ([]string, bool, error) {
-	rootReal, err := filepath.EvalSymlinks(projectDir)
-	if err != nil {
-		return nil, false, fmt.Errorf("resolve project folder: %w", err)
-	}
-	files := make([]string, 0)
-	truncated := false
-	remaining := limit
-	var walk func(src, relPath string, depth int) error
-	walk = func(src, relPath string, depth int) error {
-		if depth > 32 {
-			return errors.New("copy setup source is nested too deeply (symbolic link loop?)")
-		}
-		info, err := os.Lstat(src)
-		if err != nil {
-			return fmt.Errorf("read setup source: %w", err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			resolved, err := filepath.EvalSymlinks(src)
-			if err != nil {
-				return fmt.Errorf("resolve setup source symlink: %w", err)
-			}
-			if !pathInside(rootReal, resolved) {
-				return errors.New("setup source symlink escapes the project folder")
-			}
-			return walk(resolved, relPath, depth+1)
-		}
-		if info.IsDir() {
-			entries, err := os.ReadDir(src)
-			if err != nil {
-				return fmt.Errorf("list setup source folder: %w", err)
-			}
-			for _, entry := range entries {
-				if truncated {
-					return nil
-				}
-				if remaining <= 0 {
-					truncated = true
-					return nil
-				}
-				remaining--
-				childRel := relPath + "/" + entry.Name()
-				if err := walk(filepath.Join(src, entry.Name()), childRel, depth+1); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("setup source %s is not a regular file or folder", relPath)
-		}
-		files = append(files, relPath)
-		return nil
-	}
-	if err := walk(filepath.Join(projectDir, filepath.FromSlash(rel)), rel, 0); err != nil {
-		return nil, false, err
-	}
-	sort.Strings(files)
-	return files, truncated, nil
 }
 
 func bundleFileDigest(workDir, rel string) (string, bool, error) {
@@ -818,82 +826,8 @@ func bundleOutsideReportWithState(layout ProjectLayout, bundleRoot string, st se
 	if err != nil {
 		return OutsideReport{}, err
 	}
-	report := OutsideReport{Files: []string{}, Truncated: truncated}
-	manifest := st.Bundle
-	if manifest == nil {
-		manifest = &setupBundleManifest{}
-	}
-	links := make(map[string]bool)
-	for _, raw := range manifest.Links {
-		if p, ok := cleanBundlePath(raw); ok {
-			links[p] = true
-		}
-	}
-	run := make(map[string]bool)
-	for _, raw := range manifest.Run {
-		if p, ok := cleanBundlePath(raw); ok {
-			run[p] = true
-		}
-	}
-	type copyLookup struct {
-		path      string
-		hashes    map[string]string
-		truncated bool
-	}
-	copies := make([]copyLookup, 0, len(manifest.Copies))
-	for _, c := range manifest.Copies {
-		cp, ok := cleanBundlePath(c.Path)
-		if !ok {
-			continue
-		}
-		hashes := make(map[string]string, len(c.Files))
-		for _, f := range c.Files {
-			fp, ok := cleanBundlePath(f.Path)
-			if ok {
-				hashes[fp] = f.Digest
-			}
-		}
-		copies = append(copies, copyLookup{path: cp, hashes: hashes, truncated: c.Truncated})
-	}
-	sort.Slice(copies, func(i, j int) bool { return len(copies[i].path) > len(copies[j].path) })
-	paths := make([]string, 0, len(entries))
-	for p, ent := range entries {
-		if !ent.isDir {
-			paths = append(paths, p)
-		}
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		ent := entries[p]
-		if links[p] {
-			continue
-		}
-		matchedCopy := false
-		for _, cp := range copies {
-			if p != cp.path && !strings.HasPrefix(p, cp.path+"/") {
-				continue
-			}
-			matchedCopy = true
-			if want, ok := cp.hashes[p]; ok {
-				if want != ent.digest {
-					report.Files = append(report.Files, p)
-				}
-			} else if cp.truncated {
-				report.Truncated = true
-			} else {
-				report.Files = append(report.Files, p)
-			}
-			break
-		}
-		if matchedCopy {
-			continue
-		}
-		if run[p] {
-			continue
-		}
-		report.Files = append(report.Files, p)
-	}
-	return report, nil
+	state := newBundleOutsideState(st.Bundle, layout.Repositories)
+	return state.report(entries, truncated), nil
 }
 
 func bundleOutsideReport(layout ProjectLayout, bundleRoot string) (OutsideReport, error) {
@@ -964,8 +898,9 @@ func checkBundleLeftovers(layout ProjectLayout, bundleRoot string, managedPaths 
 
 // OutsideChanges reports files outside a repository bundle's repositories that
 // a conversation created or changed after a copy step, with project-folder
-// paths (#60). The result leaves out unchanged copies, link paths and run-step
-// outputs, and sets Truncated when the bounded scan hit its entry limit. A
+// paths (#60). The result leaves out unchanged copies, link paths (while they
+// are still symbolic links) and run-step outputs, and sets Truncated when the
+// current bounded scan or any setup scan or record hit its entry limit. A
 // single-repository project (or a folder that is not a bundle) returns an
 // empty report. The caller warns before closing or merging because these files
 // are never merged.
