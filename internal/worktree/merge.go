@@ -81,9 +81,11 @@ type Result struct {
 // all repositories are clean, only repositories with changes are applied and
 // their baselines move; Result.Repositories carries each repository's Pre and
 // Post snapshot, while Result.Pre and Result.Post are empty. If applying fails
-// partway, the error lists the applied and not-applied repositories; the
-// applied repositories keep their moved baselines, so calling Merge again
-// applies only the remaining repositories without reapplying the earlier ones.
+// partway, Result.Repositories is returned with the error and carries the
+// snapshots collected so far, the error lists the applied and not-applied
+// repositories, and the applied repositories keep their moved baselines, so
+// calling Merge again applies only the remaining repositories without
+// reapplying the earlier ones.
 func (m Manager) Merge(ctx context.Context, spec MergeSpec) (Result, error) {
 	if layout, ok := bundleProjectLayout(ctx, spec.ProjectDir); ok {
 		return m.mergeBundle(ctx, spec, layout)
@@ -253,9 +255,11 @@ func (m Manager) Sync(ctx context.Context, spec SyncSpec) (Result, error) {
 //
 // For a repository bundle conflicting repositories receive conflict markers
 // and the remaining repositories receive clean project changes; Conflicts
-// uses project-folder paths and each repository's baseline advances to that
-// repository's project snapshot. Result.Repositories carries the per-repository
-// snapshots.
+// uses project-folder paths. All repository patches are applied before any
+// baseline advances, so a failed apply leaves every baseline unchanged and a
+// retry still reports the conflicts. Result.Repositories carries the
+// per-repository snapshots, including snapshots collected so far when an apply
+// fails.
 func (m Manager) SyncWithMarkers(ctx context.Context, spec SyncSpec) (Result, error) {
 	if layout, ok := bundleProjectLayout(ctx, spec.ProjectDir); ok {
 		return m.syncBundleWithMarkers(ctx, spec, layout)

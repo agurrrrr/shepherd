@@ -2,6 +2,8 @@ package worktree
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +11,21 @@ import (
 	"strings"
 	"testing"
 )
+
+func writeSparseFile(t *testing.T, dir, name string, size int64) {
+	t.Helper()
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(size); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func newBundleProject(t *testing.T, repos ...string) (string, map[string]string) {
 	t.Helper()
@@ -841,6 +858,154 @@ func TestBundleMergeApplyFailureAndRetry(t *testing.T) {
 		if r := findRepoResult(t, retry.Repositories, name); r.Pre == "" || r.Post == "" {
 			t.Fatalf("retry %s Pre/Post = %q/%q; want Post set", name, r.Pre, r.Post)
 		}
+	}
+}
+
+func TestBundleMergePostSnapshotFailureReportsAppliedAndResult(t *testing.T) {
+	ctx := context.Background()
+	project, repos := newBundleProject(t, "api", "web")
+	m := newManager(t)
+	wt := ensureThread(t, m, project, "bundleproj", "thread", "")
+	apiBase := baselineOf(t, repos["api"], "thread")
+	webBase := baselineOf(t, repos["web"], "thread")
+
+	const size = 40 << 20
+	for i := 0; i < 3; i++ {
+		writeSparseFile(t, repos["api"], fmt.Sprintf("project-big-%d.bin", i), size)
+		writeSparseFile(t, filepath.Join(wt.Root, "api"), fmt.Sprintf("bundle-big-%d.bin", i), size)
+	}
+	writeFile(t, filepath.Join(wt.Root, "web"), "f.txt", "web-agent\n")
+
+	res, err := m.Merge(ctx, MergeSpec{ProjectDir: project, Key: "thread"})
+	if err == nil {
+		t.Fatal("Merge succeeded; want post snapshot failure for api")
+	}
+	var aerr *bundleApplyError
+	if !errors.As(err, &aerr) {
+		t.Fatalf("Merge error = %T %v; want *bundleApplyError", err, err)
+	}
+	if !reflect.DeepEqual(aerr.Applied, []string{"api"}) {
+		t.Fatalf("Applied = %v; want [api]", aerr.Applied)
+	}
+	if !reflect.DeepEqual(aerr.NotApplied, []string{"web"}) {
+		t.Fatalf("NotApplied = %v; want [web]", aerr.NotApplied)
+	}
+	for _, want := range []string{"applied: api", "not applied: web"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Merge error = %q; want %q", err.Error(), want)
+		}
+	}
+	assertRepoResults(t, res.Repositories, "api", "web")
+	apiRes := findRepoResult(t, res.Repositories, "api")
+	if apiRes.Pre == "" {
+		t.Fatal("failed Merge result lost api Pre snapshot")
+	}
+	if apiRes.Post != "" {
+		t.Fatalf("api Post = %q; want empty when the post snapshot failed", apiRes.Post)
+	}
+	webRes := findRepoResult(t, res.Repositories, "web")
+	if webRes.Pre == "" || webRes.Post != "" {
+		t.Fatalf("web Pre/Post = %q/%q; want Pre set and Post empty", webRes.Pre, webRes.Post)
+	}
+	if st, statErr := os.Stat(filepath.Join(repos["api"], "bundle-big-0.bin")); statErr != nil || st.Size() != size {
+		t.Fatalf("project api bundle-big-0.bin stat = %v, %v; want applied file", st, statErr)
+	}
+	if got := readFile(t, repos["web"], "f.txt"); got != "l1\nl2\nl3\n" {
+		t.Fatalf("project web f.txt = %q; want not applied", got)
+	}
+	if baselineOf(t, repos["api"], "thread") == apiBase {
+		t.Fatal("api baseline did not move after its patch was applied")
+	}
+	if got := baselineOf(t, repos["web"], "thread"); got != webBase {
+		t.Fatalf("web baseline moved to %q; want %q", got, webBase)
+	}
+}
+
+func TestBundleSyncMissingWorktreeReturnsNotFound(t *testing.T) {
+	ctx := context.Background()
+	project, _ := newBundleProject(t, "api", "web")
+	m := newManager(t)
+	wt1 := ensureThread(t, m, project, "bundleproj", "thread-1", "")
+	wt2 := ensureThread(t, m, project, "bundleproj", "thread-2", "")
+
+	writeFile(t, filepath.Join(wt1.Root, "api"), "f.txt", "l1\nl2-thread1\nl3\n")
+	if res := mergeThread(t, m, project, "thread-1"); res.State != Merged {
+		t.Fatalf("thread-1 Merge State = %q; want Merged", res.State)
+	}
+	writeFile(t, filepath.Join(wt2.Root, "api"), "f.txt", "l1\nl2-thread2\nl3\n")
+
+	webDir := filepath.Join(wt2.Root, "web")
+	if err := os.RemoveAll(webDir); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing := func(label string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrWorktreeNotFound) {
+			t.Fatalf("%s error = %v; want ErrWorktreeNotFound", label, err)
+		}
+		if _, statErr := os.Stat(webDir); !os.IsNotExist(statErr) {
+			t.Fatalf("%s recreated bundle web folder (stat err=%v)", label, statErr)
+		}
+	}
+	_, err := m.Sync(ctx, SyncSpec{ProjectDir: project, Key: "thread-2", DryRun: true})
+	assertMissing("Sync DryRun", err)
+	_, err = m.SyncWithMarkers(ctx, SyncSpec{ProjectDir: project, Key: "thread-2", DryRun: true})
+	assertMissing("SyncWithMarkers DryRun", err)
+	_, err = m.Sync(ctx, SyncSpec{ProjectDir: project, Key: "thread-2"})
+	assertMissing("conflicting Sync", err)
+	_, err = m.SyncWithMarkers(ctx, SyncSpec{ProjectDir: project, Key: "thread-2"})
+	assertMissing("conflicting SyncWithMarkers", err)
+}
+
+func TestBundleSyncWithMarkersRetryAfterFailureKeepsConflict(t *testing.T) {
+	ctx := context.Background()
+	project, _ := newBundleProject(t, "api", "web")
+	m := newManager(t)
+	wt1 := ensureThread(t, m, project, "bundleproj", "thread-1", "")
+	wt2 := ensureThread(t, m, project, "bundleproj", "thread-2", "")
+
+	writeFile(t, filepath.Join(wt1.Root, "api"), "f.txt", "l1\nl2-thread1\nl3\n")
+	writeFile(t, filepath.Join(wt1.Root, "web"), "f.txt", "l1\nl2-thread1\nl3\n")
+	if res := mergeThread(t, m, project, "thread-1"); res.State != Merged {
+		t.Fatalf("thread-1 Merge State = %q; want Merged", res.State)
+	}
+	writeFile(t, filepath.Join(wt2.Root, "api"), "f.txt", "l1\nl2-thread2\nl3\n")
+
+	apiWT := filepath.Join(wt2.Root, "api")
+	webWT := filepath.Join(wt2.Root, "web")
+	apiBase := baselineOf(t, apiWT, "thread-2")
+	webBase := baselineOf(t, webWT, "thread-2")
+	if err := os.Chmod(webWT, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(webWT, 0o755) })
+
+	_, err := m.SyncWithMarkers(ctx, SyncSpec{ProjectDir: project, Key: "thread-2"})
+	if err == nil {
+		t.Fatal("SyncWithMarkers succeeded; want web apply failure")
+	}
+	if !strings.Contains(err.Error(), "web") {
+		t.Fatalf("SyncWithMarkers error = %q; want it to name web", err.Error())
+	}
+	if got := baselineOf(t, apiWT, "thread-2"); got != apiBase {
+		t.Fatalf("api baseline moved to %q before all repositories were applied", got)
+	}
+	if got := baselineOf(t, webWT, "thread-2"); got != webBase {
+		t.Fatalf("web baseline moved to %q on failed apply", got)
+	}
+
+	if err := os.Chmod(webWT, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := m.SyncWithMarkers(ctx, SyncSpec{ProjectDir: project, Key: "thread-2"})
+	if err != nil {
+		t.Fatalf("retry SyncWithMarkers error = %v", err)
+	}
+	if res.State != Conflict {
+		t.Fatalf("retry SyncWithMarkers State = %q; want Conflict", res.State)
+	}
+	if !reflect.DeepEqual(res.Conflicts, []string{"api/f.txt"}) {
+		t.Fatalf("retry SyncWithMarkers Conflicts = %v; want [api/f.txt]", res.Conflicts)
 	}
 }
 

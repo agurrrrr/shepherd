@@ -199,13 +199,11 @@ func (m Manager) openBundleForSync(ctx context.Context, projectDir string, layou
 		if err != nil {
 			return "", nil, nil, fmt.Errorf("repository %s: %w", repo.Name, err)
 		}
-		if found || branchExists {
-			if _, err := ensureRepoWorktree(ctx, repo.Top, expected, branch, key, "", repo.Dir,
-				fmt.Sprintf("shepherd worktree start point for %s", key)); err != nil {
-				return "", nil, nil, fmt.Errorf("repository %s: %w", repo.Name, err)
-			}
-			repos = append(repos, bundleSyncRepo{Repo: repo, WorkDir: expected})
-			continue
+		if found {
+			return "", nil, nil, fmt.Errorf("%w: %s", ErrWorktreeNotFound, e.Path)
+		}
+		if branchExists {
+			return "", nil, nil, fmt.Errorf("%w: %s", ErrWorktreeNotFound, key)
 		}
 		repos = append(repos, bundleSyncRepo{Repo: repo, New: true})
 	}
@@ -274,7 +272,7 @@ func applyWorktreePatch(ctx context.Context, dir string, patch []byte) error {
 	return nil
 }
 
-func applyBundlePlans(ctx context.Context, key string, plans []bundlePlan, results []RepositoryResult) ([]FileChange, error) {
+func applyBundlePlans(ctx context.Context, key string, plans []bundlePlan, results []RepositoryResult, advanceBaseline bool) ([]FileChange, error) {
 	files := []FileChange{}
 	applied := []string{}
 	for i, p := range plans {
@@ -286,27 +284,39 @@ func applyBundlePlans(ctx context.Context, key string, plans []bundlePlan, resul
 				Err:        err,
 			}
 		}
-		if err := setBaseline(ctx, p.Top, key, p.Source); err != nil {
-			next := append(append([]string{}, applied...), p.RepoName)
-			return nil, &bundleApplyError{
-				Repo:       p.RepoName,
-				Applied:    next,
-				NotApplied: planNames(plans[i+1:]),
-				Err:        err,
+		next := append(append([]string{}, applied...), p.RepoName)
+		if advanceBaseline {
+			if err := setBaseline(ctx, p.Top, key, p.Source); err != nil {
+				return nil, &bundleApplyError{
+					Repo:       p.RepoName,
+					Applied:    next,
+					NotApplied: planNames(plans[i+1:]),
+					Err:        err,
+				}
 			}
 		}
-		applied = append(applied, p.RepoName)
+		applied = next
 		post, err := checkpoint.TakeLockedWithOptions(ctx, p.Dir, checkpoint.TakeOptions{
 			Message:  p.PostMessage,
 			Excludes: p.Excludes,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("repository %s: %w", p.RepoName, err)
+			return nil, &bundleApplyError{
+				Repo:       p.RepoName,
+				Applied:    applied,
+				NotApplied: planNames(plans[i+1:]),
+				Err:        fmt.Errorf("take post snapshot: %w", err),
+			}
 		}
 		results[p.ResultIdx].Post = post.Commit
 		appliedFiles, err := checkpoint.Changes(ctx, p.Dir, p.Pre, post.Commit)
 		if err != nil {
-			return nil, fmt.Errorf("repository %s: %w", p.RepoName, err)
+			return nil, &bundleApplyError{
+				Repo:       p.RepoName,
+				Applied:    applied,
+				NotApplied: planNames(plans[i+1:]),
+				Err:        fmt.Errorf("list applied changes: %w", err),
+			}
 		}
 		files = append(files, prefixFileChanges(appliedFiles, p.RepoName)...)
 	}
@@ -418,9 +428,9 @@ func (m Manager) mergeBundle(ctx context.Context, spec MergeSpec, layout Project
 	if spec.DryRun {
 		return Result{State: Merged, Files: files, Conflicts: []string{}, Repositories: results}, nil
 	}
-	appliedFiles, err := applyBundlePlans(ctx, spec.Key, plans, results)
+	appliedFiles, err := applyBundlePlans(ctx, spec.Key, plans, results, true)
 	if err != nil {
-		return Result{}, err
+		return Result{Repositories: results}, err
 	}
 	return Result{
 		State:        Merged,
@@ -553,9 +563,9 @@ func (m Manager) syncBundle(ctx context.Context, spec SyncSpec, layout ProjectLa
 	if len(plans) == 0 {
 		return bundleUpToDateResult(results), nil
 	}
-	appliedFiles, err := applyBundlePlans(ctx, spec.Key, plans, results)
+	appliedFiles, err := applyBundlePlans(ctx, spec.Key, plans, results, true)
 	if err != nil {
-		return Result{}, err
+		return Result{Repositories: results}, err
 	}
 	return Result{
 		State:        Merged,
@@ -681,26 +691,31 @@ func (m Manager) syncBundleWithMarkers(ctx context.Context, spec SyncSpec, layou
 
 	appliedPlan := make([]bool, len(repos))
 	if len(plans) > 0 {
-		if _, err := applyBundlePlans(ctx, spec.Key, plans, results); err != nil {
-			return Result{}, err
+		if _, err := applyBundlePlans(ctx, spec.Key, plans, results, false); err != nil {
+			return Result{State: state, Files: plannedFiles, Conflicts: conflicts, Repositories: results}, err
 		}
 		for _, p := range plans {
 			appliedPlan[p.ResultIdx] = true
 		}
 	}
 	for i, r := range repos {
-		if r.New || appliedPlan[i] {
+		if r.New {
 			continue
 		}
 		if err := setBaseline(ctx, r.Repo.Top, spec.Key, baselineTargets[i]); err != nil {
-			return Result{}, fmt.Errorf("repository %s: %w", r.Repo.Name, err)
+			return Result{State: state, Files: plannedFiles, Conflicts: conflicts, Repositories: results},
+				fmt.Errorf("repository %s: %w", r.Repo.Name, err)
+		}
+		if appliedPlan[i] {
+			continue
 		}
 		post, err := checkpoint.TakeLockedWithOptions(ctx, r.WorkDir, checkpoint.TakeOptions{
 			Message:  "shepherd worktree sync markers post",
 			Excludes: bundleRepoExcludes(ctx, r.Repo, r.WorkDir),
 		})
 		if err != nil {
-			return Result{}, fmt.Errorf("repository %s: %w", r.Repo.Name, err)
+			return Result{State: state, Files: plannedFiles, Conflicts: conflicts, Repositories: results},
+				fmt.Errorf("repository %s: %w", r.Repo.Name, err)
 		}
 		results[i].Post = post.Commit
 	}

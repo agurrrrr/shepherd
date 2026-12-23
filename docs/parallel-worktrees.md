@@ -714,30 +714,45 @@ Layout and behaviour:
   and leaves every bundle worktree and the project folder unchanged. A
   repository added to the project folder after the bundle was created is added
   to the bundle from its project snapshot following the `Ensure` rule, but not
-  on a `Conflict` or `DryRun` call.
+  on a `Conflict` or `DryRun` call. If a repository's bundle worktree folder is
+  missing or prunable while its branch still exists, `Sync` returns
+  `ErrWorktreeNotFound` instead of recreating it; the caller runs `Ensure`, so a
+  dry run or a conflict cannot restore the old branch start point over changes
+  that were already merged.
 - **SyncWithMarkers**: conflicting repositories receive the merge result with
   git conflict markers, and the remaining repositories receive clean project
-  changes; conflicts use project-folder paths. Each repository's baseline
-  advances to its project snapshot, so resolving the markers in place and
+  changes; conflicts use project-folder paths. All repository patches are
+  applied before any baseline moves; if a later repository fails to apply, no
+  baseline moves and calling `SyncWithMarkers` again still reports the
+  conflicts (earlier patches are not rolled back). Each repository's baseline
+  then advances to its project snapshot, so resolving the markers in place and
   calling `Merge` finishes cleanly. The project folder is never changed.
 - **Apply failure**: if applying fails after a repository was applied (for
-  example an I/O error), the error names the applied and not-applied
-  repositories, for example `applied: api; not applied: docs, web`. Applied
-  repositories keep their moved baselines. Calling `Merge` again skips them and
-  applies only the remaining repositories, so the same change is not applied
-  twice. This is a no-rollback policy: rolling back would require reversing a
-  possibly partial `git apply`, which can fail for the same reason the apply
-  failed.
+  example an I/O error or a failed post snapshot), the error names the applied
+  and not-applied repositories, for example `applied: api; not applied: docs, web`.
+  Applied repositories keep their moved baselines. The failed call also returns
+  `Result.Repositories` with the snapshots collected so far: an applied
+  repository keeps its `Pre`, and its `Post` when the post snapshot succeeded.
+  Calling `Merge` again skips them and applies only the remaining repositories,
+  so the same change is not applied twice. This is a no-rollback policy:
+  rolling back would require reversing a possibly partial `git apply`, which
+  can fail for the same reason the apply failed.
 - **Known limits**: a repository added to the project folder later is added by
   `Sync` (or `Ensure`), not by `Merge`; `Merge` requires the bundle to have a
-  worktree for every current repository. Files outside the repositories are
-  not merged (the preparation steps handle them; not implemented in this
-  stage). The bundle lock order is repository-name order, so two merges of the
-  same project do not deadlock, but the lock is process-local and does not
-  exclude external processes editing the same repositories. An apply failure
-  is not rolled back, and the failed repository's working tree may need
-  inspection if the filesystem error happened mid-patch. Windows was not
-  measured (no test environment).
+  worktree for every current repository. A repository removed from the project
+  folder is ignored by `Merge` and `HasUnmergedChanges`, so unmerged changes in
+  its old bundle worktree are reported as `UpToDate` and false (`Remove` still
+  requires `Force` while the bundle folder holds it). Files outside the
+  repositories are not merged (the preparation steps handle them; not
+  implemented in this stage). The bundle lock order is repository-name order,
+  so two merges of the same project do not deadlock, but the lock is
+  process-local and does not exclude external processes editing the same
+  repositories. An apply failure is not rolled back, and the failed
+  repository's working tree may need inspection if the filesystem error
+  happened mid-patch. When the post snapshot itself fails, that repository's
+  patch and moved baseline stay applied while its `Post` stays empty in the
+  returned `Result.Repositories`, and a retry skips the repository. Windows was
+  not measured (no test environment).
 
 Measured on 2026-12-23 in the Linux worker container (git 2.47.3, small
 repositories with one commit and one uncommitted file each, three runs per
@@ -762,8 +777,8 @@ baseline ref update):
 
 | Repositories | Check phase | Apply phase |
 |---|---|---|
-| 3 | 0.204–0.213 s | 0.079–0.088 s |
-| 10 | 0.669–0.688 s | 0.290–0.306 s |
+| 3 | 0.207–0.210 s | 0.088–0.092 s |
+| 10 | 0.686–0.692 s | 0.289–0.304 s |
 
 ---
 
