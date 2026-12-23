@@ -202,6 +202,30 @@ func TestBuildBundleExcludesMissingRepositoryFromFilesModifiedMismatch(t *testin
 	}
 }
 
+func TestBuildBundlePatchWhenAllRepositoriesAreGone(t *testing.T) {
+	root, task := buildBundleFixture(t, map[string]string{"docs": "docs task\n"}, true)
+	for _, name := range []string{"api", "docs", "web"} {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cs := Build(context.Background(), task, false)
+	if !cs.Available {
+		t.Fatalf("changes unavailable: %q (%s)", cs.Reason, cs.CheckpointError)
+	}
+	if len(cs.RepositoriesMissing) != 1 || cs.RepositoriesMissing[0] != "docs" {
+		t.Fatalf("missing = %v, want [docs]", cs.RepositoriesMissing)
+	}
+	patch, truncated, err := cs.Patch(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("Patch: %v", err)
+	}
+	if truncated || patch != "" {
+		t.Fatalf("patch = %q truncated=%v, want empty patch", patch, truncated)
+	}
+}
+
 func TestBuildBundleTreatsUnknownSnapshotMetadataAsMissing(t *testing.T) {
 	root, task := buildBundleFixture(t, map[string]string{"api": "api task\n"}, false)
 	if err := os.RemoveAll(filepath.Join(root, "docs")); err != nil {
