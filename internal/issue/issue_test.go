@@ -569,6 +569,40 @@ func TestConcurrentEnqueueLosesUniqueRace(t *testing.T) {
 	}
 }
 
+// TestDeleteIssueStopsActiveTasksAndReleasesThread (#37): deleting an issue
+// stops its pending task so the remaining issue thread can be closed and
+// deleted instead of staying as an unclosable open tab.
+func TestDeleteIssueStopsActiveTasksAndReleasesThread(t *testing.T) {
+	client := newTestDB(t)
+	ctx := context.Background()
+	proj := mustProject(t, client, "delete-issue", false)
+	iss := mustIssue(t, client, proj, "Issue to delete")
+
+	tk, err := queue.CreateTaskForIssue("run", 0, proj.ID, iss.ID)
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	th, err := client.Task.Query().Where(entTask.ID(tk.ID)).QueryThread().Only(ctx)
+	if err != nil {
+		t.Fatalf("thread of task: %v", err)
+	}
+
+	if err := Delete(proj.Name, iss.ID); err != nil {
+		t.Fatalf("delete issue: %v", err)
+	}
+	if got := client.Task.GetX(ctx, tk.ID); got.Status != entTask.StatusStopped {
+		t.Errorf("task after issue delete = %s, want stopped", got.Status)
+	}
+
+	// The issue edge was cleared, so the remaining thread closes and deletes.
+	if err := queue.CloseThread(ctx, client, client.Thread.GetX(ctx, th.ID)); err != nil {
+		t.Fatalf("close deleted issue thread: %v", err)
+	}
+	if err := queue.DeleteThread(ctx, client, th.ID, false); err != nil {
+		t.Fatalf("delete deleted issue thread: %v", err)
+	}
+}
+
 // TestUpdateDoneClosesIssueThread (#45): moving an issue to done closes its
 // thread, so the tab does not pile up. Any other status leaves it open, and
 // a thread with a pending task stays open (best-effort close).
