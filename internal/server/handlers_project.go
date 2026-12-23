@@ -152,8 +152,8 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 // Body: any of {"hidden": bool, "default_provider": "...", "default_model":
 // "...", "parallelism": int, "worktree_setup": [steps]}. An empty
 // default_provider or default_model clears the field so the project follows
-// the global setting. parallelism 2 or more needs the project folder to be a
-// git repository, and lowering it to 1 needs every thread to have merged its
+// the global setting. parallelism 2 or more needs worktree.Supported for the
+// project folder, and lowering it to 1 needs every thread to have merged its
 // changes. worktree_setup steps are validated here: relative paths that stay
 // inside the project folder, kind-specific fields and the step limit. At least
 // one field must be present.
@@ -240,7 +240,7 @@ func checkParallelism(p *ent.Project, parallelism int) string {
 	}
 	if parallelism >= 2 {
 		if ok, reason := worktree.Supported(context.Background(), p.Path); !ok {
-			return "parallelism 2 or more needs the project folder to be a git repository: " + reason
+			return "parallelism 2 or more is not available: " + reason
 		}
 		return ""
 	}

@@ -26,6 +26,9 @@ import (
 
 const (
 	gitTimeout = 30 * time.Second
+	// A process git started can keep git's output pipes open after git exited
+	// or was killed; RunGit stops waiting for them after this long.
+	gitWaitDelay = 2 * time.Second
 
 	maxSnapshotFiles     = 20000
 	maxSnapshotFileSize  = 50 << 20
@@ -35,8 +38,24 @@ const (
 	authorEmail = "shepherd@localhost"
 )
 
-// ErrNotGitRepo is returned when dir is not inside a git working tree.
+// ErrNotGitRepo is returned when dir cannot be used as a git working tree.
+// Probe returns it as is when git reports that dir is not in a repository, and
+// a *ProbeError that matches it for every other cause.
 var ErrNotGitRepo = errors.New("not inside a git working tree")
+
+// ProbeError is returned by Probe when dir cannot be used as a git working
+// tree for a cause other than not being in a repository: the git executable is
+// missing, git did not answer in time, git refused the folder (for example
+// "dubious ownership"), or dir is inside a git directory or a bare repository.
+// Error is that cause on one line. It matches ErrNotGitRepo with errors.Is,
+// because callers skip every folder without a usable working tree alike.
+type ProbeError struct {
+	cause string
+}
+
+func (e *ProbeError) Error() string { return e.cause }
+
+func (e *ProbeError) Is(target error) bool { return target == ErrNotGitRepo }
 
 // ErrTooLarge is returned when the working tree exceeds the snapshot limits.
 var ErrTooLarge = errors.New("working tree too large to snapshot")
@@ -99,10 +118,22 @@ func RecordTaskRef(ctx context.Context, dir string, taskID int, kind, commit str
 
 // Probe reports whether dir is inside a git working tree. It returns the
 // repository top level and dir's prefix within it (empty at the top level).
+// A folder that is not in a repository gives ErrNotGitRepo; every other
+// failure gives a *ProbeError with the cause.
 func Probe(ctx context.Context, dir string) (toplevel, prefix string, err error) {
-	out, _, code, err := RunGit(ctx, dir, nil, nil, "rev-parse", "--is-inside-work-tree")
-	if err != nil || code != 0 || strings.TrimSpace(string(out)) != "true" {
+	out, stderr, code, err := RunGit(ctx, dir, nil, nil, "rev-parse", "--is-inside-work-tree")
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return "", "", &ProbeError{cause: "git executable not found in PATH"}
+	case err != nil:
+		return "", "", &ProbeError{cause: err.Error()}
+	case code != 0 && bytes.Contains(stderr, []byte("not a git repository")):
 		return "", "", ErrNotGitRepo
+	case code != 0:
+		refusal := gitCommandError("rev-parse", stderr).Error()
+		return "", "", &ProbeError{cause: strings.Join(strings.Fields(refusal), " ")}
+	case strings.TrimSpace(string(out)) != "true":
+		return "", "", &ProbeError{cause: "the folder is inside a git directory or a bare repository, not a working tree"}
 	}
 	topOut, err := GitOutput(ctx, dir, nil, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -407,6 +438,9 @@ func Transplant(ctx context.Context, dir, base, target, preRef, postRef string, 
 // touching the working tree or index. It returns the result tree SHA. When the
 // merge conflicts it returns *ConflictError with the conflicting paths.
 func MergeTree(ctx context.Context, dir, base, ours, theirs string) (string, []string, error) {
+	if err := CheckGitVersion(ctx); err != nil {
+		return "", nil, err
+	}
 	out, stderr, code, runErr := RunGit(ctx, dir, nil, nil,
 		"merge-tree", "--write-tree", "-z", "--name-only", "--merge-base="+base, ours, theirs)
 	if runErr != nil {
@@ -593,6 +627,7 @@ func RunGit(ctx context.Context, dir string, extraEnv []string, stdin []byte, ar
 
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	procutil.HideWindow(cmd)
+	cmd.WaitDelay = gitWaitDelay
 	cmd.Env = append(gitEnv(), extraEnv...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
@@ -602,13 +637,12 @@ func RunGit(ctx context.Context, dir string, extraEnv []string, stdin []byte, ar
 	cmd.Stderr = &errBuf
 	runErr := cmd.Run()
 	stdout, stderr = out.Bytes(), errBuf.Bytes()
-	if runErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(runErr, &exitErr) {
-			code = exitErr.ExitCode()
-		} else {
-			return stdout, stderr, -1, fmt.Errorf("git %s: %w", firstArg(args), runErr)
-		}
+	var exitErr *exec.ExitError
+	switch {
+	case errors.As(runErr, &exitErr):
+		code = exitErr.ExitCode()
+	case runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay):
+		return stdout, stderr, -1, fmt.Errorf("git %s: %w", firstArg(args), runErr)
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return stdout, stderr, code, fmt.Errorf("git %s: timed out after %s", firstArg(args), gitTimeout)

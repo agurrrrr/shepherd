@@ -62,7 +62,7 @@ How many conversations actually run at once is the smallest of: the project's pa
 
 Things to know:
 
-- **Non-git projects stay serial.** Parallelism 2 or more is only accepted when the project folder is a git repository; the setting shows the reason when it is not.
+- **Parallelism needs a git repository and git 2.40 or newer.** Parallelism 2 or more is only accepted when the project folder is inside a git repository and the `git` in the daemon's `PATH` is 2.40 or newer. Otherwise the project stays serial and the setting shows why: the folder is not a repository, git was not found, git did not answer in time, git refused the folder (for example "dubious ownership"), or git is too old. A plain folder that only holds repositories is not a repository itself; add each repository as its own project.
 - **Untracked files are not in the worktree** (`.env`, `node_modules`, build caches). Per-project preparation steps fill them in (**Settings** tab, Worktree setup section, or `worktree_setup` in the `PATCH /api/projects/:name` body): `copy` a file or folder, `link` it by symbolic link, or `run` a shell command in the worktree execution folder. The steps run in order before the conversation's first task in a new worktree, and their outputs never merge into the project folder.
 - **One conversation's changes are invisible to the others until merged.** The tab's merge badge shows the state.
 - **Worktrees are cleaned up automatically.** Closed conversations and finished issue conversations lose their worktree and branch; an open merged conversation keeps its worktree for `worktree_retention_days` (default 7, `0` disables the period rule) after its last activity. The project **Settings** tab lists the worktrees with a **Clean now** button.
@@ -83,7 +83,7 @@ Preparation step examples (all three were run end to end on real worktrees):
 
 ### Task changes and revert
 
-The task detail page shows the prompt, the summary, cost and tokens, the full output, and **every file the task changed**, with a diff per file. You can download the changes as a patch or revert the task. The revert uses a 3-way merge, so edits made after the task are kept. Shepherd stores the snapshots in hidden git refs and does not touch your index, HEAD, or commit history.
+The task detail page shows the prompt, the summary, cost and tokens, the full output, and **every file the task changed**, with a diff per file. You can download the changes as a patch or revert the task. The revert uses a 3-way merge, so edits made after the task are kept; it needs git 2.40 or newer. Shepherd stores the snapshots in hidden git refs and does not touch your index, HEAD, or commit history.
 
 ![Task changes](assets/webui-task-changes.png)
 
@@ -127,6 +127,8 @@ The CLI providers use their own login, so Shepherd does not store API keys for t
 ## Getting started
 
 You need at least one provider (for example the Claude Code CLI in `PATH`, or an OpenAI-compatible endpoint).
+
+Task changes, revert, the Git tab, and parallel work run the `git` found in the daemon's `PATH`. Revert and parallel work need **git 2.40 or newer** (`git --version`).
 
 Prebuilt binaries for Linux, macOS, and Windows are on the [Releases](https://github.com/agurrrrr/shepherd/releases) page. Check a download with `sha256sum -c checksums.txt --ignore-missing` and put the `shepherd` binary in `~/.local/bin` (see [PATH and the install directory](#path-and-the-install-directory)).
 

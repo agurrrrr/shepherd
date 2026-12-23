@@ -19,6 +19,10 @@
 >   steps (`worktree_setup` copy/link/run), the per-task `SHEPHERD_SLOT` and
 >   identity environment variables, worktree retention and cleanup, and the
 >   merge-conflict resolution actions.
+> - **git 2.40 is the minimum for merges, found after release**: the probes
+>   ran on git 2.47.3 only. `merge-tree --merge-base` does not exist before
+>   2.40 (with git 2.39.5 every `Merge` and `Sync` failed with `unknown
+>   option`), so parallelism is now refused on an older git.
 > - The measurement limits below still stand (Windows not measured, some
 >   providers not installed, submodules and large trees not measured).
 
