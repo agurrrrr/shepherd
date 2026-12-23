@@ -680,8 +680,10 @@ func TestFindAndDirty(t *testing.T) {
 	}
 }
 
-// ManagerForProject does not create the beside-project root until Ensure
-// actually adds a worktree; read paths treat a missing root as empty.
+// ManagerForProject only reads an existing root: it falls back while the
+// beside-project folder is missing and treats read paths as empty without
+// creating the folder. ManagerForNewWorktree picks the root for adding a
+// worktree, and Ensure creates the folder.
 func TestManagerForProjectRootCreatedOnlyOnEnsure(t *testing.T) {
 	ctx := context.Background()
 	parent := t.TempDir()
@@ -696,8 +698,9 @@ func TestManagerForProjectRootCreatedOnlyOnEnsure(t *testing.T) {
 	head := commitAll(t, repo, "initial")
 
 	root := filepath.Join(parent, "sproj.worktrees")
-	m := ManagerForProject(repo, filepath.Join(t.TempDir(), "fallback"))
-	assertPath(t, m.Root, root)
+	fallback := filepath.Join(t.TempDir(), "fallback")
+	m := ManagerForProject(repo, fallback)
+	assertPath(t, m.Root, fallback)
 
 	list, err := m.List(ctx, repo)
 	if err != nil {
@@ -716,6 +719,8 @@ func TestManagerForProjectRootCreatedOnlyOnEnsure(t *testing.T) {
 		t.Fatalf("root %s exists after read paths: %v", root, err)
 	}
 
+	m = ManagerForNewWorktree(repo, fallback)
+	assertPath(t, m.Root, root)
 	wt, err := m.Ensure(ctx, Spec{Project: "sproj", ProjectDir: repo, Key: "thread-1", StartPoint: head})
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
@@ -723,6 +728,7 @@ func TestManagerForProjectRootCreatedOnlyOnEnsure(t *testing.T) {
 	if _, err := os.Stat(root); err != nil {
 		t.Fatalf("root %s missing after Ensure: %v", root, err)
 	}
+	assertPath(t, ManagerForProject(repo, fallback).Root, root)
 	if got, err := m.List(ctx, repo); err != nil || len(got) != 1 || got[0].Root != wt.Root {
 		t.Errorf("List after Ensure = %+v (err %v), want [%s]", got, err, wt.Root)
 	}
@@ -732,19 +738,57 @@ func TestManagerForProjectUnwritableParentFallsBack(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a non-root unix user")
 	}
+	ctx := context.Background()
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "sproj")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	gitRun(t, repo, "init", "-q", "-b", "main")
+	gitRun(t, repo, "config", "user.name", "test")
+	gitRun(t, repo, "config", "user.email", "test@example.com")
+	writeFile(t, repo, "base.txt", "line one\n")
+	head := commitAll(t, repo, "initial")
 	if err := os.Chmod(parent, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
 	fallback := filepath.Join(t.TempDir(), "fallback")
-	m := ManagerForProject(repo, fallback)
+	m := ManagerForNewWorktree(repo, fallback)
 	assertPath(t, m.Root, fallback)
 	if _, err := os.Stat(filepath.Join(parent, "sproj.worktrees")); !os.IsNotExist(err) {
 		t.Fatalf("candidate root exists with unwritable parent: %v", err)
 	}
+	wt, err := m.Ensure(ctx, Spec{Project: "sproj", ProjectDir: repo, Key: "thread-1", StartPoint: head})
+	if err != nil {
+		t.Fatalf("Ensure with unwritable parent: %v", err)
+	}
+	assertPath(t, wt.Root, filepath.Join(fallback, "sproj", "thread-1"))
+}
+
+func TestManagerForNewWorktreeBrokenRootSymlinkFallsBack(t *testing.T) {
+	ctx := context.Background()
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "sproj")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "init", "-q", "-b", "main")
+	gitRun(t, repo, "config", "user.name", "test")
+	gitRun(t, repo, "config", "user.email", "test@example.com")
+	writeFile(t, repo, "base.txt", "line one\n")
+	head := commitAll(t, repo, "initial")
+	root := filepath.Join(parent, "sproj.worktrees")
+	if err := os.Symlink(filepath.Join(parent, "missing-target"), root); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	fallback := filepath.Join(t.TempDir(), "fallback")
+	assertPath(t, ManagerForProject(repo, fallback).Root, fallback)
+	m := ManagerForNewWorktree(repo, fallback)
+	assertPath(t, m.Root, fallback)
+	wt, err := m.Ensure(ctx, Spec{Project: "sproj", ProjectDir: repo, Key: "thread-1", StartPoint: head})
+	if err != nil {
+		t.Fatalf("Ensure with broken root symlink: %v", err)
+	}
+	assertPath(t, wt.Root, filepath.Join(fallback, "sproj", "thread-1"))
 }

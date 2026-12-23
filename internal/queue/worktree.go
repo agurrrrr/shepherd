@@ -46,12 +46,19 @@ func threadWorktreeKey(threadID int) string {
 	return fmt.Sprintf("thread-%d", threadID)
 }
 
-// projectWorktreeManager returns the worktree manager for a project folder.
-// Its root sits beside the project folder when the parent is writable
-// (<parent>/<project>.worktrees, docs/parallel-worktrees.md); otherwise it
-// falls back to the config directory. The root is never inside the project.
+// projectWorktreeManager returns the manager for a project folder's existing
+// worktrees. Its root sits beside the project folder when that folder exists
+// (<parent>/<project>.worktrees, docs/parallel-worktrees.md); otherwise it is
+// the config directory. It never creates the root folder.
 func projectWorktreeManager(projectDir string) worktree.Manager {
 	return worktree.ManagerForProject(projectDir, filepath.Join(config.GetConfigDir(), "worktrees"))
+}
+
+// newProjectWorktreeManager returns the manager to add a missing worktree
+// with. Its root sits beside the project folder when that folder exists or
+// can be created; otherwise it falls back to the config directory.
+func newProjectWorktreeManager(projectDir string) worktree.Manager {
+	return worktree.ManagerForNewWorktree(projectDir, filepath.Join(config.GetConfigDir(), "worktrees"))
 }
 
 // setThreadMergeState writes a thread's merge state and detail, then
@@ -332,6 +339,7 @@ func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int,
 		if snapErr != nil {
 			return "", false, fmt.Errorf("snapshot project folder for worktree start: %w", snapErr)
 		}
+		mgr = newProjectWorktreeManager(project.Path)
 		wt, err = mgr.Ensure(ctx, worktree.Spec{
 			Project:    project.Name,
 			ProjectDir: project.Path,

@@ -29,7 +29,7 @@ func ensureThreadWorktree(t *testing.T, proj *ent.Project, th *ent.Thread) workt
 	if err != nil {
 		t.Fatal(err)
 	}
-	wt, err := projectWorktreeManager(proj.Path).Ensure(ctx, worktree.Spec{
+	wt, err := newProjectWorktreeManager(proj.Path).Ensure(ctx, worktree.Spec{
 		Project:    proj.Name,
 		ProjectDir: proj.Path,
 		Key:        threadWorktreeKey(th.ID),
@@ -175,7 +175,7 @@ func TestPruneWorktreeOrphans(t *testing.T) {
 	client := assignTestEnv(t)
 	ctx := context.Background()
 	proj := newGitProject(t, client, "orphans", 2)
-	mgr := projectWorktreeManager(proj.Path)
+	mgr := newProjectWorktreeManager(proj.Path)
 	snap, err := checkpoint.Take(ctx, proj.Path, "", "orphan start")
 	if err != nil {
 		t.Fatal(err)

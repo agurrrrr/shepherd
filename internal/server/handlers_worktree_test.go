@@ -56,7 +56,7 @@ func apiThreadWorktree(t *testing.T, proj *ent.Project, th *ent.Thread) worktree
 	if err != nil {
 		t.Fatal(err)
 	}
-	wt, err := worktree.ManagerForProject(proj.Path, filepath.Join(config.GetConfigDir(), "worktrees")).Ensure(ctx, worktree.Spec{
+	wt, err := worktree.ManagerForNewWorktree(proj.Path, filepath.Join(config.GetConfigDir(), "worktrees")).Ensure(ctx, worktree.Spec{
 		Project:    proj.Name,
 		ProjectDir: proj.Path,
 		Key:        "thread-" + strconv.Itoa(th.ID),
