@@ -14,6 +14,19 @@
 //
 //	ok, reason := worktree.Supported(ctx, projectDir) // false and a reason when worktrees cannot be used
 //
+//	layout, err := worktree.Classify(ctx, projectDir)
+//	switch layout.Kind {
+//	case worktree.ProjectSingleRepository:
+//		// projectDir is inside one git working tree
+//	case worktree.ProjectRepositoryBundle:
+//		// projectDir contains repositories directly inside it; layout.Repositories
+//		// lists them sorted. Ensure puts one worktree per repository at
+//		// <Root>/<Project>/<Key>/<repo> and returns <Root>/<Project>/<Key> as the
+//		// run folder.
+//	case worktree.ProjectNotRepository:
+//		// err.Error() is a one-line reason
+//	}
+//
 //	wt, err := m.Ensure(ctx, worktree.Spec{
 //		Project:    "myapp",     // project name (path segment)
 //		ProjectDir: projectDir,  // project folder (may be a subfolder of the repo)
@@ -113,62 +126,35 @@ func Supported(ctx context.Context, projectDir string) (bool, string) {
 	if projectDir == "" {
 		return false, "project directory is empty"
 	}
-	_, _, err := checkpoint.Probe(ctx, projectDir)
-	if err == nil {
-		err = checkpoint.CheckGitVersion(ctx)
-	}
-	var gitFailed *checkpoint.ProbeError
-	switch {
-	case err == nil:
+	layout, err := Classify(ctx, projectDir)
+	switch layout.Kind {
+	case ProjectSingleRepository:
+		if err := checkpoint.CheckGitVersion(ctx); err != nil {
+			return false, err.Error()
+		}
 		return true, ""
-	case errors.Is(err, checkpoint.ErrNotGitRepo) && !errors.As(err, &gitFailed):
-		return false, notRepositoryReason(projectDir)
+	case ProjectRepositoryBundle:
+		return false, notRepositoryReason(layout.Repositories)
 	default:
-		return false, err.Error()
-	}
-}
-
-// maxScannedEntries bounds how many entries of a project folder are inspected
-// for repositories, so a huge folder cannot slow the answer down.
-const maxScannedEntries = 1000
-
-func notRepositoryReason(projectDir string) string {
-	const reason = "the project folder is not a git repository"
-	repos := childRepositories(projectDir)
-	if len(repos) == 0 {
-		return reason
-	}
-	names := strings.Join(repos[:min(len(repos), 3)], ", ")
-	if len(repos) > 3 {
-		names += fmt.Sprintf(" and %d more", len(repos)-3)
-	}
-	return fmt.Sprintf("%s; it contains repositories (%s) that can each be added as their own project to use parallelism", reason, names)
-}
-
-func childRepositories(dir string) []string {
-	f, err := os.Open(dir)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	entries, _ := f.ReadDir(maxScannedEntries)
-	var repos []string
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+		if err != nil {
+			return false, err.Error()
 		}
-		if _, err := os.Stat(filepath.Join(dir, e.Name(), ".git")); err == nil {
-			repos = append(repos, e.Name())
-		}
+		return false, layout.Reason
 	}
-	sort.Strings(repos)
-	return repos
 }
 
 // Ensure returns the worktree for spec.Key, creating it when missing from
 // spec.StartPoint. An existing worktree is reused unchanged and StartPoint is
 // ignored. When the branch exists but its folder was removed, stale metadata
 // is pruned and the worktree is recreated from the branch.
+//
+// For a repository bundle, Ensure creates one worktree per repository at
+// <Root>/<Project>/<Key>/<repo> and returns <Root>/<Project>/<Key> as Root and
+// WorkDir. Each missing repository worktree starts from a snapshot of that
+// repository's current working state, including uncommitted changes;
+// StartPoint is used only for a single-repository project. Repositories added
+// to the project folder later are added on the next call, and a bundle whose
+// creation failed partway is completed by the next call.
 func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 	root, err := m.root()
 	if err != nil {
@@ -183,11 +169,14 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 	if spec.ProjectDir == "" {
 		return Worktree{}, errors.New("worktree: project directory is required")
 	}
-
-	top, prefix, err := checkpoint.Probe(ctx, spec.ProjectDir)
+	layout, top, prefix, err := classify(ctx, spec.ProjectDir)
 	if err != nil {
 		return Worktree{}, err
 	}
+	if layout.Kind == ProjectRepositoryBundle {
+		return m.ensureBundle(ctx, root, spec, layout)
+	}
+
 	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
 		return Worktree{}, err
@@ -197,10 +186,17 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 
 	target := filepath.Join(root, spec.Project, spec.Key)
 	branch := branchPrefix + spec.Key
-
-	entries, err := listWorktrees(ctx, top)
+	created, err := ensureRepoWorktree(ctx, top, target, branch, spec.Key, spec.StartPoint, "", "")
 	if err != nil {
 		return Worktree{}, err
+	}
+	return worktreeResult(target, prefix, branch, created), nil
+}
+
+func ensureRepoWorktree(ctx context.Context, top, target, branch, key, startPoint, snapshotDir, snapshotMessage string) (bool, error) {
+	entries, err := listWorktrees(ctx, top)
+	if err != nil {
+		return false, err
 	}
 
 	var atTarget *worktreeEntry
@@ -213,82 +209,91 @@ func (m Manager) Ensure(ctx context.Context, spec Spec) (Worktree, error) {
 
 	if atTarget != nil && !atTarget.Prunable && pathIsDir(atTarget.Path) {
 		if atTarget.Branch != branch {
-			return Worktree{}, fmt.Errorf("%w: %s is not on %s", ErrPathOccupied, target, branch)
+			return false, fmt.Errorf("%w: %s is not on %s", ErrPathOccupied, target, branch)
 		}
-		return worktreeResult(target, prefix, branch, false), nil
+		return false, nil
 	}
 
 	// The target entry (if any) is stale: clear its metadata before reusing
 	// the branch or creating a new worktree.
 	if atTarget != nil {
 		if err := pruneWorktrees(ctx, top); err != nil {
-			return Worktree{}, err
+			return false, err
 		}
 		entries, err = listWorktrees(ctx, top)
 		if err != nil {
-			return Worktree{}, err
+			return false, err
 		}
 	}
 
 	for _, e := range entries {
 		if e.Branch == branch && !samePath(e.Path, target) {
-			return Worktree{}, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
+			return false, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
 		}
 	}
 
 	if _, err := os.Lstat(target); err == nil {
-		return Worktree{}, fmt.Errorf("%w: %s", ErrPathOccupied, target)
+		return false, fmt.Errorf("%w: %s", ErrPathOccupied, target)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return Worktree{}, fmt.Errorf("check worktree path %s: %w", target, err)
+		return false, fmt.Errorf("check worktree path %s: %w", target, err)
 	}
 
 	branchRef := "refs/heads/" + branch
 	_, _, code, err := checkpoint.RunGit(ctx, top, nil, nil, "rev-parse", "--verify", "-q", branchRef+"^{commit}")
 	if err != nil {
-		return Worktree{}, err
+		return false, err
 	}
 	branchExists := code == 0
 
 	if branchExists {
 		// Prune once more so a stale entry for another path cannot block the add.
 		if err := pruneWorktrees(ctx, top); err != nil {
-			return Worktree{}, err
+			return false, err
 		}
 		entries, err = listWorktrees(ctx, top)
 		if err != nil {
-			return Worktree{}, err
+			return false, err
 		}
 		for _, e := range entries {
 			if e.Branch == branch {
-				return Worktree{}, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
+				return false, fmt.Errorf("%w: %s is checked out at %s", ErrBranchInUse, branch, e.Path)
 			}
 		}
 		if err := runWorktreeAdd(ctx, top, target, branch, ""); err != nil {
-			return Worktree{}, err
+			return false, err
 		}
-		if err := ensureBaseline(ctx, top, spec.Key, branch); err != nil {
-			return Worktree{}, err
+		if err := ensureBaseline(ctx, top, key, branch); err != nil {
+			return false, err
 		}
-		return worktreeResult(target, prefix, branch, true), nil
+		return true, nil
 	}
 
-	if strings.TrimSpace(spec.StartPoint) == "" || strings.HasPrefix(spec.StartPoint, "-") {
-		return Worktree{}, fmt.Errorf("%w: %q", ErrInvalidStartPoint, spec.StartPoint)
+	if strings.TrimSpace(startPoint) == "" && snapshotDir != "" {
+		snap, err := checkpoint.TakeLocked(ctx, snapshotDir, "", snapshotMessage)
+		if err != nil {
+			return false, fmt.Errorf("snapshot repository for worktree start: %w", err)
+		}
+		startPoint = snap.Commit
 	}
-	if !checkpoint.CommitExists(ctx, top, spec.StartPoint) {
-		return Worktree{}, fmt.Errorf("%w: %q is not a commit", ErrInvalidStartPoint, spec.StartPoint)
+	if strings.TrimSpace(startPoint) == "" || strings.HasPrefix(startPoint, "-") {
+		return false, fmt.Errorf("%w: %q", ErrInvalidStartPoint, startPoint)
 	}
-	if err := runWorktreeAdd(ctx, top, target, branch, spec.StartPoint); err != nil {
-		return Worktree{}, err
+	if !checkpoint.CommitExists(ctx, top, startPoint) {
+		return false, fmt.Errorf("%w: %q is not a commit", ErrInvalidStartPoint, startPoint)
 	}
-	if err := recordBaseline(ctx, top, spec.Key, branch); err != nil {
-		return Worktree{}, err
+	if err := runWorktreeAdd(ctx, top, target, branch, startPoint); err != nil {
+		return false, err
 	}
-	return worktreeResult(target, prefix, branch, true), nil
+	if err := recordBaseline(ctx, top, key, branch); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Find returns the managed worktree for key without creating it. A missing
-// worktree is reported as ErrWorktreeNotFound.
+// worktree is reported as ErrWorktreeNotFound. For a repository bundle the
+// bundle is found only when every repository in the project folder has the
+// managed worktree for key.
 func (m Manager) Find(ctx context.Context, projectDir, key string) (Worktree, error) {
 	root, err := m.root()
 	if err != nil {
@@ -300,9 +305,12 @@ func (m Manager) Find(ctx context.Context, projectDir, key string) (Worktree, er
 	if projectDir == "" {
 		return Worktree{}, errors.New("worktree: project directory is required")
 	}
-	top, prefix, err := checkpoint.Probe(ctx, projectDir)
+	layout, top, prefix, err := classify(ctx, projectDir)
 	if err != nil {
 		return Worktree{}, err
+	}
+	if layout.Kind == ProjectRepositoryBundle {
+		return m.findBundle(ctx, root, projectDir, layout, key)
 	}
 	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
@@ -310,7 +318,10 @@ func (m Manager) Find(ctx context.Context, projectDir, key string) (Worktree, er
 	}
 	unlock := checkpoint.LockRepo(common)
 	defer unlock()
+	return findSingleWorktree(ctx, root, top, prefix, key)
+}
 
+func findSingleWorktree(ctx context.Context, root, top, prefix, key string) (Worktree, error) {
 	entries, err := listWorktrees(ctx, top)
 	if err != nil {
 		return Worktree{}, err
@@ -320,7 +331,8 @@ func (m Manager) Find(ctx context.Context, projectDir, key string) (Worktree, er
 		if e.Branch != branch {
 			continue
 		}
-		if _, entryKey, ok := managedLayout(root, e); !ok || entryKey != key {
+		_, entryKey, entryRepo, ok := parseManagedLayout(root, e)
+		if !ok || entryRepo != "" || entryKey != key {
 			continue
 		}
 		if e.Prunable || !pathIsDir(e.Path) {
@@ -332,9 +344,33 @@ func (m Manager) Find(ctx context.Context, projectDir, key string) (Worktree, er
 }
 
 // Dirty reports whether the managed worktree for key holds uncommitted or
-// untracked changes in its run folder. A missing worktree is not dirty.
+// untracked changes in its run folder. A missing worktree is not dirty. For a
+// repository bundle it is dirty when any repository's worktree is dirty.
 func (m Manager) Dirty(ctx context.Context, projectDir, key string) (bool, error) {
-	wt, err := m.Find(ctx, projectDir, key)
+	root, err := m.root()
+	if err != nil {
+		return false, err
+	}
+	if err := validateKey(key); err != nil {
+		return false, err
+	}
+	if projectDir == "" {
+		return false, errors.New("worktree: project directory is required")
+	}
+	layout, top, prefix, err := classify(ctx, projectDir)
+	if err != nil {
+		return false, err
+	}
+	if layout.Kind == ProjectRepositoryBundle {
+		return m.dirtyBundle(ctx, root, projectDir, layout, key)
+	}
+	common, err := checkpoint.CommonGitDir(ctx, top)
+	if err != nil {
+		return false, err
+	}
+	unlock := checkpoint.LockRepo(common)
+	defer unlock()
+	wt, err := findSingleWorktree(ctx, root, top, prefix, key)
 	if errors.Is(err, ErrWorktreeNotFound) {
 		return false, nil
 	}
@@ -345,7 +381,8 @@ func (m Manager) Dirty(ctx context.Context, projectDir, key string) (bool, error
 }
 
 // List returns the shepherd-managed worktrees of projectDir's repository.
-// Worktrees and branches created by users are not included.
+// Worktrees and branches created by users are not included. For a repository
+// bundle one bundle is one item, not one item per repository.
 func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error) {
 	root, err := m.root()
 	if err != nil {
@@ -354,9 +391,12 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 	if projectDir == "" {
 		return nil, errors.New("worktree: project directory is required")
 	}
-	top, prefix, err := checkpoint.Probe(ctx, projectDir)
+	layout, top, prefix, err := classify(ctx, projectDir)
 	if err != nil {
 		return nil, err
+	}
+	if layout.Kind == ProjectRepositoryBundle {
+		return m.listBundle(ctx, root, projectDir, layout)
 	}
 	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
@@ -374,8 +414,8 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 		if e.Prunable || !pathIsDir(e.Path) {
 			continue
 		}
-		project, key, ok := managedLayout(root, e)
-		if !ok {
+		project, key, entryRepo, ok := parseManagedLayout(root, e)
+		if !ok || entryRepo != "" {
 			continue
 		}
 		target := filepath.Join(root, project, key)
@@ -391,6 +431,12 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 // error. When the worktree has uncommitted or untracked changes it is removed
 // only with Force; otherwise ErrDirtyWorktree is returned. With DeleteBranch,
 // the branch shepherd/<key> is deleted once no worktree uses it.
+//
+// For a repository bundle Remove removes every repository's worktree, the
+// optional branch and baseline ref, and the bundle folder itself (including
+// files left outside the repositories). If any repository is dirty, or the
+// bundle folder holds content other than its managed worktrees, nothing is
+// removed without Force and ErrDirtyWorktree is returned.
 func (m Manager) Remove(ctx context.Context, projectDir, key string, opts RemoveOptions) error {
 	root, err := m.root()
 	if err != nil {
@@ -402,9 +448,12 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 	if projectDir == "" {
 		return errors.New("worktree: project directory is required")
 	}
-	top, _, err := checkpoint.Probe(ctx, projectDir)
+	layout, top, _, err := classify(ctx, projectDir)
 	if err != nil {
 		return err
+	}
+	if layout.Kind == ProjectRepositoryBundle {
+		return m.removeBundle(ctx, root, projectDir, key, layout, opts)
 	}
 	common, err := checkpoint.CommonGitDir(ctx, top)
 	if err != nil {
@@ -412,7 +461,10 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 	}
 	unlock := checkpoint.LockRepo(common)
 	defer unlock()
+	return m.removeRepo(ctx, top, root, key, "", opts)
+}
 
+func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string, opts RemoveOptions) error {
 	branch := branchPrefix + key
 	entries, err := listWorktrees(ctx, top)
 	if err != nil {
@@ -421,8 +473,8 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 
 	var managed *worktreeEntry
 	for i := range entries {
-		_, entryKey, ok := managedLayout(root, entries[i])
-		if ok && entryKey == key {
+		_, entryKey, entryRepo, ok := parseManagedLayout(root, entries[i])
+		if ok && entryRepo == repoName && entryKey == key {
 			managed = &entries[i]
 			break
 		}
@@ -464,7 +516,7 @@ func (m Manager) Remove(ctx context.Context, projectDir, key string, opts Remove
 
 	if !opts.DeleteBranch {
 		if opts.ResetBranchToBaseline {
-			return m.resetBranchToBaseline(ctx, top, root, key)
+			return m.resetBranchToBaseline(ctx, top, root, key, repoName)
 		}
 		return nil
 	}
@@ -668,29 +720,6 @@ func parseWorktreeList(text string) []worktreeEntry {
 	}
 	flush()
 	return entries
-}
-
-func managedLayout(root string, e worktreeEntry) (project, key string, ok bool) {
-	if !strings.HasPrefix(e.Branch, branchPrefix) {
-		return "", "", false
-	}
-	key = strings.TrimPrefix(e.Branch, branchPrefix)
-	if validateKey(key) != nil {
-		return "", "", false
-	}
-	rel, ok := relativeUnder(root, e.Path)
-	if !ok {
-		return "", "", false
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) != 2 || parts[1] != key {
-		return "", "", false
-	}
-	project = parts[0]
-	if validateProject(project) != nil {
-		return "", "", false
-	}
-	return project, key, true
 }
 
 func validateProject(project string) error {
