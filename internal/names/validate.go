@@ -18,8 +18,9 @@ const MaxSheepNameLength = 32
 const forbiddenNameChars = `/ \:*?"<>|`
 
 // ValidateCustom checks a user- or LLM-chosen sheep name. It is the single rule
-// book shared by worker.Rename, internal/namegen's candidate filter, and the
-// rename REST handler — so a name that passes the UI always passes the CLI too.
+// book shared by worker.CreateWithOptions, worker.Rename, internal/namegen's
+// candidate filter, and the REST handlers — so a name that passes the UI always
+// passes the CLI too.
 //
 // Rules (issue #638 §5):
 //   - not empty after trimming surrounding whitespace
