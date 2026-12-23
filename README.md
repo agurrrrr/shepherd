@@ -37,6 +37,8 @@ The shepherd screen also has its task history, the patrol log, a **cross-project
 
 ![Cross-project issue board](assets/webui-issue-board.png)
 
+![Needs attention](assets/webui-shepherd-attention.png)
+
 ### Project workspace
 
 Each project has a workspace with these tabs: **Live Output**, **Task History**, **Files**, **Git**, **Schedules**, **Skills**, **Issues**, **Wiki**, and **Settings**. Live Output opens with a tab for the default conversation and for each conversation with a running or pending task, or with a merge waiting for your decision; each tab has its own output, input box, Stop button, running sheep, and merge-state badge, and you can rename, close or reopen tabs. Every other conversation is in the searchable conversation list, which loads one page at a time; picking one there, opening a `?thread=<id>` link or **New conversation** adds its tab. Every task belongs to exactly one conversation — issue tasks run in the issue's conversation (an issue is one conversation), scheduled tasks in the schedule's conversation, and everything else in the project's default conversation. From Live Output you send tasks, add instructions to a running task, or stop it. The header sets the project's default provider and model ("follow global default" is an option), and shows the sheep running the project's current task. Tasks carry no fixed sheep: an idle sheep of the matching provider runs each one.
@@ -53,10 +55,14 @@ Each project has a workspace with these tabs: **Live Output**, **Task History**,
 
 A project runs one task at a time by default. Set its **parallelism** to 2 or more in the project **Settings** tab (Parallelism section, at most 8) or with `PATCH /api/projects/:name` (`{"parallelism": 2}`), and its conversations run at the same time:
 
+![Project settings](assets/webui-project-settings.png)
+
 - Every conversation works in its own git worktree beside the project folder (`<parent>/<project>.worktrees/...` on a `shepherd/` branch). A new worktree starts from a snapshot of the project folder's current state, so uncommitted changes are included, and it is synced with the folder before every run.
 - A successful run merges its changes back into the project folder automatically and the conversation shows **merged**. Your HEAD, branches, and index are untouched, and uncommitted changes in the folder survive the merge.
 - A merge conflict leaves the project folder untouched and the conversation shows **conflict** with the conflicting files. It appears in the needs-attention list; open its merge status card and choose **Let a sheep resolve**, **Merge now** (after you fixed the folder by hand), or **Discard changes**. A conflicted conversation does not run new tasks until the conflict is resolved.
 - A failed or stopped task is not merged: the conversation shows **merge pending** while its worktree holds the changes, until you merge or discard them.
+
+![Merge conflict card](assets/webui-merge-conflict-card.png)
 
 How many conversations actually run at once is the smallest of: the project's parallelism, the number of idle sheep that fit the tasks, the global `max_concurrent_tasks`, and the per-provider `concurrency_limits`.
 
@@ -107,6 +113,8 @@ Each project has a markdown wiki for architecture notes, gotchas, and runbooks. 
 - **Sheep pool**: the `/sheep` screen (also **Settings → Sheep**) creates sheep with a name (or an auto-assigned one), provider and model, and shows each sheep's status and current task. An LLM can suggest names. You can rename sheep, change their provider and model, and remove them at any time.
 - **Account**: change the login name and password in **Settings → Common**. Changing them signs out all other sessions.
 - **Language**: the Web UI starts in Korean. Switch it to English in **Settings → 공통 → Language** (공통 is the Common tab).
+
+![Sheep pool](assets/webui-sheep-pool.png)
 
 ## Providers
 
