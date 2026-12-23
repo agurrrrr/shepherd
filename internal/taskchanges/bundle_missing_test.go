@@ -174,6 +174,34 @@ func TestBuildBundleShowsRemainingFilesAndMissingChangedRepository(t *testing.T)
 	}
 }
 
+func TestBuildBundleExcludesMissingRepositoryFromFilesModifiedMismatch(t *testing.T) {
+	root, task := buildBundleFixture(t, map[string]string{"api": "api task\n", "docs": "docs task\n"}, true)
+	ctx := context.Background()
+	if _, err := db.Client().Task.UpdateOneID(task.ID).
+		SetFilesModified([]string{"api/f.txt", "docs/f.txt"}).
+		Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := db.Client().Task.Get(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cs := Build(ctx, updated, false)
+	if !cs.Available {
+		t.Fatalf("changes unavailable: %q (%s)", cs.Reason, cs.CheckpointError)
+	}
+	if len(cs.RepositoriesMissing) != 1 || cs.RepositoriesMissing[0] != "docs" {
+		t.Fatalf("missing = %v, want [docs]", cs.RepositoriesMissing)
+	}
+	if len(cs.FilesModifiedMismatch) != 0 {
+		t.Fatalf("mismatch = %v, want none for the missing repository's path", cs.FilesModifiedMismatch)
+	}
+}
+
 func TestBuildBundleTreatsUnknownSnapshotMetadataAsMissing(t *testing.T) {
 	root, task := buildBundleFixture(t, map[string]string{"api": "api task\n"}, false)
 	if err := os.RemoveAll(filepath.Join(root, "docs")); err != nil {

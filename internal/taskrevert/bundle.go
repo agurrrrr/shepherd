@@ -39,7 +39,7 @@ func bundleTargetRepos(ctx context.Context, root string, snaps []checkpoint.Repo
 		if probeErr != nil {
 			if checkpoint.RepositoryFolderGone(dir) {
 				if !requireAll {
-					if unchanged, ok := snap.StartEndUnchanged(); ok && unchanged {
+					if snap.StartTree != "" && snap.StartTree == snap.EndTree {
 						continue
 					}
 				}

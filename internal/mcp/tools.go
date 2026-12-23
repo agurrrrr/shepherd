@@ -434,6 +434,10 @@ func writeCheckpointChanges(sb *strings.Builder, t *ent.Task) {
 	}
 	sb.WriteString(fmt.Sprintf("  합계: %d files, +%d -%d\n",
 		len(cs.Files), cs.Additions, cs.Deletions))
+	if len(cs.RepositoriesMissing) > 0 {
+		sb.WriteString(fmt.Sprintf("  저장소를 찾을 수 없어 변경 사항을 보여 주지 못했습니다: %s\n",
+			strings.Join(cs.RepositoriesMissing, ", ")))
+	}
 
 	if len(cs.Commits) > 0 {
 		sb.WriteString("  작업 중 커밋:\n")

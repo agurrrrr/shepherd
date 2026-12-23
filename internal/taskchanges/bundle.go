@@ -186,7 +186,7 @@ func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *Ch
 		cs.Repositories = append(cs.Repositories, rc)
 	}
 
-	cs.FilesModifiedMismatch = mismatchedFilesBundle(ctx, t, cs.Files)
+	cs.FilesModifiedMismatch = mismatchedFilesBundle(ctx, t, cs.Files, cs.RepositoriesMissing)
 	cs.Available = true
 	cs.Reason = ""
 	return cs
@@ -234,7 +234,7 @@ func resolveBundleRepoDir(ctx context.Context, t *ent.Task, name string) (string
 	return "", err
 }
 
-func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File) []string {
+func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File, missingRepos []string) []string {
 	reported := t.FilesModified
 	if len(reported) == 0 {
 		return []string{}
@@ -309,7 +309,17 @@ func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File) []str
 	seen := map[string]bool{}
 	for _, raw := range reported {
 		normalized := normalize(raw)
-		if normalized == "" || matchesActual(normalized) || seen[normalized] {
+		if normalized == "" || seen[normalized] || matchesActual(normalized) {
+			continue
+		}
+		missingPath := false
+		for _, name := range missingRepos {
+			if normalized == name || strings.HasPrefix(normalized, name+"/") {
+				missingPath = true
+				break
+			}
+		}
+		if missingPath {
 			continue
 		}
 		seen[normalized] = true

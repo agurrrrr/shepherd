@@ -95,13 +95,13 @@ func readRepoFile(t *testing.T, repo string) string {
 }
 
 type bundleFixture struct {
-	root     string
-	api      string
-	docs     string
-	web      string
-	snaps    []checkpoint.RepositorySnapshot
-	client   *ent.Client
-	taskID   int
+	root   string
+	api    string
+	docs   string
+	web    string
+	snaps  []checkpoint.RepositorySnapshot
+	client *ent.Client
+	taskID int
 }
 
 func setupBundleFixture(t *testing.T, change map[string]string) *bundleFixture {
@@ -234,6 +234,80 @@ func TestBundleRevertRejectsMissingChangedRepositoryAllOrNothing(t *testing.T) {
 	}
 	if !f.task(t).RevertedAt.IsZero() {
 		t.Error("rejected revert saved reverted_at")
+	}
+}
+
+func TestBundleRevertSkipsMissingRepositoryWithSameTreeAndNewHead(t *testing.T) {
+	root := t.TempDir()
+	api := filepath.Join(root, "api")
+	docs := filepath.Join(root, "docs")
+	web := filepath.Join(root, "web")
+	repos := map[string]string{"api": api, "docs": docs, "web": web}
+	for _, dir := range repos {
+		newBundleRepo(t, dir, "base\n")
+	}
+	if err := os.WriteFile(filepath.Join(docs, "f.txt"), []byte("user change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	starts := map[string]*checkpoint.Snapshot{}
+	for name, dir := range repos {
+		starts[name] = takeSnapshot(t, dir, name+" start")
+	}
+	runTestGit(t, docs, "add", "f.txt")
+	runTestGit(t, docs, "commit", "-q", "-m", "commit user change")
+	writeRepoFile(t, api, "api task\n")
+
+	client := newTaskRevertTestDB(t)
+	ctx := context.Background()
+	proj := client.Project.Create().SetName("bundle").SetPath(root).SaveX(ctx)
+	snaps := make([]checkpoint.RepositorySnapshot, 0, len(repos))
+	for _, name := range []string{"api", "docs", "web"} {
+		dir := repos[name]
+		end := takeSnapshot(t, dir, name+" end")
+		snaps = append(snaps, checkpoint.RepositorySnapshot{
+			Name:      name,
+			Start:     starts[name].Commit,
+			End:       end.Commit,
+			StartTree: starts[name].Tree,
+			StartHead: starts[name].Head,
+			EndTree:   end.Tree,
+			EndHead:   end.Head,
+		})
+	}
+	task := client.Task.Create().
+		SetPrompt("bundle work").
+		SetStatus(entTask.StatusCompleted).
+		SetProject(proj).
+		SetCheckpointDir(root).
+		SetRepositorySnapshots(snaps).
+		SaveX(ctx)
+	docsSnap := snaps[1]
+	if docsSnap.StartTree != docsSnap.EndTree || docsSnap.StartHead == docsSnap.EndHead {
+		t.Fatalf("docs snap = %+v, want same tree and different HEAD", docsSnap)
+	}
+	if err := os.RemoveAll(docs); err != nil {
+		t.Fatal(err)
+	}
+
+	preview, err := Revert(ctx, task, true)
+	if err != nil {
+		t.Fatalf("dry-run revert: %v", err)
+	}
+	if !preview.Changed || len(preview.Files) != 1 || preview.Files[0].Path != "api/f.txt" {
+		t.Fatalf("preview = %+v, want api/f.txt changed", preview)
+	}
+	if _, err := Revert(ctx, task, false); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if got := readRepoFile(t, api); got != "base\n" {
+		t.Fatalf("api after revert = %q, want base", got)
+	}
+	gotTask := client.Task.GetX(ctx, task.ID)
+	if _, err := Undo(ctx, gotTask); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if got := readRepoFile(t, api); got != "api task\n" {
+		t.Fatalf("api after undo = %q, want api task", got)
 	}
 }
 

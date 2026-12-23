@@ -1470,6 +1470,10 @@ Examples:
 		if cs.Warning != "" {
 			fmt.Fprintf(os.Stderr, "⚠️  %s\n", cs.Warning)
 		}
+		if len(cs.RepositoriesMissing) > 0 {
+			fmt.Fprintf(os.Stderr, "⚠️  Repositories missing, changes not shown: %s\n",
+				strings.Join(cs.RepositoriesMissing, ", "))
+		}
 
 		if patch {
 			raw, _, err := cs.Patch(context.Background(), 0)
@@ -2024,6 +2028,10 @@ func printTaskDetail(taskID int) {
 	if changes.Available {
 		fmt.Printf("📸 Changes: %d files, +%d −%d (checkpoint)\n",
 			len(changes.Files), changes.Additions, changes.Deletions)
+		if len(changes.RepositoriesMissing) > 0 {
+			fmt.Printf("⚠️  Repositories missing, changes not shown: %s\n",
+				strings.Join(changes.RepositoriesMissing, ", "))
+		}
 	} else {
 		fmt.Printf("📸 Changes: %s\n", changes.Reason)
 	}
