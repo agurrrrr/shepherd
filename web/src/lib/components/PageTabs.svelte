@@ -52,7 +52,10 @@
 	}
 </script>
 
-<nav class="tabs" role="tablist" aria-label={ariaLabel} bind:this={tabsEl} onkeydown={onKeydown}>
+<!-- Roving tabindex lives on the tab buttons (APG tabs pattern), so the
+     tablist container is deliberately not a focus stop of its own. -->
+<!-- svelte-ignore a11y_interactive_supports_focus -->
+<div class="tabs" role="tablist" aria-label={ariaLabel} bind:this={tabsEl} onkeydown={onKeydown}>
 	<span class="tab-ink" style="--x: {tabInk.x}px; --w: {tabInk.w}px" class:ready={tabInk.ready} aria-hidden="true"></span>
 	{#each tabs as tab (tab.id)}
 		<button id="tab-{tab.id}" type="button" class="tab" class:active={value === tab.id}
@@ -71,7 +74,7 @@
 			{/if}
 		</button>
 	{/each}
-</nav>
+</div>
 
 <style>
 	.tabs {
