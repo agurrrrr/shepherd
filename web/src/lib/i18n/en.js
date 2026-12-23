@@ -901,6 +901,8 @@ export default {
 	'projectSettings.parallelismHint': 'How many conversations of this project may run at the same time.',
 	'projectSettings.parallelismValue': 'Conversations at once',
 	'projectSettings.parallelismUnsupported': 'Parallelism 2 or more is not available: {reason}',
+	'projectSettings.bundleRepositories': 'This project folder is a bundle of git repositories ({count}): {names}. With parallelism 2 or more, every conversation runs in its own folder that holds a worktree of each repository.',
+	'projectSettings.bundleOutsideFiles': 'Files outside the repositories (a top-level .env, docker-compose.yml, CLAUDE.md, …) are not brought into the conversation folder and are never merged — add the ones the work needs with Worktree setup steps.',
 	'projectSettings.parallelismSaved': 'Parallelism saved',
 	'projectSettings.parallelismBlockedHint': 'Lowering parallelism to 1 needs every conversation to merge its changes first:',
 	'projectSettings.parallelismOpenThread': 'Open conversation',

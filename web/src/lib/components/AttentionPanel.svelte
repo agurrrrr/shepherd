@@ -443,6 +443,7 @@
 		font-size: var(--fs-xs);
 		color: var(--text-secondary);
 		word-break: keep-all;
+		overflow-wrap: anywhere;
 	}
 
 	.item-actions {
