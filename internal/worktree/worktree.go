@@ -67,6 +67,20 @@
 //	res, err = m.SyncWithMarkers(ctx, worktree.SyncSpec{ProjectDir: projectDir, Key: "thread-12"})
 //	// on conflict writes git conflict markers into conflicting repositories and
 //	// brings clean project changes into the rest; resolve the markers and Merge.
+//
+//	ran, err := worktree.RunSetup(ctx, worktree.SetupOptions{
+//		ProjectDir: projectDir, WorkDir: wt.WorkDir, Steps: steps,
+//	})
+//	// copy/link paths are relative to projectDir and land at the same path in
+//	// wt.WorkDir (inside a repository worktree or outside every repository);
+//	// run steps execute in wt.WorkDir. In a repository bundle the setup state
+//	// lives in <bundle>/.shepherd-setup and is removed with the bundle.
+//
+//	outside, err := m.OutsideChanges(ctx, projectDir, "thread-12")
+//	// outside.Files lists project-folder paths outside every repository that
+//	// the conversation created or changed after a copy step; unchanged copies,
+//	// link paths and run outputs are left out. outside.Truncated reports that
+//	// the bounded scan stopped at its entry limit. These files are never merged.
 package worktree
 
 import (
@@ -502,8 +516,12 @@ func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string
 				return err
 			}
 		} else {
+			var excludes []string
+			if repoName != "" {
+				excludes = bundleExcludesForRepo(ctx, repoName, managed.Path)
+			}
 			if !opts.Force {
-				dirty, err := worktreeDirty(ctx, managed.Path, nil)
+				dirty, err := worktreeDirty(ctx, managed.Path, excludes)
 				if err != nil {
 					return err
 				}
@@ -512,7 +530,7 @@ func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string
 				}
 			}
 			args := []string{"worktree", "remove"}
-			if opts.Force {
+			if opts.Force || (repoName != "" && len(excludes) > 0) {
 				args = append(args, "--force")
 			}
 			args = append(args, managed.Path)

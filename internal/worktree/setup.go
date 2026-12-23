@@ -201,9 +201,10 @@ func pathInside(root, target string) bool {
 }
 
 type setupState struct {
-	Done  bool     `json:"done"`
-	Hash  string   `json:"hash,omitempty"`
-	Paths []string `json:"paths,omitempty"`
+	Done   bool                 `json:"done"`
+	Hash   string               `json:"hash,omitempty"`
+	Paths  []string             `json:"paths,omitempty"`
+	Bundle *setupBundleManifest `json:"bundle,omitempty"`
 }
 
 func setupStatePath(ctx context.Context, workDir string) (string, error) {
@@ -223,6 +224,10 @@ func loadSetupState(ctx context.Context, workDir string) (setupState, error) {
 	if err != nil {
 		return setupState{}, err
 	}
+	return loadSetupStateFile(file)
+}
+
+func loadSetupStateFile(file string) (setupState, error) {
 	b, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return setupState{}, nil
@@ -242,6 +247,10 @@ func saveSetupState(ctx context.Context, workDir string, st setupState) error {
 	if err != nil {
 		return err
 	}
+	return writeSetupStateFile(file, st)
+}
+
+func writeSetupStateFile(file string, st setupState) error {
 	st.Paths = normalizePathList(st.Paths)
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -258,7 +267,11 @@ func setupExcludes(ctx context.Context, workDir string) []string {
 	if err != nil {
 		return nil
 	}
-	paths := normalizePathList(st.Paths)
+	return filterSetupExcludes(ctx, workDir, st.Paths)
+}
+
+func filterSetupExcludes(ctx context.Context, workDir string, paths []string) []string {
+	paths = normalizePathList(paths)
 	if len(paths) == 0 {
 		return nil
 	}
@@ -361,6 +374,13 @@ func emitSetupLine(emit func(string), format string, args ...interface{}) {
 // baseline tree is skipped with a log line and left out of the excludes, so it
 // keeps merging like any other baseline file; a run change that touches a
 // baseline path fails the setup with that path in the reason.
+//
+// For a repository bundle WorkDir is the bundle folder: copy and link paths are
+// relative to ProjectDir and land at the same relative path in the bundle
+// (inside a repository worktree or outside every repository), and run steps
+// execute in the bundle folder. The state file lives in the bundle's
+// .shepherd-setup folder and is removed with the bundle; paths inside a
+// repository are excluded from that repository's snapshots and merges.
 func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	if opts.WorkDir == "" {
 		return false, errors.New("worktree setup: work directory is required")
@@ -370,6 +390,9 @@ func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	}
 	if err := ValidateSetupSteps(opts.Steps, opts.ProjectDir); err != nil {
 		return false, err
+	}
+	if layout, err := Classify(ctx, opts.ProjectDir); err == nil && layout.Kind == ProjectRepositoryBundle {
+		return runBundleSetup(ctx, opts, layout)
 	}
 	st, err := loadSetupState(ctx, opts.WorkDir)
 	if err != nil {
