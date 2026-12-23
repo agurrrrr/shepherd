@@ -64,8 +64,20 @@ shepherd-tasks.md
 !cmd/shepherd/icon.png
 *.deb
 
-# Internal docs, prompts, and infra config (not needed for open-source)
-docs/
+# Internal docs, prompts, and infra config (not needed for open-source).
+# docs/ is ignored as a whole, but tracked documents are re-included so edits
+# can be staged with a plain `git add` (shepherd#42). A new doc under docs/
+# stays ignored until its path is added below.
+docs/*
+!docs/embedded-context-management.md
+!docs/embedded-failure-6944-6945-analysis.md
+!docs/magi-consensus-design.md
+!docs/magi-eval/
+!docs/magi-hardening-plan.md
+!docs/magi-tasks/
+!docs/memory-accumulation-improvement-plan.md
+!docs/parallel-worktrees.md
+!docs/windows-support-verification.md
 k8s/
 prompts/
 

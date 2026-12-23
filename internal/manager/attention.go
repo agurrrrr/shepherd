@@ -414,7 +414,7 @@ func longRunningMessage(prompt, sheepName string) string {
 // ---- kind: circuit_open (severity 7) -------------------------------------
 // Sheep whose consecutive_failures reached queue.CircuitBreakerThreshold; the
 // dispatcher skips them, so their pending work silently stalls. The manager
-// sheep follows the same row rule (dispatchShepherd gates on it), and its
+// sheep follows the same row rule (the dispatcher gates on it), and its
 // name is included here too — one query over the whole flock.
 // Fingerprint: circuit_open:<sheep>:<failures> — a further failure changes
 // the count and re-surfaces an acked item.

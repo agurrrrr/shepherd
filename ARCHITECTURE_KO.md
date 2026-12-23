@@ -202,7 +202,12 @@ internal/
 │   └── project.go       # 추가, 삭제, 목록, 기본 프로바이더·모델
 │
 ├── queue/               # 작업 생명주기
-│   └── queue.go         # 생성, 처리, 완료, 실패, 목록
+│   ├── queue.go         # 생성, 처리, 완료, 실패, 목록
+│   ├── processor.go     # 디스패치 루프: 유휴 양 고르기, 동시성 제한, 체크포인트, rate limit 재시도
+│   ├── thread.go        # 작업이 들어갈 대화 정하기(기본/이슈/스케줄/세션)와 대화 변경 이벤트
+│   ├── worktree.go      # 대화별 병합 상태 기계(none/pending/merged/conflict), 실행 뒤 sync·merge
+│   ├── conflict.go      # 충돌 해결: 충돌 파일 목록, 우선순위 해결 작업, 해결 병합
+│   └── worktree_prune.go # 대화 worktree와 고아 shepherd 브랜치의 보존 기간 기반 정리
 │
 ├── scheduler/           # 예약 작업 실행
 │   └── scheduler.go     # Cron 파서, 인터벌 타이머, 자동 작업 생성
