@@ -36,8 +36,8 @@
 
 	// Provider/model overrides (#11): empty means follow the project default.
 	// The selects auto-save on change; model options come from the daemon's
-	// model list for the selected provider (the global default provider when
-	// the issue follows the project).
+	// model list for the selected provider (the project default provider when
+	// the issue follows it, then the global default).
 	const PROVIDER_OPTIONS = [
 		{ value: 'claude', label: 'Claude' },
 		{ value: 'opencode', label: 'OpenCode' },
@@ -52,9 +52,17 @@
 	let providerSel = $state('');
 	let modelSel = $state('');
 	let modelOptions = $state({});
+	let projectDefaultProvider = $state('');
 	let globalDefaultProvider = $state('claude');
 
-	let modelOptsProvider = $derived(providerSel || globalDefaultProvider || 'claude');
+	// Model list follows the effective provider: the issue's own choice, else
+	// the project default, else the global default (dispatch order: task →
+	// issue → project → global). "auto" folds into claude for display, like
+	// the projects screen and the processor do.
+	let modelOptsProvider = $derived.by(() => {
+		const p = providerSel || projectDefaultProvider || globalDefaultProvider || 'claude';
+		return p === 'auto' ? 'claude' : p;
+	});
 	let modelOptsForSel = $derived(modelOptions[modelOptsProvider] || []);
 
 	const typeIcons = {
@@ -96,6 +104,16 @@
 		if (projectName && currentId) load();
 	});
 
+	// The project default provider drives the model list when the issue has
+	// none. projectName can change while the modal stays mounted (Shepherd
+	// board opens issues from other projects), so this keys on the prop.
+	$effect(() => {
+		if (!projectName) return;
+		apiGet(`/api/projects/${encodeURIComponent(projectName)}`).then((res) => {
+			if (res?.success) projectDefaultProvider = res.data?.default_provider || '';
+		});
+	});
+
 	// Keep the override selects in step with the loaded issue.
 	$effect(() => {
 		if (issue) {
@@ -115,7 +133,7 @@
 
 	async function onProviderChange(e) {
 		const value = e.target.value;
-		const opts = modelOptions[value || globalDefaultProvider] || [];
+		const opts = modelOptions[value || projectDefaultProvider || globalDefaultProvider] || [];
 		// A model belonging to the old provider would not run on the new one,
 		// so clear it together with the provider change.
 		if (modelSel && !opts.some((o) => o.id === modelSel)) {
