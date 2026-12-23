@@ -309,16 +309,15 @@ func ProjectMergeInProgress(projectDir string) bool {
 // goes to conflict state and errWorktreeConflict is returned. When withMarkers
 // is set (a conflict-resolution task), the project state is merged into the
 // worktree with git conflict markers instead of failing on conflicts and the
-// baseline advances so the resolution's later merge is clean. When the project
-// folder is not a git repository anymore, it announces the fallback in the
-// task output and reports fallback=true with the project folder; the caller
-// must then run like parallelism 1 with no merge and no dirty check.
+// baseline advances so the resolution's later merge is clean. When worktrees
+// cannot be used for the project folder anymore (worktree.Supported), it
+// announces the fallback in the task output and reports fallback=true with the
+// project folder; the caller must then run like parallelism 1 with no merge
+// and no dirty check.
 func prepareWorktreeRun(ctx context.Context, project *ent.Project, threadID int, taskID, slot int, emit func(string), stop <-chan struct{}, withMarkers bool) (string, bool, error) {
 	if ok, reason := worktree.Supported(ctx, project.Path); !ok {
-		// The project was a git repository when parallelism was set but its
-		// folder changed: run in the project folder like parallelism 1.
 		if emit != nil {
-			emit(fmt.Sprintf("🌳 parallelism is set but the project folder is not a git repository (%s); running in the project folder\n", reason))
+			emit(fmt.Sprintf("🌳 parallelism is set but %s; running in the project folder\n", reason))
 		}
 		return project.Path, true, nil
 	}
@@ -444,7 +443,7 @@ func RerunThreadSetup(ctx context.Context, threadID int) ([]string, error) {
 		return nil, ErrThreadHasActiveTask
 	}
 	if ok, reason := worktree.Supported(ctx, p.Path); !ok {
-		return nil, fmt.Errorf("project folder is not a git repository: %s", reason)
+		return nil, fmt.Errorf("worktrees are not available: %s", reason)
 	}
 	key := threadWorktreeKey(threadID)
 	wt, err := projectWorktreeManager(p.Path).Find(ctx, p.Path, key)
