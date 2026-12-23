@@ -76,7 +76,9 @@ type ChangeSet struct {
 	CheckpointError       string              `json:"checkpoint_error,omitempty"`
 	Warning               string              `json:"warning,omitempty"`
 	Repositories          []RepositoryChanges `json:"repositories,omitempty"`
+	RepositoriesMissing   []string            `json:"repositories_missing,omitempty"`
 	repoDirs              map[string]string
+	bundle                bool
 }
 
 // Build resolves a task's checkpoint snapshots and diffs them. When live is

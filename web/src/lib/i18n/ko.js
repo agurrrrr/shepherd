@@ -683,6 +683,7 @@ export default {
 	'changes.reason.shepherdTask': '목자 작업은 체크포인트를 남기지 않습니다.',
 	'changes.reason.running': '작업이 실행 중입니다. "현재까지 변경 보기"를 눌러 지금까지의 변경을 확인하세요.',
 	'changes.reason.unknown': '변경 사항을 볼 수 없습니다.',
+	'changes.missingRepositories': '저장소를 찾을 수 없어 변경 사항을 보여 주지 못했습니다: {repositories}',
 
 	// Revert / undo (task detail)
 	'revert.previewFailed': '되돌리기 미리보기를 불러오지 못했습니다.',

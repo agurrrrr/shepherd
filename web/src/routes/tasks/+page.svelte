@@ -322,6 +322,11 @@
 								<span class="commit-badge">{$t('taskDetail.commitsBadge', { count: detailChanges.commits_during_task.length })}</span>
 							{/if}
 						</div>
+						{#if detailChanges.repositories_missing?.length}
+							<div class="changes-hint">
+								{$t('changes.missingRepositories', { repositories: detailChanges.repositories_missing.join(', ') })}
+							</div>
+						{/if}
 					{:else if detailChanges}
 						<div class="changes-hint">
 							{#if selectedTask.shepherd_kind}

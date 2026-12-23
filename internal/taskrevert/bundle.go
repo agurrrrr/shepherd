@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,28 +25,35 @@ type bundleRepoOp struct {
 	Target string
 }
 
-func bundleRepoDir(root, name string) (string, error) {
-	dir := filepath.Join(root, name)
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("repository %s: directory not found", name)
-	}
-	return dir, nil
+type bundleTargetRepo struct {
+	snap checkpoint.RepositorySnapshot
+	dir  string
 }
 
-func bundleTargetDirs(ctx context.Context, root string, snaps []checkpoint.RepositorySnapshot) ([]string, error) {
-	dirs := make([]string, len(snaps))
-	for i, snap := range snaps {
-		dir, err := bundleRepoDir(root, snap.Name)
-		if err != nil {
+func bundleTargetRepos(ctx context.Context, root string, snaps []checkpoint.RepositorySnapshot, requireAll bool) ([]bundleTargetRepo, error) {
+	repos := make([]bundleTargetRepo, 0, len(snaps))
+	missing := []string{}
+	for _, snap := range snaps {
+		dir := filepath.Join(root, snap.Name)
+		_, _, probeErr := checkpoint.Probe(ctx, dir)
+		if probeErr != nil {
+			if checkpoint.RepositoryFolderGone(dir) {
+				if !requireAll {
+					if snap.StartTree != "" && snap.StartTree == snap.EndTree {
+						continue
+					}
+				}
+				missing = append(missing, snap.Name)
+				continue
+			}
 			return nil, &Error{Status: 400, Message: fmt.Sprintf("repository %s: %s", snap.Name, i18n.T().Revert.NotGitRepo)}
 		}
-		if _, _, err := checkpoint.Probe(ctx, dir); err != nil {
-			return nil, &Error{Status: 400, Message: fmt.Sprintf("repository %s: %s", snap.Name, i18n.T().Revert.NotGitRepo)}
-		}
-		dirs[i] = dir
+		repos = append(repos, bundleTargetRepo{snap: snap, dir: dir})
 	}
-	return dirs, nil
+	if len(missing) > 0 {
+		return nil, &Error{Status: 400, Message: fmt.Sprintf("repository %s: %s", strings.Join(missing, ", "), i18n.T().Revert.NotGitRepo)}
+	}
+	return repos, nil
 }
 
 func activeCheckpointSnapshots(snaps []checkpoint.RepositorySnapshot) ([]checkpoint.RepositorySnapshot, bool) {
@@ -291,16 +297,19 @@ func revertBundle(ctx context.Context, t *ent.Task, dryRun bool) (*Result, error
 	if err != nil {
 		return nil, err
 	}
-	dirs, err := bundleTargetDirs(ctx, target.dir, active)
+	targets, err := bundleTargetRepos(ctx, target.dir, active, false)
 	if err != nil {
 		return nil, err
 	}
-	ops := make([]bundleRepoOp, len(active))
-	for i, snap := range active {
-		if !checkpoint.CommitExists(ctx, dirs[i], snap.Start) || !checkpoint.CommitExists(ctx, dirs[i], snap.End) {
+	dirs := make([]string, len(targets))
+	ops := make([]bundleRepoOp, len(targets))
+	for i, targetRepo := range targets {
+		snap, dir := targetRepo.snap, targetRepo.dir
+		if !checkpoint.CommitExists(ctx, dir, snap.Start) || !checkpoint.CommitExists(ctx, dir, snap.End) {
 			return nil, &Error{Status: 400, Message: i18n.T().Revert.SnapshotPruned}
 		}
-		ops[i] = bundleRepoOp{Name: snap.Name, Dir: dirs[i], Base: snap.End, Target: snap.Start}
+		dirs[i] = dir
+		ops[i] = bundleRepoOp{Name: snap.Name, Dir: dir, Base: snap.End, Target: snap.Start}
 	}
 	if err := ensureBundleRevertAllowed(ctx, t, target, dirs); err != nil {
 		return nil, err
@@ -381,26 +390,29 @@ func undoBundle(ctx context.Context, t *ent.Task) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	dirs, err := bundleTargetDirs(ctx, target.dir, active)
+	targets, err := bundleTargetRepos(ctx, target.dir, active, true)
 	if err != nil {
 		return nil, err
 	}
-	ops := []bundleRepoOp{}
-	for i, snap := range active {
-		if !checkpoint.CommitExists(ctx, dirs[i], snap.RevertPre) {
+	dirs := make([]string, len(targets))
+	ops := make([]bundleRepoOp, 0, len(targets))
+	for i, targetRepo := range targets {
+		snap, dir := targetRepo.snap, targetRepo.dir
+		if !checkpoint.CommitExists(ctx, dir, snap.RevertPre) {
 			return nil, &Error{Status: 400, Message: i18n.T().Revert.RevertSnapshotPruned}
 		}
 		reverted := snap.Reverted
 		if reverted == "" {
-			sha, ok := checkpoint.ResolveRef(ctx, dirs[i], checkpoint.TaskRef(t.ID, "reverted"))
+			sha, ok := checkpoint.ResolveRef(ctx, dir, checkpoint.TaskRef(t.ID, "reverted"))
 			if !ok {
 				return nil, &Error{Status: 409, Message: i18n.T().Revert.RevertedSnapshotMissing}
 			}
 			reverted = sha
-		} else if !checkpoint.CommitExists(ctx, dirs[i], reverted) {
+		} else if !checkpoint.CommitExists(ctx, dir, reverted) {
 			return nil, &Error{Status: 409, Message: i18n.T().Revert.RevertedSnapshotMissing}
 		}
-		ops = append(ops, bundleRepoOp{Name: snap.Name, Dir: dirs[i], Base: reverted, Target: snap.RevertPre})
+		dirs[i] = dir
+		ops = append(ops, bundleRepoOp{Name: snap.Name, Dir: dir, Base: reverted, Target: snap.RevertPre})
 	}
 	if err := ensureBundleRevertAllowed(ctx, t, target, dirs); err != nil {
 		return nil, err

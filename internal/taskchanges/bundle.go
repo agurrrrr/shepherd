@@ -2,6 +2,7 @@ package taskchanges
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 )
 
 func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *ChangeSet {
+	cs.bundle = true
 	dir := checkpointDir(ctx, t)
 	cs.Dir = dir
 	cs.CheckpointError = t.CheckpointError
@@ -62,24 +64,39 @@ func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *Ch
 		}
 	}
 
-	repoDirs := make(map[string]string, len(snaps))
+	type presentRepo struct {
+		snap checkpoint.RepositorySnapshot
+		dir  string
+	}
+	present := make([]presentRepo, 0, len(snaps))
+	missing := []string{}
 	for _, snap := range snaps {
 		repoDir, err := resolveBundleRepoDir(ctx, t, snap.Name)
 		if err != nil {
+			if errors.Is(err, errRepoDirectoryNotFound) {
+				if unchanged, ok := snap.StartEndUnchanged(); ok && unchanged {
+					continue
+				}
+				missing = append(missing, snap.Name)
+				continue
+			}
 			cs.Reason = reasonFromError(err)
 			cs.CheckpointError = appendError(cs.CheckpointError, err.Error())
 			return cs
 		}
-		repoDirs[snap.Name] = repoDir
 		if !checkpoint.CommitExists(ctx, repoDir, snap.Start) {
 			cs.Reason = ReasonPruned
 			return cs
 		}
+		present = append(present, presentRepo{snap: snap, dir: repoDir})
+	}
+	if len(missing) > 0 {
+		cs.RepositoriesMissing = missing
 	}
 
 	endMissing := false
-	for _, snap := range snaps {
-		if snap.End == "" {
+	for _, p := range present {
+		if p.snap.End == "" {
 			endMissing = true
 			break
 		}
@@ -93,36 +110,40 @@ func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *Ch
 			}
 			return cs
 		}
-		for i := range snaps {
-			if snaps[i].End != "" {
+		for i := range present {
+			if present[i].snap.End != "" {
 				continue
 			}
-			snap, err := checkpoint.Take(ctx, repoDirs[snaps[i].Name], "",
+			snap, err := checkpoint.Take(ctx, present[i].dir, "",
 				fmt.Sprintf("shepherd checkpoint task #%d live", t.ID))
 			if err != nil {
 				cs.Reason = reasonFromError(err)
 				cs.CheckpointError = appendError(cs.CheckpointError,
-					fmt.Sprintf("repository %s: %s", snaps[i].Name, err.Error()))
+					fmt.Sprintf("repository %s: %s", present[i].snap.Name, err.Error()))
 				return cs
 			}
-			snaps[i].End = snap.Commit
+			present[i].snap.End = snap.Commit
 		}
 		cs.Live = true
 		if t.Status != enttask.StatusRunning {
 			cs.Warning = i18n.T().Changes.LiveWarning
 		}
 	} else {
-		for _, snap := range snaps {
-			if !checkpoint.CommitExists(ctx, repoDirs[snap.Name], snap.End) {
+		for _, p := range present {
+			if !checkpoint.CommitExists(ctx, p.dir, p.snap.End) {
 				cs.Reason = ReasonPruned
 				return cs
 			}
 		}
 	}
 
+	repoDirs := make(map[string]string, len(present))
+	for _, p := range present {
+		repoDirs[p.snap.Name] = p.dir
+	}
 	cs.repoDirs = repoDirs
-	for _, snap := range snaps {
-		repoDir := repoDirs[snap.Name]
+	for _, p := range present {
+		snap, repoDir := p.snap, p.dir
 		changes, err := checkpoint.Changes(ctx, repoDir, snap.Start, snap.End)
 		if err != nil {
 			cs.Reason = reasonFromError(err)
@@ -166,11 +187,13 @@ func buildBundle(ctx context.Context, t *ent.Task, live bool, cs *ChangeSet) *Ch
 		cs.Repositories = append(cs.Repositories, rc)
 	}
 
-	cs.FilesModifiedMismatch = mismatchedFilesBundle(ctx, t, cs.Files)
+	cs.FilesModifiedMismatch = mismatchedFilesBundle(ctx, t, cs.Files, cs.RepositoriesMissing)
 	cs.Available = true
 	cs.Reason = ""
 	return cs
 }
+
+var errRepoDirectoryNotFound = errors.New("repository directory not found")
 
 func resolveBundleRepoDir(ctx context.Context, t *ent.Task, name string) (string, error) {
 	var bases []string
@@ -185,6 +208,7 @@ func resolveBundleRepoDir(ctx context.Context, t *ent.Task, name string) (string
 		bases = append(bases, proj.Path)
 	}
 	var lastErr error
+	sawPresent := false
 	for _, base := range bases {
 		dir := filepath.Join(base, name)
 		info, err := os.Stat(dir)
@@ -194,6 +218,9 @@ func resolveBundleRepoDir(ctx context.Context, t *ent.Task, name string) (string
 		}
 		if _, _, err := checkpoint.Probe(ctx, dir); err != nil {
 			lastErr = err
+			if !checkpoint.RepositoryFolderGone(dir) {
+				sawPresent = true
+			}
 			continue
 		}
 		return dir, nil
@@ -201,10 +228,14 @@ func resolveBundleRepoDir(ctx context.Context, t *ent.Task, name string) (string
 	if lastErr == nil {
 		lastErr = fmt.Errorf("directory not found")
 	}
-	return "", fmt.Errorf("repository %s: %w", name, lastErr)
+	err := fmt.Errorf("repository %s: %w", name, lastErr)
+	if !sawPresent {
+		return "", fmt.Errorf("%w: %w", errRepoDirectoryNotFound, err)
+	}
+	return "", err
 }
 
-func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File) []string {
+func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File, missingRepos []string) []string {
 	reported := t.FilesModified
 	if len(reported) == 0 {
 		return []string{}
@@ -279,7 +310,17 @@ func mismatchedFilesBundle(ctx context.Context, t *ent.Task, files []File) []str
 	seen := map[string]bool{}
 	for _, raw := range reported {
 		normalized := normalize(raw)
-		if normalized == "" || matchesActual(normalized) || seen[normalized] {
+		if normalized == "" || seen[normalized] || matchesActual(normalized) {
+			continue
+		}
+		missingPath := false
+		for _, name := range missingRepos {
+			if normalized == name || strings.HasPrefix(normalized, name+"/") {
+				missingPath = true
+				break
+			}
+		}
+		if missingPath {
 			continue
 		}
 		seen[normalized] = true
@@ -299,7 +340,7 @@ func (cs *ChangeSet) repository(name string) *RepositoryChanges {
 
 // FileDiff returns the unified diff of one prefixed path in the change set.
 func (cs *ChangeSet) FileDiff(ctx context.Context, filePath string) (string, error) {
-	if len(cs.Repositories) == 0 {
+	if !cs.bundle {
 		return checkpoint.FileDiff(ctx, cs.Dir, cs.Start, cs.End, filePath)
 	}
 	name, rest, ok := strings.Cut(filepath.ToSlash(filePath), "/")
@@ -324,7 +365,7 @@ func (cs *ChangeSet) FileDiff(ctx context.Context, filePath string) (string, err
 // the paths are prefixed with the repository folder so the patch applies at
 // the project folder.
 func (cs *ChangeSet) Patch(ctx context.Context, maxBytes int) (string, bool, error) {
-	if len(cs.Repositories) == 0 {
+	if !cs.bundle {
 		return checkpoint.Patch(ctx, cs.Dir, cs.Start, cs.End, maxBytes)
 	}
 	var b strings.Builder

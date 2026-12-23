@@ -497,6 +497,9 @@
 					{#if changes.warning}
 						<p class="changes-warning">{changes.warning}</p>
 					{/if}
+					{#if changes.repositories_missing?.length}
+						<p class="changes-warning">{$t('changes.missingRepositories', { repositories: changes.repositories_missing.join(', ') })}</p>
+					{/if}
 
 					{#if changes.available}
 						<p class="changes-notice">{$t('taskDetail.changesNotice')}</p>

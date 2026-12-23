@@ -92,11 +92,15 @@ func beginBundleCheckpoint(ctx context.Context, taskID int, dir string, layout w
 			break
 		}
 		entries[i].Start = snap.Commit
+		entries[i].StartTree = snap.Tree
+		entries[i].StartHead = snap.Head
 	}
 	if failure != "" {
 		cleanupRefs(ctx, dir, layout.Repositories, ref)
 		for i := range entries {
 			entries[i].Start = ""
+			entries[i].StartTree = ""
+			entries[i].StartHead = ""
 		}
 		emitCheckpointLine(emit, "📸 checkpoint skipped: "+failure)
 		return false, SetTaskBundleCheckpointStart(taskID, dir, entries, failure)
@@ -148,11 +152,15 @@ func finishBundleCheckpoint(ctx context.Context, taskID int, dir string, snaps [
 			break
 		}
 		entries[i].End = snap.Commit
+		entries[i].EndTree = snap.Tree
+		entries[i].EndHead = snap.Head
 	}
 	if failure != "" {
 		cleanupRefs(ctx, dir, names, ref)
 		for i := range entries {
 			entries[i].End = ""
+			entries[i].EndTree = ""
+			entries[i].EndHead = ""
 		}
 		emitCheckpointLine(emit, "📸 checkpoint skipped: "+failure)
 		return SetTaskBundleCheckpointEnd(taskID, entries, failure)
@@ -241,6 +249,7 @@ func recordTaskMergeBundle(ctx context.Context, projectDir string, taskID int, r
 		snaps = append(snaps, t.RepositorySnapshots...)
 	} else if !ent.IsNotFound(err) {
 		log.Printf("[queue] task #%d load repository snapshots: %v", taskID, err)
+		return
 	}
 	for _, repo := range repos {
 		if repo.Name == "" {

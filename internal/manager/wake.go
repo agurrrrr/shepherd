@@ -350,9 +350,15 @@ func buildReviewBlock(ctx context.Context, iss *ent.Issue, ev queue.IssueTaskEve
 	sb.WriteString(fmt.Sprintf("- %s: %s\n", label, summaryOrError))
 
 	if t != nil {
-		if cs := taskchanges.Build(ctx, t, false); cs.Available && len(cs.Files) > 0 {
-			sb.WriteString(fmt.Sprintf("- checkpoint changes: %d files, +%d -%d\n",
-				len(cs.Files), cs.Additions, cs.Deletions))
+		if cs := taskchanges.Build(ctx, t, false); cs.Available {
+			if len(cs.Files) > 0 {
+				sb.WriteString(fmt.Sprintf("- checkpoint changes: %d files, +%d -%d\n",
+					len(cs.Files), cs.Additions, cs.Deletions))
+			}
+			if len(cs.RepositoriesMissing) > 0 {
+				sb.WriteString(fmt.Sprintf("- checkpoint changes incomplete; missing repositories: %s\n",
+					strings.Join(cs.RepositoriesMissing, ", ")))
+			}
 		}
 	}
 
