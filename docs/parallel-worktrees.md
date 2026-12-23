@@ -700,7 +700,11 @@ Layout and behaviour:
   stored at `<bundle folder>/.shepherd-setup/state.json`: it sits outside every
   repository worktree (so it enters no snapshot or merge), is hidden and
   reserved from setup paths, is skipped by the outside-file scan and by
-  `Remove`'s leftover check, and is deleted with the bundle folder.
+  `Remove`'s leftover check, and is deleted with the bundle folder. Each
+  repository worktree also keeps its own completion record in its git admin
+  directory; setup reruns when any current repository has no matching
+  completed record, for example a repository recreated after its folder was
+  removed or a repository added by a later sync.
 - **Outside-repository files**: only repository worktrees are created
   automatically in a bundle; files and folders outside the repositories
   (`docker-compose.yml`, `.env`, `CLAUDE.md`) enter only through `copy`/`link`
@@ -709,9 +713,14 @@ Layout and behaviour:
   paths of files the conversation created outside the repositories plus files
   under a `copy` path whose content changed after setup; unchanged copies,
   `link` paths (they point at the project original) and `run` outputs are left
-  out. The scan is capped at `maxBundleOutsideScanEntries` (1000 entries) and
-  sets `Truncated` when it stops early so callers know the list may be
-  incomplete. `Dirty` and `HasUnmergedChanges` do not count outside files
+  out. Rerunning setup refreshes copy records only for files the copy step
+  actually wrote, so conversation edits and new files in a copy path stay in
+  the list when the step list changes, a source disappears, or an earlier
+  step fails. The scan is capped at `maxBundleOutsideScanEntries` (1000
+  entries) and sets `Truncated` when it stops early so callers know the list
+  may be incomplete; the same cap applies to a copy folder's recorded file
+  list, and files under such a capped copy with no recorded digest are left
+  out while `Truncated` is set. `Dirty` and `HasUnmergedChanges` do not count outside files
   because there is nothing to merge, so closing a conversation discards
   outside changes with the bundle (`Remove` with `Force`, or without it when
   there are no reported changes); callers warn with `OutsideChanges` before

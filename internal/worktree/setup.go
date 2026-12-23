@@ -379,7 +379,9 @@ func emitSetupLine(emit func(string), format string, args ...interface{}) {
 // relative to ProjectDir and land at the same relative path in the bundle
 // (inside a repository worktree or outside every repository), and run steps
 // execute in the bundle folder. The state file lives in the bundle's
-// .shepherd-setup folder and is removed with the bundle; paths inside a
+// .shepherd-setup folder and is removed with the bundle; each repository
+// worktree also keeps its own completion record in its git admin directory so
+// a recreated or newly added repository reruns the steps. Paths inside a
 // repository are excluded from that repository's snapshots and merges.
 func RunSetup(ctx context.Context, opts SetupOptions) (bool, error) {
 	if opts.WorkDir == "" {

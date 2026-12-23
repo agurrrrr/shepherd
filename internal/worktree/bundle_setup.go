@@ -32,8 +32,9 @@ type setupBundleManifest struct {
 }
 
 type setupCopyManifest struct {
-	Path  string            `json:"path"`
-	Files []setupFileDigest `json:"files,omitempty"`
+	Path      string            `json:"path"`
+	Files     []setupFileDigest `json:"files,omitempty"`
+	Truncated bool              `json:"truncated,omitempty"`
 }
 
 type setupFileDigest struct {
@@ -154,16 +155,31 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 	hash := setupStepsHash(steps)
 	if len(steps) == 0 {
 		if st.Done && st.Hash == hash {
-			return false, nil
+			ready, err := bundleReposPrepared(ctx, opts.WorkDir, layout.Repositories, hash)
+			if err != nil {
+				return false, err
+			}
+			if ready {
+				return false, nil
+			}
 		}
 		st.Done, st.Hash = true, hash
 		if err := saveBundleSetupState(opts.WorkDir, st); err != nil {
 			return false, err
 		}
+		if err := saveBundleRepoStates(ctx, opts.WorkDir, layout.Repositories, true, hash); err != nil {
+			return false, err
+		}
 		return false, nil
 	}
 	if !opts.Force && st.Done && st.Hash == hash {
-		return false, nil
+		ready, err := bundleReposPrepared(ctx, opts.WorkDir, layout.Repositories, hash)
+		if err != nil {
+			return false, err
+		}
+		if ready {
+			return false, nil
+		}
 	}
 
 	repos := layout.Repositories
@@ -190,6 +206,22 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 		known[p] = true
 	}
 
+	// Only copy and link paths cover their descendants. A folder recorded as
+	// a run output must not swallow new files a later run creates under it.
+	covering := make(map[string]bool)
+	if st.Bundle != nil {
+		for _, c := range st.Bundle.Copies {
+			if p, ok := cleanBundlePath(c.Path); ok && !isBundleSetupInternalPath(p) {
+				covering[p] = true
+			}
+		}
+		for _, raw := range st.Bundle.Links {
+			if p, ok := cleanBundlePath(raw); ok && !isBundleSetupInternalPath(p) {
+				covering[p] = true
+			}
+		}
+	}
+
 	resolved := make([]bundleStepResolution, len(steps))
 	for i, step := range steps {
 		if step.Kind != SetupCopy && step.Kind != SetupLink {
@@ -211,6 +243,7 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 		resolved[i] = r
 		if !r.conflict {
 			known[clean] = true
+			covering[clean] = true
 		}
 	}
 
@@ -247,6 +280,7 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 	}
 
 	var stepErr error
+	copied := make(map[string]bool)
 	for i, step := range steps {
 		n := len(steps)
 		prefix := fmt.Sprintf("🧰 worktree setup: [%d/%d] %s", i+1, n, step.Kind)
@@ -266,6 +300,9 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 				emitSetupLine(opts.Emit, "%s %s", prefix, r.clean)
 				if step.Kind == SetupCopy {
 					stepErr = copySetupPath(opts.ProjectDir, opts.WorkDir, r.clean)
+					if stepErr == nil {
+						copied[r.clean] = true
+					}
 				} else {
 					stepErr = linkSetupPath(opts.ProjectDir, opts.WorkDir, r.clean)
 				}
@@ -349,7 +386,7 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 				baseKnown[p] = true
 			}
 			for p, postEnt := range postOutside {
-				if coveredByKnownSetupPath(p, baseKnown) {
+				if baseKnown[p] || coveredByKnownSetupPath(p, covering) {
 					continue
 				}
 				if preEnt, existed := preOutside[p]; existed && preEnt == postEnt {
@@ -370,7 +407,7 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 		}
 	}
 
-	manifest, err := updateBundleManifest(opts.WorkDir, layout, steps, resolved, st, outsideRunOutputs)
+	manifest, err := updateBundleManifest(opts.ProjectDir, opts.WorkDir, layout, steps, resolved, st, copied, outsideRunOutputs)
 	if err != nil {
 		if stepErr == nil {
 			stepErr = err
@@ -384,6 +421,11 @@ func runBundleSetup(ctx context.Context, opts SetupOptions, layout ProjectLayout
 	st.Hash = hash
 	st.Done = stepErr == nil
 	if err := saveBundleSetupState(opts.WorkDir, st); err != nil {
+		if stepErr == nil {
+			return true, err
+		}
+	}
+	if err := saveBundleRepoStates(ctx, opts.WorkDir, repos, st.Done, hash); err != nil {
 		if stepErr == nil {
 			return true, err
 		}
@@ -404,7 +446,30 @@ func coveredByKnownSetupPath(rel string, known map[string]bool) bool {
 	return false
 }
 
-func updateBundleManifest(workDir string, layout ProjectLayout, steps []SetupStep, resolved []bundleStepResolution, st setupState, outsideRunOutputs map[string]bool) (*setupBundleManifest, error) {
+func bundleReposPrepared(ctx context.Context, workDir string, repos []string, hash string) (bool, error) {
+	for _, name := range repos {
+		st, err := loadSetupState(ctx, filepath.Join(workDir, name))
+		if err != nil {
+			return false, fmt.Errorf("repository %s: %w", name, err)
+		}
+		if !st.Done || st.Hash != hash {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func saveBundleRepoStates(ctx context.Context, workDir string, repos []string, done bool, hash string) error {
+	for _, name := range repos {
+		st := setupState{Done: done, Hash: hash}
+		if err := saveSetupState(ctx, filepath.Join(workDir, name), st); err != nil {
+			return fmt.Errorf("repository %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func updateBundleManifest(projectDir, workDir string, layout ProjectLayout, steps []SetupStep, resolved []bundleStepResolution, st setupState, copied map[string]bool, outsideRunOutputs map[string]bool) (*setupBundleManifest, error) {
 	currentKind := make(map[string]SetupKind)
 	for i, step := range steps {
 		if step.Kind != SetupCopy && step.Kind != SetupLink {
@@ -416,7 +481,7 @@ func updateBundleManifest(workDir string, layout ProjectLayout, steps []SetupSte
 		currentKind[resolved[i].clean] = step.Kind
 	}
 
-	copyPaths := make(map[string]bool)
+	prevCopies := make(map[string]setupCopyManifest)
 	if st.Bundle != nil {
 		for _, c := range st.Bundle.Copies {
 			p, ok := cleanBundlePath(c.Path)
@@ -426,11 +491,16 @@ func updateBundleManifest(workDir string, layout ProjectLayout, steps []SetupSte
 			if _, _, inside, _ := splitBundleRepoPath(p, layout.Repositories); inside {
 				continue
 			}
-			if kind, ok := currentKind[p]; ok && kind != SetupCopy {
-				continue
-			}
-			copyPaths[p] = true
+			prevCopies[p] = c
 		}
+	}
+
+	copyPaths := make(map[string]bool)
+	for p := range prevCopies {
+		if kind, ok := currentKind[p]; ok && kind != SetupCopy {
+			continue
+		}
+		copyPaths[p] = true
 	}
 	for p, kind := range currentKind {
 		if kind != SetupCopy {
@@ -510,14 +580,26 @@ func updateBundleManifest(workDir string, layout ProjectLayout, steps []SetupSte
 
 	copies := make([]setupCopyManifest, 0, len(copyPaths))
 	for p := range copyPaths {
-		files, existed, err := copyManifestFiles(workDir, p, maxBundleOutsideScanEntries)
-		if err != nil {
-			return nil, err
-		}
-		if !existed {
+		prev, hasPrev := prevCopies[p]
+		if copied[p] {
+			files, truncated, err := buildCopyManifest(projectDir, workDir, p, prev, maxBundleOutsideScanEntries)
+			if err != nil {
+				return nil, err
+			}
+			copies = append(copies, setupCopyManifest{Path: p, Files: files, Truncated: truncated})
 			continue
 		}
-		copies = append(copies, setupCopyManifest{Path: p, Files: files})
+		if !hasPrev {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p))); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		prev.Path = p
+		copies = append(copies, prev)
 	}
 	sort.Slice(copies, func(i, j int) bool { return copies[i].Path < copies[j].Path })
 	return &setupBundleManifest{
@@ -527,67 +609,113 @@ func updateBundleManifest(workDir string, layout ProjectLayout, steps []SetupSte
 	}, nil
 }
 
-func copyManifestFiles(bundleRoot, rel string, limit int) ([]setupFileDigest, bool, error) {
-	full := filepath.Join(bundleRoot, filepath.FromSlash(rel))
-	info, err := os.Lstat(full)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
+func buildCopyManifest(projectDir, workDir, rel string, prev setupCopyManifest, limit int) ([]setupFileDigest, bool, error) {
+	hashes := make(map[string]string, len(prev.Files))
+	for _, f := range prev.Files {
+		if fp, ok := cleanBundlePath(f.Path); ok {
+			hashes[fp] = f.Digest
+		}
 	}
+	srcFiles, truncated, err := listCopySourceFiles(projectDir, rel, limit)
 	if err != nil {
 		return nil, false, err
 	}
-	files := make([]setupFileDigest, 0)
-	if !info.IsDir() {
-		digest, err := outsideEntryDigest(full, info)
+	for _, relPath := range srcFiles {
+		digest, ok, err := bundleFileDigest(workDir, relPath)
 		if err != nil {
-			return nil, true, err
+			return nil, false, err
 		}
-		return []setupFileDigest{{Path: rel, Digest: digest}}, true, nil
+		if !ok {
+			continue
+		}
+		hashes[relPath] = digest
 	}
-	remaining := limit
-	var walk func(relDir string) error
-	walk = func(relDir string) error {
-		dir := filepath.Join(bundleRoot, filepath.FromSlash(relDir))
-		dirEntries, err := os.ReadDir(dir)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		for _, de := range dirEntries {
-			if remaining <= 0 {
-				return nil
-			}
-			remaining--
-			childRel := relDir + "/" + de.Name()
-			childFull := filepath.Join(bundleRoot, filepath.FromSlash(childRel))
-			ci, err := os.Lstat(childFull)
-			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					continue
-				}
-				return err
-			}
-			if ci.IsDir() {
-				if err := walk(childRel); err != nil {
-					return err
-				}
-				continue
-			}
-			digest, err := outsideEntryDigest(childFull, ci)
-			if err != nil {
-				return err
-			}
-			files = append(files, setupFileDigest{Path: childRel, Digest: digest})
-		}
-		return nil
-	}
-	if err := walk(rel); err != nil {
-		return nil, true, err
+	files := make([]setupFileDigest, 0, len(hashes))
+	for fp, digest := range hashes {
+		files = append(files, setupFileDigest{Path: fp, Digest: digest})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	return files, true, nil
+	return files, truncated, nil
+}
+
+func listCopySourceFiles(projectDir, rel string, limit int) ([]string, bool, error) {
+	rootReal, err := filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve project folder: %w", err)
+	}
+	files := make([]string, 0)
+	truncated := false
+	remaining := limit
+	var walk func(src, relPath string, depth int) error
+	walk = func(src, relPath string, depth int) error {
+		if depth > 32 {
+			return errors.New("copy setup source is nested too deeply (symbolic link loop?)")
+		}
+		info, err := os.Lstat(src)
+		if err != nil {
+			return fmt.Errorf("read setup source: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			resolved, err := filepath.EvalSymlinks(src)
+			if err != nil {
+				return fmt.Errorf("resolve setup source symlink: %w", err)
+			}
+			if !pathInside(rootReal, resolved) {
+				return errors.New("setup source symlink escapes the project folder")
+			}
+			return walk(resolved, relPath, depth+1)
+		}
+		if info.IsDir() {
+			entries, err := os.ReadDir(src)
+			if err != nil {
+				return fmt.Errorf("list setup source folder: %w", err)
+			}
+			for _, entry := range entries {
+				if truncated {
+					return nil
+				}
+				if remaining <= 0 {
+					truncated = true
+					return nil
+				}
+				remaining--
+				childRel := relPath + "/" + entry.Name()
+				if err := walk(filepath.Join(src, entry.Name()), childRel, depth+1); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("setup source %s is not a regular file or folder", relPath)
+		}
+		files = append(files, relPath)
+		return nil
+	}
+	if err := walk(filepath.Join(projectDir, filepath.FromSlash(rel)), rel, 0); err != nil {
+		return nil, false, err
+	}
+	sort.Strings(files)
+	return files, truncated, nil
+}
+
+func bundleFileDigest(workDir, rel string) (string, bool, error) {
+	full := filepath.Join(workDir, filepath.FromSlash(rel))
+	info, err := os.Lstat(full)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if info.IsDir() {
+		return "", false, nil
+	}
+	digest, err := outsideEntryDigest(full, info)
+	if err != nil {
+		return "", false, err
+	}
+	return digest, true, nil
 }
 
 func outsideEntryDigest(full string, info os.FileInfo) (string, error) {
@@ -708,8 +836,9 @@ func bundleOutsideReportWithState(layout ProjectLayout, bundleRoot string, st se
 		}
 	}
 	type copyLookup struct {
-		path   string
-		hashes map[string]string
+		path      string
+		hashes    map[string]string
+		truncated bool
 	}
 	copies := make([]copyLookup, 0, len(manifest.Copies))
 	for _, c := range manifest.Copies {
@@ -724,7 +853,7 @@ func bundleOutsideReportWithState(layout ProjectLayout, bundleRoot string, st se
 				hashes[fp] = f.Digest
 			}
 		}
-		copies = append(copies, copyLookup{path: cp, hashes: hashes})
+		copies = append(copies, copyLookup{path: cp, hashes: hashes, truncated: c.Truncated})
 	}
 	sort.Slice(copies, func(i, j int) bool { return len(copies[i].path) > len(copies[j].path) })
 	paths := make([]string, 0, len(entries))
@@ -745,10 +874,15 @@ func bundleOutsideReportWithState(layout ProjectLayout, bundleRoot string, st se
 				continue
 			}
 			matchedCopy = true
-			if want, ok := cp.hashes[p]; ok && want == ent.digest {
-				break
+			if want, ok := cp.hashes[p]; ok {
+				if want != ent.digest {
+					report.Files = append(report.Files, p)
+				}
+			} else if cp.truncated {
+				report.Truncated = true
+			} else {
+				report.Files = append(report.Files, p)
 			}
-			report.Files = append(report.Files, p)
 			break
 		}
 		if matchedCopy {
