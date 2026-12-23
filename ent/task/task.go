@@ -67,6 +67,8 @@ const (
 	FieldMergePre = "merge_pre"
 	// FieldMergePost holds the string denoting the merge_post field in the database.
 	FieldMergePost = "merge_post"
+	// FieldRepositorySnapshots holds the string denoting the repository_snapshots field in the database.
+	FieldRepositorySnapshots = "repository_snapshots"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
 	// EdgeSheep holds the string denoting the sheep edge name in mutations.
@@ -138,6 +140,7 @@ var Columns = []string{
 	FieldMergedAt,
 	FieldMergePre,
 	FieldMergePost,
+	FieldRepositorySnapshots,
 	FieldCreatedAt,
 }
 

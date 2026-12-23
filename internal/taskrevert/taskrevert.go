@@ -62,6 +62,9 @@ func Revert(ctx context.Context, t *ent.Task, dryRun bool) (*Result, error) {
 	if !t.RevertedAt.IsZero() {
 		return nil, &Error{Status: 409, Message: i18n.T().Revert.AlreadyReverted}
 	}
+	if len(t.RepositorySnapshots) > 0 {
+		return revertBundle(ctx, t, dryRun)
+	}
 	if t.CheckpointDir == "" || t.CheckpointStart == "" || t.CheckpointEnd == "" {
 		return nil, &Error{Status: 400, Message: i18n.T().Revert.NoCheckpoint}
 	}
@@ -134,6 +137,9 @@ func Undo(ctx context.Context, t *ent.Task) (*Result, error) {
 	}
 	if t.RevertedAt.IsZero() {
 		return nil, &Error{Status: 400, Message: i18n.T().Revert.NotReverted}
+	}
+	if len(t.RepositorySnapshots) > 0 {
+		return undoBundle(ctx, t)
 	}
 	if t.RevertPre == "" || t.CheckpointDir == "" {
 		return nil, &Error{Status: 400, Message: i18n.T().Revert.MissingRevertSnapshot}

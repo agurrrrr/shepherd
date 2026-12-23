@@ -18,6 +18,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/ent/thread"
+	"github.com/agurrrrr/shepherd/internal/checkpoint"
 )
 
 // TaskUpdate is the builder for updating Task entities.
@@ -579,6 +580,24 @@ func (_u *TaskUpdate) ClearMergePost() *TaskUpdate {
 	return _u
 }
 
+// SetRepositorySnapshots sets the "repository_snapshots" field.
+func (_u *TaskUpdate) SetRepositorySnapshots(v []checkpoint.RepositorySnapshot) *TaskUpdate {
+	_u.mutation.SetRepositorySnapshots(v)
+	return _u
+}
+
+// AppendRepositorySnapshots appends value to the "repository_snapshots" field.
+func (_u *TaskUpdate) AppendRepositorySnapshots(v []checkpoint.RepositorySnapshot) *TaskUpdate {
+	_u.mutation.AppendRepositorySnapshots(v)
+	return _u
+}
+
+// ClearRepositorySnapshots clears the value of the "repository_snapshots" field.
+func (_u *TaskUpdate) ClearRepositorySnapshots() *TaskUpdate {
+	_u.mutation.ClearRepositorySnapshots()
+	return _u
+}
+
 // SetSheepID sets the "sheep" edge to the Sheep entity by ID.
 func (_u *TaskUpdate) SetSheepID(id int) *TaskUpdate {
 	_u.mutation.SetSheepID(id)
@@ -915,6 +934,17 @@ func (_u *TaskUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.MergePostCleared() {
 		_spec.ClearField(task.FieldMergePost, field.TypeString)
+	}
+	if value, ok := _u.mutation.RepositorySnapshots(); ok {
+		_spec.SetField(task.FieldRepositorySnapshots, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRepositorySnapshots(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, task.FieldRepositorySnapshots, value)
+		})
+	}
+	if _u.mutation.RepositorySnapshotsCleared() {
+		_spec.ClearField(task.FieldRepositorySnapshots, field.TypeJSON)
 	}
 	if _u.mutation.SheepCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1598,6 +1628,24 @@ func (_u *TaskUpdateOne) ClearMergePost() *TaskUpdateOne {
 	return _u
 }
 
+// SetRepositorySnapshots sets the "repository_snapshots" field.
+func (_u *TaskUpdateOne) SetRepositorySnapshots(v []checkpoint.RepositorySnapshot) *TaskUpdateOne {
+	_u.mutation.SetRepositorySnapshots(v)
+	return _u
+}
+
+// AppendRepositorySnapshots appends value to the "repository_snapshots" field.
+func (_u *TaskUpdateOne) AppendRepositorySnapshots(v []checkpoint.RepositorySnapshot) *TaskUpdateOne {
+	_u.mutation.AppendRepositorySnapshots(v)
+	return _u
+}
+
+// ClearRepositorySnapshots clears the value of the "repository_snapshots" field.
+func (_u *TaskUpdateOne) ClearRepositorySnapshots() *TaskUpdateOne {
+	_u.mutation.ClearRepositorySnapshots()
+	return _u
+}
+
 // SetSheepID sets the "sheep" edge to the Sheep entity by ID.
 func (_u *TaskUpdateOne) SetSheepID(id int) *TaskUpdateOne {
 	_u.mutation.SetSheepID(id)
@@ -1964,6 +2012,17 @@ func (_u *TaskUpdateOne) sqlSave(ctx context.Context) (_node *Task, err error) {
 	}
 	if _u.mutation.MergePostCleared() {
 		_spec.ClearField(task.FieldMergePost, field.TypeString)
+	}
+	if value, ok := _u.mutation.RepositorySnapshots(); ok {
+		_spec.SetField(task.FieldRepositorySnapshots, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRepositorySnapshots(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, task.FieldRepositorySnapshots, value)
+		})
+	}
+	if _u.mutation.RepositorySnapshotsCleared() {
+		_spec.ClearField(task.FieldRepositorySnapshots, field.TypeJSON)
 	}
 	if _u.mutation.SheepCleared() {
 		edge := &sqlgraph.EdgeSpec{

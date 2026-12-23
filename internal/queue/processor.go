@@ -1242,6 +1242,11 @@ func beginCheckpoint(ctx context.Context, taskID int, dir string, emit func(stri
 	cpCtx, cancel := context.WithTimeout(ctx, checkpointTimeout)
 	defer cancel()
 
+	layout, _ := worktree.Classify(cpCtx, dir)
+	if layout.Kind == worktree.ProjectRepositoryBundle {
+		return beginBundleCheckpoint(cpCtx, taskID, dir, layout, emit)
+	}
+
 	// Fresh databases can reuse task IDs, so remove old start/end refs before
 	// creating new ones. Skip the cleanup when dir is not a repository; Take
 	// below reports that case as a normal skip.
@@ -1277,6 +1282,10 @@ func finishCheckpoint(ctx context.Context, taskID int, dir string, started bool,
 
 	cpCtx, cancel := context.WithTimeout(ctx, checkpointTimeout)
 	defer cancel()
+
+	if t, err := db.Client().Task.Get(ctx, taskID); err == nil && len(t.RepositorySnapshots) > 0 {
+		return finishBundleCheckpoint(cpCtx, taskID, dir, t.RepositorySnapshots, emit)
+	}
 
 	snap, err := checkpoint.Take(cpCtx, dir,
 		checkpoint.TaskRef(taskID, "end"),

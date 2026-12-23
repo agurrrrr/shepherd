@@ -1680,6 +1680,16 @@ func MergePostContainsFold(v string) predicate.Task {
 	return predicate.Task(sql.FieldContainsFold(FieldMergePost, v))
 }
 
+// RepositorySnapshotsIsNil applies the IsNil predicate on the "repository_snapshots" field.
+func RepositorySnapshotsIsNil() predicate.Task {
+	return predicate.Task(sql.FieldIsNull(FieldRepositorySnapshots))
+}
+
+// RepositorySnapshotsNotNil applies the NotNil predicate on the "repository_snapshots" field.
+func RepositorySnapshotsNotNil() predicate.Task {
+	return predicate.Task(sql.FieldNotNull(FieldRepositorySnapshots))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Task {
 	return predicate.Task(sql.FieldEQ(FieldCreatedAt, v))

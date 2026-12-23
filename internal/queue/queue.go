@@ -976,6 +976,54 @@ func SetTaskCheckpointEnd(id int, sha, errMsg string) error {
 	return nil
 }
 
+// SetTaskBundleCheckpointStart records the start snapshots of a repository
+// bundle task. dir is the bundle folder the snapshots were taken in, snaps
+// keeps one entry per repository with the start commit (empty on skip/failure),
+// and errMsg explains a skip/failure.
+func SetTaskBundleCheckpointStart(id int, dir string, snaps []checkpoint.RepositorySnapshot, errMsg string) error {
+	ctx := context.Background()
+	client := db.Client()
+
+	count, err := client.Task.Update().
+		Where(task.ID(id)).
+		SetCheckpointDir(dir).
+		SetCheckpointError(errMsg).
+		SetRepositorySnapshots(snaps).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to save task bundle checkpoint start: %w", err)
+	}
+	if count == 0 {
+		return fmt.Errorf("task #%d not found", id)
+	}
+	return nil
+}
+
+// SetTaskBundleCheckpointEnd records the end snapshots of a repository bundle
+// task. A non-empty errMsg is appended to any existing checkpoint error.
+func SetTaskBundleCheckpointEnd(id int, snaps []checkpoint.RepositorySnapshot, errMsg string) error {
+	ctx := context.Background()
+	client := db.Client()
+
+	t, err := client.Task.Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("failed to load task for bundle checkpoint end: %w", err)
+	}
+	update := client.Task.Update().Where(task.ID(id)).
+		SetRepositorySnapshots(snaps)
+	if errMsg != "" {
+		update = update.SetCheckpointError(appendCheckpointError(t.CheckpointError, errMsg))
+	}
+	count, err := update.Save(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to save task bundle checkpoint end: %w", err)
+	}
+	if count == 0 {
+		return fmt.Errorf("task #%d not found", id)
+	}
+	return nil
+}
+
 // appendCheckpointError joins checkpoint messages without dropping earlier ones.
 func appendCheckpointError(existing, message string) string {
 	if existing == "" {
@@ -1280,7 +1328,7 @@ func RecoverStuckTasks() (int, error) {
 		// A start snapshot without an end snapshot means the daemon died before
 		// finishCheckpoint could run. Record why so the diff UI does not show a
 		// silently incomplete checkpoint.
-		if t.CheckpointStart != "" && t.CheckpointEnd == "" {
+		if (t.CheckpointStart != "" && t.CheckpointEnd == "") || incompleteBundleCheckpoint(t.RepositorySnapshots) {
 			update = update.SetCheckpointError(
 				appendCheckpointError(t.CheckpointError, "no end snapshot (daemon restarted)"))
 		}
@@ -1388,9 +1436,9 @@ func DeleteTask(id int) error {
 	// task's folder may already be gone; the project folder still sees the same
 	// refs in the shared git directory. A failure here must not block deletion;
 	// the retention pruner will retry later.
-	if dir := taskRefDir(ctx, t); dir != "" {
+	for _, dir := range taskRefDirs(ctx, t) {
 		if err := checkpoint.DeleteTaskRefs(ctx, dir, id); err != nil {
-			log.Printf("[queue] task #%d delete checkpoint refs: %v", id, err)
+			log.Printf("[queue] task #%d delete checkpoint refs in %s: %v", id, dir, err)
 		}
 	}
 

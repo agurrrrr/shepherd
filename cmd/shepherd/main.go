@@ -23,7 +23,6 @@ import (
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/internal/apiclient"
 	"github.com/agurrrrr/shepherd/internal/browser"
-	"github.com/agurrrrr/shepherd/internal/checkpoint"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -1473,7 +1472,7 @@ Examples:
 		}
 
 		if patch {
-			raw, _, err := checkpoint.Patch(context.Background(), cs.Dir, cs.Start, cs.End, 0)
+			raw, _, err := cs.Patch(context.Background(), 0)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Failed to build patch: %v\n", err)
 				os.Exit(1)
@@ -1494,7 +1493,7 @@ Examples:
 				fmt.Fprintf(os.Stderr, "File not in task changes: %s\n", file)
 				os.Exit(1)
 			}
-			raw, err := checkpoint.FileDiff(context.Background(), cs.Dir, cs.Start, cs.End, file)
+			raw, err := cs.FileDiff(context.Background(), file)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Failed to read diff: %v\n", err)
 				os.Exit(1)
