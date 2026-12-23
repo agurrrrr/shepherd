@@ -4,6 +4,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import MarkdownBody from '$lib/components/MarkdownBody.svelte';
 	import { t, translate, enumLabel } from '$lib/i18n/index.js';
+	import { formatDateTime } from '$lib/shepherdFormat.js';
 
 	// Issue detail modal shared by the project Issues tab and the Shepherd
 	// board (#599). The project screen (IssueTab) used to own this markup; it
@@ -319,12 +320,12 @@
 						</span>
 					{/if}
 					{#if issue.started_at}
-						<span class="detail-meta">{$t('issue.startedAt', { time: issue.started_at })}</span>
+						<span class="detail-meta">{$t('issue.startedAt', { time: formatDateTime(issue.started_at) })}</span>
 					{/if}
 					{#if issue.completed_at}
-						<span class="detail-meta">{$t('issue.completedAt', { time: issue.completed_at })}</span>
+						<span class="detail-meta">{$t('issue.completedAt', { time: formatDateTime(issue.completed_at) })}</span>
 					{/if}
-					<span class="detail-meta">{$t('issue.createdAt', { time: issue.created_at })}</span>
+					<span class="detail-meta">{$t('issue.createdAt', { time: formatDateTime(issue.created_at) })}</span>
 				</div>
 
 				<!-- Provider/model overrides (#11): empty = follow the project default -->
@@ -455,7 +456,7 @@
 							{#if task.summary}
 								<span class="task-summary">{task.summary}</span>
 							{/if}
-							<span class="task-date">{task.created_at}</span>
+							<span class="task-date">{formatDateTime(task.created_at)}</span>
 						</div>
 						{/each}
 					</div>
