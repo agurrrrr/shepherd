@@ -311,33 +311,16 @@ func CreateChatThread(ctx context.Context, client *ent.Client, projectID int, ti
 }
 
 // ErrThreadNotClosable is returned by CloseThread for a default or shepherd
-// thread, an issue thread whose issue still exists, or a thread with a
-// pending or running task.
+// thread, or a thread with a pending or running task.
 var ErrThreadNotClosable = errors.New("thread cannot be closed")
 
 // CloseThread closes a thread. Default and shepherd threads stay open: every
-// task without a thread and every shepherd command must have one. An issue
-// thread stays open while its issue exists; once the issue is deleted the
-// remaining thread can be closed and deleted like a chat thread. A thread
-// with a pending or running task stays open too.
+// task without a thread and every shepherd command must have one. A thread
+// with a pending or running task stays open too. An issue thread closes when
+// the user closes its tab; a new task of the issue reopens it (#45).
 func CloseThread(ctx context.Context, client *ent.Client, th *ent.Thread) error {
-	return closeThread(ctx, client, th, false)
-}
-
-func closeThread(ctx context.Context, client *ent.Client, th *ent.Thread, closingDoneIssue bool) error {
 	if th.Kind == thread.KindDefault || th.Kind == thread.KindShepherd {
 		return fmt.Errorf("%w: a %s thread stays open", ErrThreadNotClosable, th.Kind)
-	}
-	if th.Kind == thread.KindIssue && !closingDoneIssue {
-		alive, err := client.Thread.Query().
-			Where(thread.ID(th.ID), thread.HasIssue()).
-			Exist(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to check the issue of thread #%d: %w", th.ID, err)
-		}
-		if alive {
-			return fmt.Errorf("%w: an issue thread stays open", ErrThreadNotClosable)
-		}
 	}
 	n, err := client.Thread.Update().
 		Where(
@@ -359,7 +342,7 @@ func closeThread(ctx context.Context, client *ent.Client, th *ent.Thread, closin
 // CloseIssueThread closes an issue's thread when the issue reaches done
 // (#45), so finished work does not pile up as open tabs. Best effort: an
 // issue without a thread has nothing to close, and a thread with a pending
-// or running task stays open.
+// or running task stays open (CloseThread's rule).
 func CloseIssueThread(ctx context.Context, client *ent.Client, issueID int) error {
 	th, err := client.Thread.Query().
 		Where(thread.HasIssueWith(entIssue.ID(issueID))).
@@ -370,7 +353,7 @@ func CloseIssueThread(ctx context.Context, client *ent.Client, issueID int) erro
 	if err != nil {
 		return fmt.Errorf("failed to find the thread of issue #%d: %w", issueID, err)
 	}
-	return closeThread(ctx, client, th, true)
+	return CloseThread(ctx, client, th)
 }
 
 // LastThreadSheep returns the name of the sheep that started the most recent
