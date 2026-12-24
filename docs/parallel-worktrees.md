@@ -761,7 +761,19 @@ Layout and behaviour:
   the same cap applies to the number of recorded copies, and the files of a
   copy step that did not fit in the record are left out while `Truncated` is
   set. Hitting the cap in any setup scan or record is kept on the bundle and
-  keeps `Truncated` set on later reports.
+  keeps `Truncated` set on later reports. A folder or file the scan cannot read
+  because of permissions (for example a folder a container created as another
+  user, mode 0700, or mode 000) is skipped instead of failing the scan: the
+  scan continues with the rest of the bundle, and `OutsideChanges` returns the
+  readable files with `Truncated` set. Only permission errors are skipped, as
+  a folder written by another user or a container is an expected state; other
+  read errors still fail rather than hiding a broken filesystem. A setup with a
+  `run` step still runs its steps when the pre- or post-scan meets an
+  unreadable folder or file, and records `Truncated` on the bundle; like the
+  cap, that keeps `Truncated` set on later reports. Records under a path that
+  cannot be inspected because of permissions are kept, so restoring permissions
+  does not turn a setup output into a reported change. A setup with only
+  `copy`/`link` steps does not scan the outside tree.
   `Dirty` and `HasUnmergedChanges` do not count outside files because there
   is nothing to merge, so closing a conversation discards outside changes
   with the bundle (`Remove` with `Force`, or without it when there are no
@@ -775,13 +787,23 @@ Layout and behaviour:
   with `ErrDirtyWorktree` when any repository worktree is dirty (setup outputs
   inside repositories excluded), when `OutsideChanges` reports a file (a new
   outside file or a copied file whose content changed), when the outside scan
-  is truncated (including a setup scan that hit the cap and was kept on the
-  bundle), or when the bundle folder holds other unmanaged content (for
-  example a repository that disappeared from the project folder). Unchanged
-  setup copies, link paths, `run` outputs (files and the folders a `run` step
-  created, empty ones included) and the internal `.shepherd-setup` record do
-  not block a non-forced `Remove`, however many times setup has run. `Force`
-  removes everything. Removing a missing bundle is not an error.
+  is truncated (the entry limit or an unreadable folder or file, including a
+  setup scan that hit one and was kept on the bundle), or when the bundle
+  folder holds other unmanaged content (for example a repository that
+  disappeared from the project folder). Unchanged setup copies, link paths,
+  `run` outputs (files and the folders a `run` step created, empty ones
+  included) and the internal `.shepherd-setup` record do not block a non-forced
+  `Remove`, however many times setup has run. `Force` removes everything. On a
+  bundle it removes the repository worktrees, branches and baseline refs
+  before the bundle folder; if a folder outside the repositories cannot be
+  removed (for example mode 000 owned by another user), the call fails
+  removing the bundle folder with an error that names the remaining path (for
+  example `remove bundle folder <bundle folder>: openfdat <bundle folder>/data/pg: permission denied`).
+  The repository worktrees, branches and baseline refs are already gone, the
+  other readable bundle content is gone, and the bundle folder with the
+  unreadable folder and its parent stays. A later call finds no repository
+  worktree for the key and returns nil without removing that folder. Removing a
+  missing bundle is not an error.
 - **Locking**: repositories are locked per common git directory
   (`checkpoint.LockRepo`) in repository-name order; releasing happens in
   reverse order.
@@ -856,7 +878,8 @@ Layout and behaviour:
   (`in 1 repository` when M is 1), and
   after that line prints `🔀 N file(s) outside the repositories were not merged: …`
   when `OutsideChanges` reports files (with `(scan truncated)` when the report
-  is truncated). On conflict the thread's `merge_detail` holds project-folder
+  is truncated by the entry limit or an unreadable folder or file). On
+  conflict the thread's `merge_detail` holds project-folder
   paths such as `web/f.txt` and no project repository changes. A failed or
   stopped run whose bundle is dirty sets the thread `pending` before the task
   takes its terminal status, recovery marks it pending through the same

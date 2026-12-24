@@ -81,7 +81,8 @@
 //	// outside.Files lists project-folder paths outside every repository that
 //	// the conversation created or changed after a copy step; unchanged copies,
 //	// link paths (while still symbolic links) and run outputs are left out.
-//	// outside.Truncated reports that a scan stopped at its entry limit.
+//	// outside.Truncated reports that a scan stopped at its entry limit or
+//	// could not read a folder or file because of permissions.
 //	// These files are never merged.
 package worktree
 
@@ -516,9 +517,13 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 // optional branch and baseline ref, and the bundle folder itself (including
 // files left outside the repositories). Without Force nothing is removed and
 // ErrDirtyWorktree is returned when a repository is dirty, when OutsideChanges
-// reports a file or a truncated scan, or when the bundle folder holds other
-// content that neither a repository worktree nor a setup step put there.
-// What the setup steps left in the bundle does not block Remove.
+// reports a file or an incomplete scan (the entry limit or an unreadable
+// folder), or when the bundle folder holds other content that neither a
+// repository worktree nor a setup step put there. What the setup steps left in
+// the bundle does not block Remove. With Force, repository worktrees, branches
+// and baseline refs are removed before the bundle folder; if the bundle folder
+// cannot be removed (for example an unreadable folder remains), the error names
+// the remaining path and the folder stays.
 func (m Manager) Remove(ctx context.Context, projectDir, key string, opts RemoveOptions) error {
 	root, err := m.root()
 	if err != nil {
