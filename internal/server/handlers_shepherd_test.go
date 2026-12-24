@@ -912,7 +912,7 @@ func TestHandleGetShepherdStatusReportsWorkspaceAndInjectSupport(t *testing.T) {
 		t.Errorf("workspace_valid = %v, want true", data["workspace_valid"])
 	}
 
-	// opencode has no inject channel at all.
+	// opencode adds injected prompts to the session of its run.
 	if _, err := worker.GetOrCreateManager(); err != nil {
 		t.Fatalf("GetOrCreateManager: %v", err)
 	}
@@ -921,8 +921,18 @@ func TestHandleGetShepherdStatusReportsWorkspaceAndInjectSupport(t *testing.T) {
 	}
 	_, payload = getShepherdStatus(t, app)
 	data = payload["data"].(map[string]any)
+	if data["inject_supported"] != true {
+		t.Errorf("inject_supported = %v, want true for opencode", data["inject_supported"])
+	}
+
+	// pi has no inject channel at all.
+	if err := worker.UpdateProvider(names.ManagerName, "pi"); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	_, payload = getShepherdStatus(t, app)
+	data = payload["data"].(map[string]any)
 	if data["inject_supported"] != false {
-		t.Errorf("inject_supported = %v, want false for opencode", data["inject_supported"])
+		t.Errorf("inject_supported = %v, want false for pi", data["inject_supported"])
 	}
 }
 

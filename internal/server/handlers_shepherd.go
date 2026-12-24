@@ -421,10 +421,11 @@ func modelOptionHas(opts []modelOption, id string) bool {
 // shepherdInjectSupported reports whether a provider's runs accept mid-run
 // prompt injection today. embedded always wires an InjectCh; claude does only
 // in the auto_approve streaming path (executeWithStreaming, stream-json stdin).
-// opencode/pi/grok/codex/antigravity spawn one-shot CLIs with no stdin channel.
+// opencode adds the prompt to the session its run works on (opencodeRun.execute).
+// pi/grok/codex/antigravity spawn one-shot CLIs with no stdin channel.
 func shepherdInjectSupported(provider string) bool {
 	switch provider {
-	case "embedded":
+	case "embedded", "opencode":
 		return true
 	case "claude":
 		return config.GetBool("auto_approve")
