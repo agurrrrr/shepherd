@@ -38,7 +38,8 @@ type setupBundleManifest struct {
 // relative to the project folder, sorted, and contain new files plus copied
 // files whose content changed after setup. Unchanged copies, link targets and
 // run-step outputs are left out. Truncated is true when the current scan or a
-// setup scan or record hit its entry limit, so Files may be incomplete.
+// setup scan or record hit its entry limit or could not read a folder or file
+// because of permissions, so Files may be incomplete.
 type OutsideReport struct {
 	Files     []string
 	Truncated bool
@@ -238,12 +239,18 @@ func (s *bundleOutsideState) report(entries map[string]outsideEntry, scanTruncat
 func (s *bundleOutsideState) manifest(workDir string) *setupBundleManifest {
 	for p := range s.links {
 		info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p)))
+		if errors.Is(err, os.ErrPermission) {
+			continue
+		}
 		if err != nil || info.Mode()&os.ModeSymlink == 0 {
 			delete(s.links, p)
 		}
 	}
 	for p := range s.run {
 		info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p)))
+		if errors.Is(err, os.ErrPermission) {
+			continue
+		}
 		if err != nil || info.IsDir() {
 			delete(s.run, p)
 		}
@@ -663,10 +670,11 @@ func scanOutsideTree(layout ProjectLayout, bundleRoot string, limit int) (map[st
 	}
 	entries := make(map[string]outsideEntry)
 	truncated := false
+	capped := false
 	remaining := limit
 	var walk func(rel string) error
 	walk = func(rel string) error {
-		if truncated {
+		if capped {
 			return nil
 		}
 		dir := bundleRoot
@@ -678,6 +686,10 @@ func scanOutsideTree(layout ProjectLayout, bundleRoot string, limit int) (map[st
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
+			if errors.Is(err, os.ErrPermission) {
+				truncated = true
+				return nil
+			}
 			return fmt.Errorf("read folder %s: %w", dir, err)
 		}
 		for _, de := range dirEntries {
@@ -687,6 +699,7 @@ func scanOutsideTree(layout ProjectLayout, bundleRoot string, limit int) (map[st
 			}
 			if remaining <= 0 {
 				truncated = true
+				capped = true
 				return nil
 			}
 			remaining--
@@ -700,12 +713,20 @@ func scanOutsideTree(layout ProjectLayout, bundleRoot string, limit int) (map[st
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
+				if errors.Is(err, os.ErrPermission) {
+					truncated = true
+					continue
+				}
 				return fmt.Errorf("inspect %s: %w", full, err)
 			}
 			ent := outsideEntry{isDir: info.IsDir()}
 			if !ent.isDir {
 				digest, err := outsideEntryDigest(full, info)
 				if err != nil {
+					if errors.Is(err, os.ErrPermission) {
+						truncated = true
+						continue
+					}
 					return err
 				}
 				ent.digest = digest
@@ -715,7 +736,7 @@ func scanOutsideTree(layout ProjectLayout, bundleRoot string, limit int) (map[st
 				if err := walk(childRel); err != nil {
 					return err
 				}
-				if truncated {
+				if capped {
 					return nil
 				}
 			}
@@ -755,7 +776,7 @@ func checkBundleLeftovers(layout ProjectLayout, bundleRoot string, managedPaths 
 		return fmt.Errorf("scan bundle outside files: %w", err)
 	}
 	if report.Truncated {
-		return fmt.Errorf("%w: %s (outside file scan truncated at %d entries)", ErrDirtyWorktree, bundleRoot, maxBundleOutsideScanEntries)
+		return fmt.Errorf("%w: %s (outside file scan truncated at %d entries or by an unreadable path)", ErrDirtyWorktree, bundleRoot, maxBundleOutsideScanEntries)
 	}
 	if len(report.Files) > 0 {
 		return fmt.Errorf("%w: %s", ErrDirtyWorktree, filepath.Join(bundleRoot, filepath.FromSlash(report.Files[0])))
@@ -807,16 +828,16 @@ func checkBundleLeftovers(layout ProjectLayout, bundleRoot string, managedPaths 
 // a conversation created or changed after a copy step, with project-folder
 // paths (#60). The result leaves out unchanged copies, link paths (while they
 // are still symbolic links) and run-step outputs, and sets Truncated when the
-// current bounded scan or any setup scan or record hit its entry limit. A
-// single-repository project (or a folder that is not a bundle) returns an
-// empty report. The caller warns before closing or merging because these files
-// are never merged.
+// current bounded scan or any setup scan or record hit its entry limit or
+// could not read a folder or file because of permissions. A single-repository
+// project (or a folder that is not a bundle) returns an empty report. The
+// caller warns before closing or merging because these files are never merged.
 //
 // Example:
 //
 //	report, err := m.OutsideChanges(ctx, projectDir, "thread-12")
 //	// report.Files: ["docker-compose.yml", "notes/new.txt"]
-//	// report.Truncated: true when the scan stopped at its entry limit
+//	// report.Truncated: true when the scan hit its entry limit or could not read a folder or file because of permissions
 func (m Manager) OutsideChanges(ctx context.Context, projectDir, key string) (OutsideReport, error) {
 	if projectDir == "" {
 		return OutsideReport{}, errors.New("worktree: project directory is required")
