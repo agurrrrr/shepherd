@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -114,4 +115,23 @@ func TestBundleRunOutputReplacedByAFolderIsForgotten(t *testing.T) {
 	}
 	writeFile(t, b.wt.Root, "data", "by the conversation\n")
 	b.wantOutside("data")
+}
+
+func TestBundleRunOutputUnderAFolderReplacedByAFileIsForgotten(t *testing.T) {
+	b := newBundleRerun(t)
+	if err := b.setup(false, SetupStep{Kind: SetupRun, Command: "mkdir -p out && echo generated > out/report.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.setup(false, SetupStep{Kind: SetupRun, Command: "rm -rf out && echo generated > out"}); err != nil {
+		t.Fatal(err)
+	}
+	b.wantOutside()
+	if err := os.Remove(filepath.Join(b.wt.Root, "out")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, b.wt.Root, "out/report.txt", "by the conversation\n")
+	b.wantOutside("out/report.txt")
+	if err := b.removeWithoutForce(); !errors.Is(err, ErrDirtyWorktree) {
+		t.Errorf("Remove without Force = %v; want ErrDirtyWorktree", err)
+	}
 }

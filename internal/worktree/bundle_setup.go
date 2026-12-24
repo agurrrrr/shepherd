@@ -239,25 +239,19 @@ func (s *bundleOutsideState) report(entries map[string]outsideEntry, scanTruncat
 func (s *bundleOutsideState) manifest(workDir string) *setupBundleManifest {
 	for p := range s.links {
 		info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p)))
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				delete(s.links, p)
-			}
+		if errors.Is(err, os.ErrPermission) {
 			continue
 		}
-		if info.Mode()&os.ModeSymlink == 0 {
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
 			delete(s.links, p)
 		}
 	}
 	for p := range s.run {
 		info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(p)))
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				delete(s.run, p)
-			}
+		if errors.Is(err, os.ErrPermission) {
 			continue
 		}
-		if info.IsDir() {
+		if err != nil || info.IsDir() {
 			delete(s.run, p)
 		}
 	}
@@ -843,7 +837,7 @@ func checkBundleLeftovers(layout ProjectLayout, bundleRoot string, managedPaths 
 //
 //	report, err := m.OutsideChanges(ctx, projectDir, "thread-12")
 //	// report.Files: ["docker-compose.yml", "notes/new.txt"]
-//	// report.Truncated: true when the scan stopped at its entry limit
+//	// report.Truncated: true when the scan hit its entry limit or could not read a folder or file because of permissions
 func (m Manager) OutsideChanges(ctx context.Context, projectDir, key string) (OutsideReport, error) {
 	if projectDir == "" {
 		return OutsideReport{}, errors.New("worktree: project directory is required")

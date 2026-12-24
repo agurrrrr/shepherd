@@ -522,7 +522,7 @@ func (m Manager) List(ctx context.Context, projectDir string) ([]Worktree, error
 // repository worktree nor a setup step put there. What the setup steps left in
 // the bundle does not block Remove. With Force, repository worktrees, branches
 // and baseline refs are removed before the bundle folder; if the bundle folder
-// cannot be removed (for example an unreadable folder remains), the error names
+// cannot be removed (for example an unreadable folder or file remains), the error names
 // the remaining path and the folder stays.
 func (m Manager) Remove(ctx context.Context, projectDir, key string, opts RemoveOptions) error {
 	root, err := m.root()
