@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -181,9 +180,10 @@ func TestNewTaskThreadRules(t *testing.T) {
 	})
 }
 
-// Default, shepherd, and live-issue threads stay open. A thread whose issue was
-// deleted can be closed like a chat thread, and a done issue's thread closes
-// and reopens for the next task (#37, #45).
+// Default, shepherd, and busy threads stay open. An idle issue thread closes
+// by hand and reopens for its issue's next task (#45), a done issue's thread
+// closes on its own (#45), and a thread whose issue was deleted can be closed
+// and deleted like a chat thread (#37).
 func TestCloseThreadRules(t *testing.T) {
 	client := withTestDB(t)
 	ctx := context.Background()
@@ -199,15 +199,8 @@ func TestCloseThreadRules(t *testing.T) {
 	issueTask, _ := CreateTaskForIssue("issue", 0, proj.ID, iss.ID)
 	th := threadOf(t, client, issueTask.ID)
 	finish(t, client, issueTask.ID, task.StatusCompleted)
-	if err := CloseThread(ctx, client, th); !errors.Is(err, ErrThreadNotClosable) ||
-		!strings.Contains(err.Error(), "an issue thread stays open") {
-		t.Fatalf("closing a live issue thread: err = %v, want ErrThreadNotClosable with an issue thread", err)
-	}
-
-	// A done issue's thread closes, and a new task of the issue reopens it (#45).
-	client.Issue.UpdateOneID(iss.ID).SetStatus(entIssue.StatusDone).ExecX(ctx)
-	if err := CloseIssueThread(ctx, client, iss.ID); err != nil {
-		t.Fatalf("closing a done issue thread: %v", err)
+	if err := CloseThread(ctx, client, th); err != nil {
+		t.Fatalf("closing an idle issue thread: %v", err)
 	}
 	if got := client.Thread.GetX(ctx, th.ID); got.Status != thread.StatusClosed || got.ClosedAt == nil {
 		t.Errorf("closed issue thread = %+v, want status closed with closed_at", got)
@@ -226,6 +219,15 @@ func TestCloseThreadRules(t *testing.T) {
 		t.Errorf("issue threads = %d, want 1", n)
 	}
 	finish(t, client, round2.ID, task.StatusCompleted)
+
+	// A done issue's thread closes (#45).
+	client.Issue.UpdateOneID(iss.ID).SetStatus(entIssue.StatusDone).ExecX(ctx)
+	if err := CloseIssueThread(ctx, client, iss.ID); err != nil {
+		t.Fatalf("closing a done issue thread: %v", err)
+	}
+	if got := client.Thread.GetX(ctx, th.ID); got.Status != thread.StatusClosed || got.ClosedAt == nil {
+		t.Errorf("closed done issue thread = %+v, want status closed with closed_at", got)
+	}
 
 	// Deleting the issue leaves its thread closable and deletable (#37).
 	orphanTask, _ := CreateTaskForIssue("gone", 0, proj.ID, iss.ID)

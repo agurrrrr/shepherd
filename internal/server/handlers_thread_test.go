@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -63,8 +62,8 @@ func intField(m map[string]any, key string) int {
 	return int(f)
 }
 
-// TestIssueThreadDeleteAPI (#37): a live issue's thread stays open, and after
-// the issue is deleted the remaining thread can be closed and removed.
+// TestIssueThreadDeleteAPI (#37, #72): a live issue's thread closes by hand,
+// and after the issue is deleted the remaining thread can be closed and removed.
 func TestIssueThreadDeleteAPI(t *testing.T) {
 	app := threadApp(t)
 	ctx := context.Background()
@@ -76,6 +75,7 @@ func TestIssueThreadDeleteAPI(t *testing.T) {
 	if code, out := postJSON(t, app, "/api/projects/alpha/issues/"+strconv.Itoa(issueID)+"/execute", nil); code != http.StatusOK {
 		t.Fatalf("execute issue: %d %v", code, out)
 	}
+	client.Task.Update().SetStatus(entTask.StatusCompleted).ExecX(ctx)
 
 	code, out := getJSON(t, app, "/api/projects/alpha/threads")
 	if code != http.StatusOK {
@@ -93,8 +93,8 @@ func TestIssueThreadDeleteAPI(t *testing.T) {
 	}
 
 	code, out = patchJSON(t, app, "/api/threads/"+strconv.Itoa(issueThreadID), map[string]any{"status": "closed"})
-	if msg, _ := out["message"].(string); code != http.StatusConflict || !strings.Contains(msg, "an issue thread stays open") {
-		t.Fatalf("close live issue thread: %d %v, want 409 an issue thread stays open", code, out)
+	if got := dataMap(out); code != http.StatusOK || got["status"] != "closed" {
+		t.Fatalf("close live issue thread: %d %v, want 200 with status closed", code, out)
 	}
 
 	code, out = deleteJSON(t, app, "/api/projects/alpha/issues/"+strconv.Itoa(issueID))
