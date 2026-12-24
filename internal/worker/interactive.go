@@ -119,11 +119,12 @@ type RunningTask struct {
 	SheepName   string
 	Cancel      context.CancelFunc
 	Cmd         *exec.Cmd
+	Helper      *exec.Cmd // Second process of the run, killed with Cmd (opencode: the server that takes injected prompts)
 	TaskID      int
 	OutputLines []string
 	outputBytes int // bytes held in OutputLines; guarded by outputMu
 	outputMu    sync.Mutex
-	InjectCh    chan string // Prompt injection channel (nil for non-embedded providers)
+	InjectCh    chan string // Prompt injection channel (nil while the run takes no injection)
 }
 
 // Running task management
@@ -190,6 +191,7 @@ func StopTaskForID(sheepName string, taskID int) (*StopTaskResult, error) {
 	// Force kill process
 	// Kill entire process group (parent + children)
 	killProcessGroup(task.Cmd)
+	killProcessGroup(task.Helper)
 
 	// Restore status
 	ctx := context.Background()
@@ -320,6 +322,7 @@ func CancelAllRunningTasks() int {
 			t.Cancel()
 		}
 		killProcessGroup(t.Cmd)
+		killProcessGroup(t.Helper)
 	}
 	return len(tasks)
 }
@@ -590,14 +593,17 @@ func MergeRunningOutput(sheepName string, taskID int, dbOutput []string) []strin
 	return lines
 }
 
-// InjectPrompt sends a user prompt to a running embedded task. The prompt is
-// appended as a {role: user} message at the next safe point in the agent loop.
-// Returns an error if the sheep has no running task or the provider does not
-// support injection (e.g. CLI-based providers like claude/opencode).
+// InjectPrompt sends a user prompt to a running task. The run appends it as a
+// {role: user} message at its next safe point: embedded at the next iteration
+// of the agent loop, claude as a further stream-json turn, opencode at the next
+// step of the session (opencodeRun.execute). Returns an error if the sheep has
+// no running task or the run takes no injection (the other providers, and
+// claude without auto_approve).
 func InjectPrompt(sheepName string, prompt string) error {
+	// Held across the send: closeInjection relies on it.
 	runningTasksMu.RLock()
+	defer runningTasksMu.RUnlock()
 	task, ok := runningTasks[sheepName]
-	runningTasksMu.RUnlock()
 
 	if !ok {
 		return fmt.Errorf("no running task for sheep %s", sheepName)
@@ -611,6 +617,46 @@ func InjectPrompt(sheepName string, prompt string) error {
 		return nil
 	default:
 		return fmt.Errorf("inject buffer full, try again later")
+	}
+}
+
+// openInjection makes the run behind token take injected prompts on ch.
+func openInjection(token *RunningTask, ch chan string) {
+	runningTasksMu.Lock()
+	defer runningTasksMu.Unlock()
+	token.InjectCh = ch
+}
+
+// closeInjection ends injection into the run behind token, unless a prompt is
+// waiting in its channel. InjectPrompt sends under the same lock, so a prompt
+// is either read by the run or refused to its sender, never left behind.
+func closeInjection(token *RunningTask) bool {
+	runningTasksMu.Lock()
+	defer runningTasksMu.Unlock()
+	if len(token.InjectCh) > 0 {
+		return false
+	}
+	token.InjectCh = nil
+	return true
+}
+
+// setRunningTaskCmd names the process a stop of token's task kills. An entry
+// that a stop already took out of the registry is left alone: the stop reads
+// it without the lock.
+func setRunningTaskCmd(sheepName string, token *RunningTask, cmd *exec.Cmd) {
+	runningTasksMu.Lock()
+	defer runningTasksMu.Unlock()
+	if runningTasks[sheepName] == token {
+		token.Cmd = cmd
+	}
+}
+
+// setRunningTaskHelper is setRunningTaskCmd for the task's helper process.
+func setRunningTaskHelper(sheepName string, token *RunningTask, cmd *exec.Cmd) {
+	runningTasksMu.Lock()
+	defer runningTasksMu.Unlock()
+	if runningTasks[sheepName] == token {
+		token.Helper = cmd
 	}
 }
 
@@ -921,11 +967,6 @@ func executeWithClaude(ctx context.Context, sheepName, projectPath, sessionID, p
 
 // executeWithOpenCode runs tasks via OpenCode CLI.
 func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID, prompt string, opts InteractiveOptions, cancel context.CancelFunc) (*ExecuteResult, error) {
-	// Use OpenCode run command — let opencode use its own config for model selection
-	args := []string{
-		"run",
-		"--format", "json",
-	}
 	// Two-part contract for reasoning:
 	//   - server activation → shepherd proxy injects chat_template_kwargs
 	//     (model alias selected here routes through it)
@@ -933,15 +974,12 @@ func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID,
 	//     reasoning_content blocks in the JSON event stream
 	// The flag alone does NOT activate reasoning (verified on opencode 1.3.17)
 	// — both pieces are required for the user to see traces.
-	modelArgs := opencodeModelArgs(opts.Thinking, opts.Model)
-	args = append(args, modelArgs...)
-	if opts.Thinking {
-		args = append(args, "--thinking")
-	}
-
-	// Resume session
-	if sessionID != "" {
-		args = append(args, "-s", sessionID)
+	run := &opencodeRun{
+		ctx:         ctx,
+		projectPath: projectPath,
+		opts:        opts,
+		modelArgs:   opencodeModelArgs(opts.Thinking, opts.Model),
+		out:         newOpenCodeOutput(opts.OnOutput),
 	}
 
 	// Build prompt. Compact (default) targets local LLMs with limited context;
@@ -954,94 +992,61 @@ func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID,
 		fullPrompt = buildPromptWithContextUsing(sheepName, prompt, "custom_prompt_opencode", opts.TaskID)
 	}
 
+	// Register running task. unregister with the returned token so a late finish
+	// can only remove our own entry, never a newer task's (stop+restart race).
+	rt := registerRunningTask(sheepName, cancel, nil)
+	defer unregisterRunningTask(sheepName, rt)
+
+	return run.execute(sheepName, rt, sessionID, fullPrompt)
+}
+
+// opencodeRun is what the `opencode run` processes of one task share.
+type opencodeRun struct {
+	ctx         context.Context
+	projectPath string
+	opts        InteractiveOptions
+	modelArgs   []string
+	out         *opencodeOutput
+}
+
+func (r *opencodeRun) command(sessionID, prompt string) *exec.Cmd {
+	// Use OpenCode run command — let opencode use its own config for model selection
+	args := []string{
+		"run",
+		"--format", "json",
+	}
+	args = append(args, r.modelArgs...)
+	if r.opts.Thinking {
+		args = append(args, "--thinking")
+	}
+
+	// Resume session
+	if sessionID != "" {
+		args = append(args, "-s", sessionID)
+	}
+
 	// Pass prompt via stdin instead of command-line argument.
 	// On Windows, opencode is often a .cmd shim (npm install) — passing long
 	// prompts as args causes cmd.exe escaping issues and length limits.
-	cmd := exec.CommandContext(ctx, config.GetOpenCodeBinary(), args...)
-	cmd.Dir = projectPath
-	cmd.Stdin = strings.NewReader(fullPrompt)
+	cmd := exec.CommandContext(r.ctx, config.GetOpenCodeBinary(), args...)
+	cmd.Dir = r.projectPath
+	cmd.Stdin = strings.NewReader(prompt)
 	envutil.SetCleanEnv(cmd)
 	// Auto-approve all permissions to prevent interactive prompts that block stdin
 	cmd.Env = append(cmd.Env, `OPENCODE_PERMISSION={"*":"allow"}`)
-	applyTaskEnv(cmd, opts)
+	applyTaskEnv(cmd, r.opts)
+	return cmd
+}
 
-	// Register running task. unregister with the returned token so a late finish
-	// can only remove our own entry, never a newer task's (stop+restart race).
-	rt := registerRunningTask(sheepName, cancel, cmd)
-	defer unregisterRunningTask(sheepName, rt)
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create stdout pipe: %w", err)
-	}
-
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create stderr pipe: %w", err)
-	}
-
-	setProcessGroup(cmd)
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start OpenCode: %w", err)
-	}
-
-	// CappedBuffer prevents unbounded memory growth during long-running tasks.
-	var outputBuilder = NewCappedBuffer(maxOutputBuilderBytes)
-	var newSessionID string
-	var mu sync.Mutex
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-
-	// Read stdout
-	go func() {
-		defer wg.Done()
-		forEachStreamLine(ctx, stdout, func(line string) {
-			mu.Lock()
-			outputBuilder.WriteString(line + "\n")
-			mu.Unlock()
-
-			// Parse OpenCode JSON events
-			parsed, sid := parseOpenCodeLine(line)
-			if sid != "" {
-				mu.Lock()
-				newSessionID = sid
-				mu.Unlock()
-			}
-			if opts.OnOutput != nil && parsed != "" {
-				opts.OnOutput(parsed + "\n")
-			}
-		})
-	}()
-
-	// Read stderr
-	go func() {
-		defer wg.Done()
-		scanner := bufio.NewScanner(stderr)
-		for scanner.Scan() {
-			if ctx.Err() != nil {
-				return
-			}
-			line := scanner.Text()
-			if opts.OnOutput != nil && strings.TrimSpace(line) != "" {
-				opts.OnOutput("⚠️ " + line + "\n")
-			}
-		}
-	}()
-
-	// Wait for goroutines to complete, then call cmd.Wait
-	wg.Wait()
-
-	err = cmd.Wait()
-
-	mu.Lock()
-	fullOutput := outputBuilder.String()
-	sid := newSessionID
-	mu.Unlock()
+// result turns how the task's last `opencode run` ended, and what its runs
+// printed, into the task's result.
+func (r *opencodeRun) result(err error) (*ExecuteResult, error) {
+	fullOutput := r.out.raw.String()
+	sid := r.out.session()
 
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return nil, fmt.Errorf("OpenCode execution timeout (%v)", opts.Timeout)
+		if r.ctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("OpenCode execution timeout (%v)", r.opts.Timeout)
 		}
 		// Check for rate limit
 		errStr := strings.ToLower(fullOutput + " " + err.Error())
@@ -1058,7 +1063,7 @@ func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID,
 			result.SessionID = sid
 			return result, nil
 		}
-		return nil, fmt.Errorf("OpenCode execution failed: %w%s\noutput: %s", err, opencodeModelHint(ctx, projectPath, modelArgs), truncateStr(fullOutput, 500))
+		return nil, fmt.Errorf("OpenCode execution failed: %w%s\noutput: %s", err, opencodeModelHint(r.ctx, r.projectPath, r.modelArgs), truncateStr(fullOutput, 500))
 	}
 
 	result := parseOpenCodeOutput(fullOutput)
@@ -1075,7 +1080,7 @@ func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID,
 	// Check for OpenCode error events in output (exit code 0 but error JSON)
 	if result.Result == "" {
 		if errMsg := extractOpenCodeError(fullOutput); errMsg != "" {
-			return nil, fmt.Errorf("OpenCode error: %s%s", errMsg, opencodeModelHint(ctx, projectPath, modelArgs))
+			return nil, fmt.Errorf("OpenCode error: %s%s", errMsg, opencodeModelHint(r.ctx, r.projectPath, r.modelArgs))
 		}
 		// Model completed with only tool calls and no text response.
 		// Treat as success rather than failing the task.
@@ -1083,6 +1088,119 @@ func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID,
 	}
 
 	return result, nil
+}
+
+// opencodeOutput collects the JSON events of a task's `opencode run` processes
+// and relays their readable form to the task output. It is safe for concurrent
+// use: stdout, stderr and the echo of injected prompts come from different
+// goroutines.
+type opencodeOutput struct {
+	// CappedBuffer prevents unbounded memory growth during long-running tasks.
+	raw *CappedBuffer
+
+	mu        sync.Mutex
+	onOutput  OutputHandler
+	sessionID string
+	// working is closed at the first event of the run started last, which is
+	// when the prompt of that run is in the session.
+	working chan struct{}
+}
+
+func newOpenCodeOutput(onOutput OutputHandler) *opencodeOutput {
+	return &opencodeOutput{
+		raw:      NewCappedBuffer(maxOutputBuilderBytes),
+		onOutput: onOutput,
+	}
+}
+
+// start launches one `opencode run` and relays what it prints. The returned
+// wait reports how the process ended, once all of its output is relayed.
+func (o *opencodeOutput) start(ctx context.Context, cmd *exec.Cmd) (wait func() error, err error) {
+	o.mu.Lock()
+	o.working = make(chan struct{})
+	o.mu.Unlock()
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create stdout pipe: %w", err)
+	}
+
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create stderr pipe: %w", err)
+	}
+
+	setProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start OpenCode: %w", err)
+	}
+
+	var streams sync.WaitGroup
+	streams.Add(2)
+	go func() {
+		defer streams.Done()
+		forEachStreamLine(ctx, stdout, o.event)
+	}()
+	go func() {
+		defer streams.Done()
+		scanner := bufio.NewScanner(stderr)
+		for scanner.Scan() {
+			if ctx.Err() != nil {
+				return
+			}
+			o.warn(scanner.Text())
+		}
+	}()
+
+	return func() error {
+		streams.Wait()
+		return cmd.Wait()
+	}, nil
+}
+
+func (o *opencodeOutput) event(line string) {
+	o.raw.WriteString(line + "\n")
+	parsed, sid := parseOpenCodeLine(line)
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if sid != "" {
+		o.sessionID = sid
+		select {
+		case <-o.working:
+		default:
+			close(o.working)
+		}
+	}
+	if o.onOutput != nil && parsed != "" {
+		o.onOutput(parsed + "\n")
+	}
+}
+
+func (o *opencodeOutput) warn(line string) {
+	if strings.TrimSpace(line) != "" {
+		o.emit("⚠️ " + line + "\n")
+	}
+}
+
+func (o *opencodeOutput) emit(text string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.onOutput != nil {
+		o.onOutput(text)
+	}
+}
+
+func (o *opencodeOutput) session() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.sessionID
+}
+
+func (o *opencodeOutput) runWorking() <-chan struct{} {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.working
 }
 
 // opencodeModelHint returns " — <hint>" when the model a failed OpenCode run

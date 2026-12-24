@@ -682,7 +682,7 @@ func Run(ctx context.Context, opts ExecuteOptions) (*ExecuteResult, error) {
 						Role:    ChatRoleUser,
 						Content: injected,
 					})
-					emitOutput(opts.OnOutput, "💬 [주입된 메시지]: "+injected)
+					emitOutput(opts.OnOutput, InjectedPromptMark+injected)
 					// Only a mid-run injection can pull the model off its
 					// task; one that lands before the first turn is answered
 					// together with the original prompt.
@@ -1572,6 +1572,10 @@ func ensureOutputNL(s string) string {
 	}
 	return s + "\n"
 }
+
+// InjectedPromptMark opens the output line that echoes a prompt injected
+// mid-run. Other providers that echo injected prompts use it too.
+const InjectedPromptMark = "💬 [주입된 메시지]: "
 
 // emitOutput sends s via onOutput with a guaranteed trailing newline.
 func emitOutput(onOutput func(string), s string) {
