@@ -114,6 +114,7 @@ func (s *Server) handleGetConfig(c *fiber.Ctx) error {
 		"model_opencode":                  config.GetString("model_opencode"),
 		"model_pi":                        config.GetString("model_pi"),
 		"model_grok":                      config.GetString("model_grok"),
+		"effort_grok":                     config.GetString("effort_grok"),
 		"model_antigravity":               config.GetString("model_antigravity"),
 		"model_codex":                     config.GetString("model_codex"),
 		"effort_codex":                    config.GetString("effort_codex"),
@@ -202,9 +203,9 @@ func modelOptionsFor(provider, defaultLabel string) ([]modelOption, bool) {
 		}
 		return opts, true
 	case "grok":
-		opts := []modelOption{{ID: "", Label: defaultLabel}}
+		opts := []modelOption{{ID: "", Label: defaultLabel, EffortLevels: config.GrokEffortLevels("")}}
 		for _, m := range config.CachedGrokModels() {
-			opts = append(opts, modelOption{ID: m.ID, Label: m.Label})
+			opts = append(opts, modelOption{ID: m.ID, Label: m.Label, EffortLevels: config.GrokEffortLevels(m.ID)})
 		}
 		return opts, true
 	default: // embedded
@@ -281,13 +282,14 @@ func (s *Server) handleRefreshGrokModels(c *fiber.Ctx) error {
 	source, errText, fetchedAt := config.GrokModelsCacheInfo()
 
 	type option struct {
-		ID        string `json:"id"`
-		Label     string `json:"label"`
-		IsDefault bool   `json:"isDefault"`
+		ID           string   `json:"id"`
+		Label        string   `json:"label"`
+		IsDefault    bool     `json:"isDefault"`
+		EffortLevels []string `json:"effort_levels,omitempty"`
 	}
 	out := make([]option, 0, len(models))
 	for _, m := range models {
-		out = append(out, option{ID: m.ID, Label: m.Label, IsDefault: m.IsDefault})
+		out = append(out, option{ID: m.ID, Label: m.Label, IsDefault: m.IsDefault, EffortLevels: config.GrokEffortLevels(m.ID)})
 	}
 
 	return success(c, map[string]interface{}{
@@ -374,6 +376,7 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 		"model_opencode":                  true,
 		"model_pi":                        true,
 		"model_grok":                      true,
+		"effort_grok":                     true,
 		"model_antigravity":               true,
 		"model_codex":                     true,
 		"effort_codex":                    true,
