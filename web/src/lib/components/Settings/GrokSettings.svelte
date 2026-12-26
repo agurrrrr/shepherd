@@ -2,6 +2,7 @@
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
 	import CliSetup from './CliSetup.svelte';
 	import { apiPost } from '$lib/api.js';
+	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { translate, t } from '$lib/i18n/index.js';
 
 	/** @type {{ model_grok: string, custom_prompt_grok: string, concurrency_limits: Record<string, number>, grok_path: string, grok_background_wait: string }} */
@@ -18,13 +19,6 @@
 	// Options read straight from the grok CLI by the refresh button. Null means
 	// "use the list the page loaded at startup".
 	let liveOptions = null;
-
-	// If the configured model is not present in the select's options, append it.
-	function optionsWithCurrent(opts, current) {
-		if (!current) return opts;
-		if (opts.some((o) => o.id === current)) return opts;
-		return [...opts, { id: current, label: current + ' (not in config)' }];
-	}
 
 	$: currentOptions = liveOptions || modelOptions || [];
 	// grokModelInfo.source: "cli" (daemon read `grok models`), "fallback" (CLI

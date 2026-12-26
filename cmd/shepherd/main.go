@@ -2908,7 +2908,7 @@ func runServeForeground() {
 	// Settings selector reads this cache (with an explicit refresh button).
 	config.InitGrokModelList()
 
-	// Codex and Antigravity, in the background and only when they are set up.
+	// Claude, and Codex and Antigravity when they are set up, in the background.
 	config.InitCLIModelLists()
 
 	// Cache git origin URLs for projects registered before repo_url existed, in

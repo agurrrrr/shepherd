@@ -110,6 +110,7 @@ func (s *Server) handleGetConfig(c *fiber.Ctx) error {
 		"opencode_thinking_proxy_target":  config.GetString("opencode_thinking_proxy_target"),
 		"opencode_thinking_model":         config.GetString("opencode_thinking_model"),
 		"model_claude":                    config.GetString("model_claude"),
+		"effort_claude":                   config.GetString("effort_claude"),
 		"model_opencode":                  config.GetString("model_opencode"),
 		"model_pi":                        config.GetString("model_pi"),
 		"model_grok":                      config.GetString("model_grok"),
@@ -144,14 +145,21 @@ func (s *Server) handleGetConfig(c *fiber.Ctx) error {
 	})
 }
 
-// modelOption is one entry in a provider's model selector.
-type modelOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+// modelOption is one entry in a provider's model selector. A provider that knows
+// the effort levels of a model fills EffortLevels in its modelOptionsFor case.
+type modelOption = config.CLIModelOption
+
+// cliDefaultLabels names the empty-ID entry of the lists that
+// config.CachedCLIModels serves.
+var cliDefaultLabels = map[string]string{
+	"claude":      "CLI default",
+	"codex":       "Codex default",
+	"antigravity": "Antigravity default",
 }
 
-// modelOptionsFor builds the selectable model list for a provider. Claude's
-// list is a curated hard-coded set (CLI aliases + pinned versions), OpenCode's
+// modelOptionsFor builds the selectable model list for a provider. The lists of
+// Claude, Codex and Antigravity come from their CLIs (refreshable via
+// POST /api/config/cli-models/:provider/refresh), OpenCode's
 // comes from `opencode models` captured at daemon startup, Pi's from
 // ~/.pi/agent/models.json, Grok's from `grok models` (refreshable via
 // POST /api/config/grok-models/refresh), and embedded's from the configured
@@ -165,23 +173,21 @@ func modelOptionsFor(provider, defaultLabel string) ([]modelOption, bool) {
 	switch provider {
 	case "magi":
 		return nil, false
-	case "claude", "auto": // "auto" folds into Claude at exec time
-		return []modelOption{
-			{ID: "", Label: defaultLabel},
-			{ID: "opus", Label: "opus (alias — latest Opus)"},
-			{ID: "sonnet", Label: "sonnet (alias — latest Sonnet)"},
-			{ID: "haiku", Label: "haiku (alias — latest Haiku)"},
-			{ID: "fable", Label: "fable (alias — latest Fable)"},
-			{ID: "claude-sonnet-5-5", Label: "claude-sonnet-5-5"},
-			{ID: "claude-opus-5-5", Label: "claude-opus-5-5"},
-			{ID: "claude-opus-5", Label: "claude-opus-5"},
-			{ID: "claude-fable-5", Label: "claude-fable-5"},
-			{ID: "claude-fable-5-2", Label: "claude-fable-5-2"},
-			{ID: "claude-opus-4-8", Label: "claude-opus-4-8"},
-			{ID: "claude-opus-4-7", Label: "claude-opus-4-7"},
-			{ID: "claude-sonnet-4-6", Label: "claude-sonnet-4-6"},
-			{ID: "claude-haiku-4-5", Label: "claude-haiku-4-5"},
-		}, true
+	case "claude", "auto", "codex", "antigravity":
+		if provider == "auto" { // folds into Claude at exec time
+			provider = "claude"
+		}
+		opts := []modelOption{{ID: "", Label: defaultLabel}}
+		models, _ := config.CachedCLIModels(provider)
+		for _, m := range models {
+			if m.ID == "" { // the CLI describes its own default model
+				m.Label = defaultLabel
+				opts[0] = m
+				continue
+			}
+			opts = append(opts, m)
+		}
+		return opts, true
 	case "opencode":
 		opts := []modelOption{{ID: "", Label: defaultLabel}}
 		for _, m := range config.ListOpenCodeModels() {
@@ -200,14 +206,7 @@ func modelOptionsFor(provider, defaultLabel string) ([]modelOption, bool) {
 			opts = append(opts, modelOption{ID: m.ID, Label: m.Label})
 		}
 		return opts, true
-	case "codex", "antigravity":
-		opts := []modelOption{{ID: "", Label: defaultLabel}}
-		models, _ := config.CachedCLIModels(provider)
-		for _, m := range models {
-			opts = append(opts, modelOption{ID: m.ID, Label: m.Label})
-		}
-		return opts, true
-	default: // embedded, and "auto" which folds into claude at exec time
+	default: // embedded
 		opts := []modelOption{{ID: "", Label: defaultLabel}}
 		if cfg, err := config.LoadEmbeddedConfig(); err == nil {
 			for _, ep := range cfg.Endpoints {
@@ -231,12 +230,13 @@ func modelOptionsFor(provider, defaultLabel string) ([]modelOption, bool) {
 // GET /api/config/model-options
 // Returns selectable models for each provider. See modelOptionsFor.
 func (s *Server) handleGetModelOptions(c *fiber.Ctx) error {
-	claude, _ := modelOptionsFor("claude", "CLI default")
+	claude, _ := modelOptionsFor("claude", cliDefaultLabels["claude"])
 	opencode, _ := modelOptionsFor("opencode", "OpenCode config default")
 	pi, _ := modelOptionsFor("pi", "Pi config default")
 	grok, _ := modelOptionsFor("grok", grokDefaultLabel())
-	codex, _ := modelOptionsFor("codex", "Codex default")
-	antigravity, _ := modelOptionsFor("antigravity", "Antigravity default")
+	codex, _ := modelOptionsFor("codex", cliDefaultLabels["codex"])
+	antigravity, _ := modelOptionsFor("antigravity", cliDefaultLabels["antigravity"])
+	_, claudeInfo := config.CachedCLIModels("claude")
 	_, codexInfo := config.CachedCLIModels("codex")
 	_, antigravityInfo := config.CachedCLIModels("antigravity")
 	embedded, _ := modelOptionsFor("embedded", "Active endpoint")
@@ -249,6 +249,7 @@ func (s *Server) handleGetModelOptions(c *fiber.Ctx) error {
 		"grok":             grok,
 		"codex":            codex,
 		"antigravity":      antigravity,
+		"claude_info":      claudeInfo,
 		"codex_info":       codexInfo,
 		"antigravity_info": antigravityInfo,
 		"embedded":         embedded,
@@ -297,17 +298,23 @@ func (s *Server) handleRefreshGrokModels(c *fiber.Ctx) error {
 }
 
 // POST /api/config/cli-models/:provider/refresh
-// Asks the Codex or Antigravity CLI for its models again and returns the list.
+// Asks the Claude, Codex or Antigravity CLI for its models again and returns the
+// list as GET /api/config/model-options gives it.
 func (s *Server) handleRefreshCLIModels(c *fiber.Ctx) error {
 	provider := c.Params("provider")
 	if !config.HasCLIModelList(provider) {
 		return fail(c, fiber.StatusBadRequest, "unknown provider: "+provider)
 	}
-	models, info := config.RefreshCLIModels(provider)
+	if !config.IsProviderEnabled(provider) {
+		return fail(c, fiber.StatusBadRequest, "provider '"+provider+"' is disabled in settings")
+	}
+	_, info := config.RefreshCLIModels(provider)
+	models, _ := modelOptionsFor(provider, cliDefaultLabels[provider])
 	return success(c, map[string]interface{}{
-		"models": models,
-		"source": info.Source,
-		"error":  info.Error,
+		"models":     models,
+		"source":     info.Source,
+		"error":      info.Error,
+		"fetched_at": info.FetchedAt,
 	})
 }
 
@@ -362,6 +369,7 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 		"opencode_thinking_proxy_target":  true,
 		"opencode_thinking_model":         true,
 		"model_claude":                    true,
+		"effort_claude":                   true,
 		"model_opencode":                  true,
 		"model_pi":                        true,
 		"model_grok":                      true,
@@ -444,7 +452,16 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 		// its summary. Reject an impossible shape here so it never gets stored.
 		if key == "model_claude" {
 			raw, _ := value.(string)
-			normalized, err := config.ValidateClaudeModelID(raw)
+			normalized, err := validateClaudeModel(raw)
+			if err != nil {
+				return fail(c, fiber.StatusBadRequest, err.Error())
+			}
+			value = normalized
+		}
+
+		if strings.HasPrefix(key, "effort_") {
+			raw, _ := value.(string)
+			normalized, err := config.NormalizeEffort(raw)
 			if err != nil {
 				return fail(c, fiber.StatusBadRequest, err.Error())
 			}
@@ -487,6 +504,17 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 	}
 
 	return success(c, nil)
+}
+
+// validateClaudeModel checks a Claude model setting before it is saved. An id
+// the CLI itself lists is valid in any shape: on Amazon Bedrock the ids have
+// dots. Every other id has to pass config.ValidateClaudeModelID.
+func validateClaudeModel(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if opts, _ := modelOptionsFor("claude", ""); modelOptionHas(opts, id) {
+		return id, nil
+	}
+	return config.ValidateClaudeModelID(id)
 }
 
 // normalizeConcurrencyLimits coerces a client-supplied {group: limit} map into

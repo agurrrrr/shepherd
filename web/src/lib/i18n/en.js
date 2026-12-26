@@ -474,11 +474,11 @@ export default {
 	'preview.desc': 'The system prompt actually sent when a Task runs. It includes the MCP tool list, recent task history, a project skill summary, and the Custom Prompt. (Per-sheep history/skills are filled only in the Sheep context.)',
 	'preview.shepherdNote': 'The shepherd operations guide, workspace, and management-scope table that go into shepherd tasks are included in this preview.',
 
-	// Codex and Antigravity settings tabs (CliProviderSettings.svelte)
+	// Codex and Antigravity settings tabs (CliProviderSettings.svelte), model list of the Claude tab too (CliModelSelect.svelte)
 	'cliSettings.mcpHint': 'Register Antigravity in Settings → Common → MCP, so its tasks can use the Shepherd tools.',
 	'cliSettings.binaryHint': 'Path of the program. Leave it empty to find it automatically.',
-	'cliSettings.sourceCli': 'read from the CLI',
-	'cliSettings.sourceFallback': 'built-in list, because the CLI failed ({error})',
+	'cliSettings.sourceCli': 'read from the CLI at {time}',
+	'cliSettings.sourceFallback': 'built-in list, because the CLI failed at {time} ({error})',
 	'cliSettings.sourcePending': 'built-in list, because the CLI was not asked yet',
 	'cliSettings.refreshed': 'Read {count} model(s) from the CLI.',
 	'cliSettings.refreshFailed': 'Could not read the models: {error}',
@@ -488,6 +488,12 @@ export default {
 	'cliSettings.concurrencyHint': 'Concurrency limit. 0 means no limit.',
 	'cliSettings.promptPlaceholder': 'Extra instructions for every task on this provider.',
 	'cliSettings.promptHint': 'Added only when the task runs on {name}.',
+
+	// Effort setting of the provider tabs (EffortSelect.svelte)
+	'effortSettings.unsupported': '{level} (not supported by this model)',
+	'effortSettings.hint': 'How much effort the model puts into a task. A task on a model that does not take the chosen level runs without it.',
+	'effortSettings.noneHint': 'This model takes no effort level, so its tasks run without one.',
+	'effortSettings.unknownHint': 'The model list does not name the effort levels of this model. A saved level goes to the CLI as it is.',
 
 	// First account (login screen)
 	'setup.title': 'Create your account',

@@ -352,10 +352,9 @@ func (s *Server) handleUpdateShepherdConfig(c *fiber.Ctx) error {
 	if body.Model != nil {
 		model = strings.TrimSpace(*body.Model)
 		// A model saved here is passed to the provider as-is at dispatch, so an
-		// id the CLI cannot accept would only fail later, inside a task. Claude
-		// ids never contain a dot, so reject the dotted shape on save.
+		// id the CLI cannot accept would only fail later, inside a task.
 		if newProvider == "claude" || newProvider == "auto" {
-			normalized, err := config.ValidateClaudeModelID(model)
+			normalized, err := validateClaudeModel(model)
 			if err != nil {
 				return fail(c, fiber.StatusBadRequest, err.Error())
 			}

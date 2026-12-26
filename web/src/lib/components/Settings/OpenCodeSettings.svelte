@@ -1,6 +1,7 @@
 <script>
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
 	import CliSetup from './CliSetup.svelte';
+	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { t } from '$lib/i18n/index.js';
 
 	/** @type {{ model_opencode: string, custom_prompt_opencode: string, opencode_compact_prompt: boolean, opencode_thinking_default: boolean, opencode_thinking_proxy_enabled: boolean, opencode_thinking_proxy_port: number, opencode_thinking_proxy_target: string, opencode_thinking_model: string, concurrency_limits: Record<string, number> }} */
@@ -9,12 +10,6 @@
 	export let modelOptions;
 	/** @type {{ claude: boolean, opencode: boolean, pi: boolean, embedded: boolean }} */
 	export let providerEnabled;
-
-	function optionsWithCurrent(opts, current) {
-		if (!current) return opts;
-		if (opts.some((o) => o.id === current)) return opts;
-		return [...opts, { id: current, label: current + ' (not in config)' }];
-	}
 </script>
 
 <ProviderEnableToggle {providerEnabled} provider="opencode" label="🟢 OpenCode" />
