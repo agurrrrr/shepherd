@@ -156,11 +156,14 @@ func (s *Server) handleGetProject(c *fiber.Ctx) error {
 // Body: any of {"hidden": bool, "default_provider": "...", "default_model":
 // "...", "parallelism": int, "worktree_setup": [steps]}. An empty
 // default_provider or default_model clears the field so the project follows
-// the global setting. parallelism 2 or more needs worktree.Supported for the
-// project folder, and lowering it to 1 needs every thread to have merged its
-// changes. worktree_setup steps are validated here: relative paths that stay
-// inside the project folder, kind-specific fields and the step limit. At least
-// one field must be present.
+// the global setting. The model is stored with its provider: a provider change
+// that names no model clears the model, and a model named while the project
+// follows the global provider sets default_provider to that provider (the
+// answer carries the stored pair). parallelism 2 or more needs
+// worktree.Supported for the project folder, and lowering it to 1 needs every
+// thread to have merged its changes. worktree_setup steps are validated here:
+// relative paths that stay inside the project folder, kind-specific fields and
+// the step limit. At least one field must be present.
 func (s *Server) handleUpdateProject(c *fiber.Ctx) error {
 	name := paramDecoded(c, "name")
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/spf13/viper"
 
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 )
@@ -73,23 +74,67 @@ func TestProjectDefaultsRoundTrip(t *testing.T) {
 		t.Fatalf("invalid provider: code = %d, want 400", code)
 	}
 
-	// Empty provider clears it (follow global default); the model stays.
+	// Empty provider clears it (follow global default). The model was picked
+	// for opencode, so it goes with it.
 	code, out = sheepJSON(t, app, http.MethodPatch, "/api/projects/목장", map[string]any{"default_provider": ""})
 	if code != fiber.StatusOK {
 		t.Fatalf("clear: code=%d out=%v", code, out)
 	}
 	p, _ = client.Project.Query().Where(entProject.Name("목장")).Only(ctx)
-	if p.DefaultProvider != "" {
-		t.Errorf("default_provider = %q after clear, want empty", p.DefaultProvider)
-	}
-	if p.DefaultModel != "kimi-k2" {
-		t.Errorf("default_model should be untouched by a provider-only patch, got %q", p.DefaultModel)
+	if p.DefaultProvider != "" || p.DefaultModel != "" {
+		t.Errorf("after clear = %q/%q, want both empty", p.DefaultProvider, p.DefaultModel)
 	}
 
 	// Nothing to update → 400.
 	code, _ = sheepJSON(t, app, http.MethodPatch, "/api/projects/목장", map[string]any{})
 	if code != fiber.StatusBadRequest {
 		t.Errorf("empty patch: code = %d, want 400", code)
+	}
+}
+
+// The default model is stored with the provider it was picked for (shepherd
+// #79): an embedded endpoint left on a project that moved to Claude reached
+// `claude --model`.
+func TestProjectDefaultModelStaysWithItsProvider(t *testing.T) {
+	client := withSheepTestEnv(t)
+	ctx := context.Background()
+	client.Project.Create().SetName("목장").SetPath("/tmp/목장").SaveX(ctx)
+	viper.Set("default_provider", "embedded")
+	t.Cleanup(func() { viper.Set("default_provider", nil) })
+
+	app := projectDefaultsApp(t)
+	steps := []struct {
+		name         string
+		patch        map[string]any
+		wantProvider string
+		wantModel    string
+	}{
+		{"model on a project that follows the global provider fixes that provider",
+			map[string]any{"default_model": "qwen3.8-flash-next2"}, "embedded", "qwen3.8-flash-next2"},
+		{"another provider drops the model",
+			map[string]any{"default_provider": "claude"}, "claude", ""},
+		{"a model of the new provider is kept",
+			map[string]any{"default_model": "opus"}, "claude", "opus"},
+		{"auto runs on claude and keeps its model",
+			map[string]any{"default_provider": "auto"}, "auto", "opus"},
+		{"provider and model together are stored as sent",
+			map[string]any{"default_provider": "embedded", "default_model": "qwen3.8-flash-next2"}, "embedded", "qwen3.8-flash-next2"},
+		{"hidden alone leaves the pair",
+			map[string]any{"hidden": false}, "embedded", "qwen3.8-flash-next2"},
+	}
+	for _, step := range steps {
+		code, out := sheepJSON(t, app, http.MethodPatch, "/api/projects/목장", step.patch)
+		if code != fiber.StatusOK {
+			t.Fatalf("%s: code=%d out=%v", step.name, code, out)
+		}
+		data := out["data"].(map[string]any)
+		if data["default_provider"] != step.wantProvider || data["default_model"] != step.wantModel {
+			t.Fatalf("%s: answer = %v/%v, want %s/%s", step.name, data["default_provider"], data["default_model"], step.wantProvider, step.wantModel)
+		}
+		p := client.Project.Query().Where(entProject.Name("목장")).OnlyX(ctx)
+		if p.DefaultProvider != step.wantProvider || p.DefaultModel != step.wantModel {
+			t.Fatalf("%s: stored = %s/%s, want %s/%s", step.name, p.DefaultProvider, p.DefaultModel, step.wantProvider, step.wantModel)
+		}
 	}
 }
 

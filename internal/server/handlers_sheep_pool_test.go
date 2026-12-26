@@ -14,6 +14,7 @@ import (
 
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/internal/names"
 )
 
 // Sheep pool API (#11): POST /api/sheep carries model, GET returns model and
@@ -32,6 +33,7 @@ func sheepPoolApp(t *testing.T) *fiber.App {
 	app.Get("/api/sheep", s.handleListSheep)
 	app.Post("/api/sheep", s.handleCreateSheep)
 	app.Get("/api/sheep/:name", s.handleGetSheep)
+	app.Patch("/api/sheep/:name/provider", s.handleUpdateSheepProvider)
 	app.Patch("/api/sheep/:name/model", s.handleUpdateSheepModel)
 	return app
 }
@@ -139,6 +141,80 @@ func TestSheepModelPatchAndRead(t *testing.T) {
 	code, _ = sheepJSON(t, app, http.MethodPatch, "/api/sheep/없는양/model", map[string]any{"model": "opus"})
 	if code != fiber.StatusNotFound {
 		t.Errorf("unknown sheep: code = %d, want 404", code)
+	}
+}
+
+// A sheep's model was picked for its provider (shepherd #79): an embedded
+// endpoint left on a sheep that moved to Claude reached `claude --model`.
+func TestSheepProviderChangeDropsModel(t *testing.T) {
+	client := withSheepTestEnv(t)
+	ctx := context.Background()
+	app := sheepPoolApp(t)
+
+	client.Sheep.Create().SetName("메에롱").SetProvider("embedded").SetModel("qwen3.8-flash-next2").SaveX(ctx)
+
+	steps := []struct {
+		name      string
+		provider  string
+		setModel  string
+		wantModel string
+	}{
+		{"same provider keeps the model", "embedded", "", "qwen3.8-flash-next2"},
+		{"another provider drops it", "claude", "", ""},
+		{"auto runs on claude and keeps a claude model", "auto", "opus", "opus"},
+		{"back to claude keeps it too", "claude", "", "opus"},
+		{"embedded drops the claude model", "embedded", "", ""},
+	}
+	for _, step := range steps {
+		if step.setModel != "" {
+			if code, out := sheepJSON(t, app, http.MethodPatch, "/api/sheep/메에롱/model", map[string]any{"model": step.setModel}); code != fiber.StatusOK {
+				t.Fatalf("%s: set model: code=%d out=%v", step.name, code, out)
+			}
+		}
+		code, out := sheepJSON(t, app, http.MethodPatch, "/api/sheep/메에롱/provider", map[string]any{"provider": step.provider})
+		if code != fiber.StatusOK {
+			t.Fatalf("%s: code=%d out=%v", step.name, code, out)
+		}
+		s := client.Sheep.Query().Where(sheep.Name("메에롱")).OnlyX(ctx)
+		if string(s.Provider) != step.provider || s.Model != step.wantModel {
+			t.Fatalf("%s: stored = %s/%q, want %s/%q", step.name, s.Provider, s.Model, step.provider, step.wantModel)
+		}
+	}
+
+	if code, _ := sheepJSON(t, app, http.MethodPatch, "/api/sheep/없는양/provider", map[string]any{"provider": "claude"}); code != fiber.StatusBadRequest {
+		t.Errorf("unknown sheep: code = %d, want 400", code)
+	}
+}
+
+// The manager's tasks run on the shepherd_model setting. It follows the
+// manager's provider on this endpoint too, the one `shepherd set-provider`
+// and API callers use instead of the shepherd settings.
+func TestManagerProviderChangeDropsShepherdModel(t *testing.T) {
+	client := withSheepTestEnv(t)
+	app := sheepPoolApp(t)
+	client.Sheep.Create().SetName(names.ManagerName).SetProvider("embedded").SaveX(context.Background())
+	t.Cleanup(func() { viper.Set("shepherd_model", nil) })
+
+	steps := []struct {
+		name      string
+		setting   string
+		provider  string
+		wantModel string
+	}{
+		{"same provider keeps the setting", "qwen3.8-flash-next2", "embedded", "qwen3.8-flash-next2"},
+		{"another provider drops it", "qwen3.8-flash-next2", "claude", ""},
+		{"auto runs on claude and keeps a claude model", "opus", "auto", "opus"},
+		{"embedded drops the claude model", "opus", "embedded", ""},
+	}
+	for _, step := range steps {
+		viper.Set("shepherd_model", step.setting)
+		code, out := sheepJSON(t, app, http.MethodPatch, "/api/sheep/"+names.ManagerName+"/provider", map[string]any{"provider": step.provider})
+		if code != fiber.StatusOK {
+			t.Fatalf("%s: code=%d out=%v", step.name, code, out)
+		}
+		if got := viper.GetString("shepherd_model"); got != step.wantModel {
+			t.Fatalf("%s: shepherd_model = %q, want %q", step.name, got, step.wantModel)
+		}
 	}
 }
 

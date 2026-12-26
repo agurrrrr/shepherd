@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/internal/assign"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/i18n"
@@ -221,7 +222,7 @@ func providerHasSheep(provider string) bool {
 		return false
 	}
 	for _, s := range list {
-		if canonicalProvider(string(s.Provider)) == canonicalProvider(provider) {
+		if assign.Canonical(string(s.Provider)) == assign.Canonical(provider) {
 			return true
 		}
 	}

@@ -82,6 +82,91 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestPrefApply(t *testing.T) {
+	str := func(s string) *string { return &s }
+	tests := []struct {
+		name string
+		pref Pref
+		edit Edit
+		want Pref
+	}{
+		{
+			name: "provider change drops the model of the old provider",
+			pref: Pref{Provider: "embedded", Model: "qwen"},
+			edit: Edit{Provider: str("claude")},
+			want: Pref{Provider: "claude"},
+		},
+		{
+			name: "following the level below drops the model",
+			pref: Pref{Provider: "embedded", Model: "qwen"},
+			edit: Edit{Provider: str("")},
+			want: Pref{},
+		},
+		{
+			name: "provider change with its own model keeps that model",
+			pref: Pref{Provider: "embedded", Model: "qwen"},
+			edit: Edit{Provider: str("claude"), Model: str("opus")},
+			want: Pref{Provider: "claude", Model: "opus"},
+		},
+		{
+			name: "same provider keeps the model",
+			pref: Pref{Provider: "embedded", Model: "qwen"},
+			edit: Edit{Provider: str("embedded")},
+			want: Pref{Provider: "embedded", Model: "qwen"},
+		},
+		{
+			name: "auto and claude are one provider",
+			pref: Pref{Provider: "claude", Model: "opus"},
+			edit: Edit{Provider: str("auto")},
+			want: Pref{Provider: "auto", Model: "opus"},
+		},
+		{
+			name: "model alone keeps the provider",
+			pref: Pref{Provider: "embedded", Model: "qwen"},
+			edit: Edit{Model: str("gemma")},
+			want: Pref{Provider: "embedded", Model: "gemma"},
+		},
+		{
+			name: "model without a provider takes the inherited provider",
+			pref: Pref{},
+			edit: Edit{Model: str("qwen")},
+			want: Pref{Provider: "inherited", Model: "qwen"},
+		},
+		{
+			name: "clearing the model leaves the level following",
+			pref: Pref{},
+			edit: Edit{Model: str("")},
+			want: Pref{},
+		},
+		{
+			name: "a model stored without a provider does not survive a provider",
+			pref: Pref{Model: "qwen"},
+			edit: Edit{Provider: str("claude")},
+			want: Pref{Provider: "claude"},
+		},
+		{
+			name: "empty edit changes nothing",
+			pref: Pref{Provider: "claude", Model: "opus"},
+			edit: Edit{},
+			want: Pref{Provider: "claude", Model: "opus"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.pref.Apply(tc.edit, "inherited"); got != tc.want {
+				t.Fatalf("%+v.Apply(provider=%v, model=%v) = %+v, want %+v", tc.pref, deref(tc.edit.Provider), deref(tc.edit.Model), got, tc.want)
+			}
+		})
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "<nil>"
+	}
+	return *s
+}
+
 func TestPick(t *testing.T) {
 	base := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 	sheep := func(name, provider, model string, idleMin int) Sheep {

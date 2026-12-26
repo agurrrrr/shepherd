@@ -17,6 +17,7 @@ import (
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 	entsheep "github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/internal/assign"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/i18n"
@@ -38,13 +39,16 @@ type CreateInput struct {
 	Body     string // optional description
 	Goal     string // optional success criteria
 	Provider string // optional provider override for tasks of this issue; empty = project default
-	Model    string // optional model override; empty = project default
+	Model    string // optional model override; empty = provider default. Without Provider it fixes the issue to the provider its project gives it now
 	ParentID *int   // optional parent issue ID (same project)
 }
 
 // UpdateInput holds optional fields for partial update. Nil pointer = leave unchanged.
 // ParentID: nil = leave; pointer to 0 = clear parent; pointer to positive = set parent.
 // Provider/Model: pointer to "" clears the override (fall back to project default).
+// The model stays next to the provider it was chosen for (assign.Pref.Apply): a
+// Provider change without Model clears the model, and a Model on an issue
+// without a provider fixes the issue to the provider its project gives it now.
 type UpdateInput struct {
 	Title    *string
 	Type     *string
@@ -203,13 +207,14 @@ func Create(in CreateInput) (*ent.Issue, error) {
 		}
 	}
 
+	pref := assign.Pref{}.Apply(assign.Edit{Provider: &in.Provider, Model: &in.Model}, inheritedProvider(project))
 	create := client.Issue.Create().
 		SetTitle(in.Title).
 		SetType(entIssue.Type(issueType)).
 		SetBody(in.Body).
 		SetGoal(in.Goal).
-		SetProvider(in.Provider).
-		SetModel(in.Model).
+		SetProvider(pref.Provider).
+		SetModel(pref.Model).
 		SetProject(project)
 	if in.ParentID != nil && *in.ParentID > 0 {
 		create = create.SetParentID(*in.ParentID)
@@ -518,17 +523,20 @@ func Update(projectName string, id int, in UpdateInput) (*ent.Issue, error) {
 		if err := validateProvider(*in.Provider); err != nil {
 			return nil, err
 		}
-		if *in.Provider == "" {
+	}
+	if in.Provider != nil || in.Model != nil {
+		pref := assign.Pref{Provider: iss.Provider, Model: iss.Model}.Apply(
+			assign.Edit{Provider: in.Provider, Model: in.Model},
+			inheritedProvider(iss.Edges.Project))
+		if pref.Provider == "" {
 			update = update.ClearProvider()
 		} else {
-			update = update.SetProvider(*in.Provider)
+			update = update.SetProvider(pref.Provider)
 		}
-	}
-	if in.Model != nil {
-		if *in.Model == "" {
+		if pref.Model == "" {
 			update = update.ClearModel()
 		} else {
-			update = update.SetModel(*in.Model)
+			update = update.SetModel(pref.Model)
 		}
 	}
 	if in.Status != nil {
@@ -996,6 +1004,15 @@ func validateType(t string) error {
 	default:
 		return fmt.Errorf("invalid type %q: must be one of %s", t, strings.Join(ValidTypes, ", "))
 	}
+}
+
+// inheritedProvider is the provider an issue of p runs on when the issue names
+// none: the project default, then the global default.
+func inheritedProvider(p *ent.Project) string {
+	if p.DefaultProvider != "" {
+		return p.DefaultProvider
+	}
+	return config.GetString("default_provider")
 }
 
 // validateProvider accepts an empty value (fall back to the project default)

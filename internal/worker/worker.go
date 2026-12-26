@@ -10,6 +10,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent"
 	"github.com/agurrrrr/shepherd/ent/sheep"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
+	"github.com/agurrrrr/shepherd/internal/assign"
 	"github.com/agurrrrr/shepherd/internal/browser"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
@@ -320,28 +321,51 @@ func Rename(oldName, newName string) error {
 }
 
 // UpdateProvider updates the provider of a sheep. Thread sessions stay: a
-// thread resumes its session only on the provider that created it.
+// thread resumes its session only on the provider that created it. A model
+// belongs to the provider it was chosen for, so a change to another provider
+// clears the sheep's model (assign.Pref.Apply) and, for the manager, the
+// shepherd_model setting its tasks run on.
 func UpdateProvider(name string, provider string) error {
 	ctx := context.Background()
-	client := db.Client()
 
 	// Validate provider
 	if err := sheep.ProviderValidator(sheep.Provider(provider)); err != nil {
 		return fmt.Errorf("'%s' is not a valid provider (claude, opencode, pi, grok, codex, antigravity, embedded, magi, auto)", provider)
 	}
 
-	count, err := client.Sheep.Update().
-		Where(sheep.Name(name)).
-		SetProvider(sheep.Provider(provider)).
-		Save(ctx)
+	tx, err := db.Client().Tx(ctx)
 	if err != nil {
+		return fmt.Errorf("failed to start transaction: %w", err)
+	}
+	s, err := tx.Sheep.Query().Where(sheep.Name(name)).Only(ctx)
+	if err != nil {
+		_ = tx.Rollback()
+		if ent.IsNotFound(err) {
+			return fmt.Errorf("'%s' not found", name)
+		}
 		return fmt.Errorf("failed to update sheep provider: %w", err)
 	}
-	if count == 0 {
-		return fmt.Errorf("'%s' not found", name)
-	}
 
-	return nil
+	edit := assign.Edit{Provider: &provider}
+	if names.IsManager(s.Name) {
+		setting := assign.Pref{Provider: string(s.Provider), Model: config.GetString("shepherd_model")}
+		if setting.Model != "" && setting.Apply(edit, "").Model == "" {
+			if err := config.Set("shepherd_model", ""); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("failed to update sheep provider: %w", err)
+			}
+		}
+	}
+	next := assign.Pref{Provider: string(s.Provider), Model: s.Model}.Apply(edit, "")
+	update := tx.Sheep.UpdateOneID(s.ID).SetProvider(sheep.Provider(next.Provider))
+	if next.Model == "" {
+		update = update.ClearModel()
+	}
+	if _, err := update.Save(ctx); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed to update sheep provider: %w", err)
+	}
+	return tx.Commit()
 }
 
 // UpdateModel updates the model of a sheep. An empty model clears the field so

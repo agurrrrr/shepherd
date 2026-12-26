@@ -134,15 +134,7 @@
 	});
 
 	async function onProviderChange(e) {
-		const value = e.target.value;
-		const opts = modelOptions[value || projectDefaultProvider || globalDefaultProvider] || [];
-		// A model belonging to the old provider would not run on the new one,
-		// so clear it together with the provider change.
-		if (modelSel && !opts.some((o) => o.id === modelSel)) {
-			await patchIssue({ provider: value, model: '' });
-		} else {
-			await patchIssue({ provider: value });
-		}
+		await patchIssue({ provider: e.target.value });
 	}
 
 	async function onModelChange(e) {

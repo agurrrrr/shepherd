@@ -114,6 +114,19 @@ the first level that sets one. The model is then taken from that same level
 or a higher one; models below the provider's level are ignored because they
 may belong to a different provider.
 
+**Stored preferences** (`Pref.Apply`): a project, an issue and a sheep store a
+provider and a model, and a model means something only to the provider it was
+chosen for. Every writer passes a change through `Pref.Apply`, so the two stay
+together: a change to another provider drops the model unless the same change
+names one, and a model stored where no provider is set takes the provider that
+level follows at that moment (the project default, then the global default).
+`auto` and `claude` count as one provider. A retry does not copy the model of
+the failed run unless the task itself names the provider; it is assigned again
+from these levels. On the first start after this rule, `db.RepairStoredModels`
+clears embedded endpoint IDs left under another provider and gives models
+without a provider the one they follow; `PRAGMA user_version` makes it run once
+per database.
+
 **Sheep pick** (`Pick`):
 
 - A task pinned to a sheep (`sheep_name`) has only that sheep as a candidate:
@@ -174,7 +187,7 @@ internal/
 │   └── router.go        # Auto-select logic based on prompt analysis
 │
 ├── assign/              # Pure provider/model resolution and idle sheep pick
-│   └── assign.go        # Resolve, Pick, Requirement, Choice
+│   └── assign.go        # Resolve, Pick, Pref.Apply, Requirement, Choice
 │
 ├── browser/             # Browser automation (Rod)
 │   ├── manager.go       # Browser lifecycle (launch, connect, close)
