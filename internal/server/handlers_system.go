@@ -112,6 +112,7 @@ func (s *Server) handleGetConfig(c *fiber.Ctx) error {
 		"model_claude":                    config.GetString("model_claude"),
 		"effort_claude":                   config.GetString("effort_claude"),
 		"model_opencode":                  config.GetString("model_opencode"),
+		"effort_opencode":                 config.GetString("effort_opencode"),
 		"model_pi":                        config.GetString("model_pi"),
 		"model_grok":                      config.GetString("model_grok"),
 		"effort_grok":                     config.GetString("effort_grok"),
@@ -193,7 +194,7 @@ func modelOptionsFor(provider, defaultLabel string) ([]modelOption, bool) {
 	case "opencode":
 		opts := []modelOption{{ID: "", Label: defaultLabel}}
 		for _, m := range config.ListOpenCodeModels() {
-			opts = append(opts, modelOption{ID: m.ID, Label: m.Label})
+			opts = append(opts, modelOption{ID: m.ID, Label: m.Label, EffortLevels: m.EffortLevels})
 		}
 		return opts, true
 	case "pi":
@@ -374,6 +375,7 @@ func (s *Server) handleUpdateConfig(c *fiber.Ctx) error {
 		"model_claude":                    true,
 		"effort_claude":                   true,
 		"model_opencode":                  true,
+		"effort_opencode":                 true,
 		"model_pi":                        true,
 		"model_grok":                      true,
 		"effort_grok":                     true,

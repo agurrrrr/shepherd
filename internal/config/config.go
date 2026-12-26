@@ -272,6 +272,7 @@ func Init() error {
 	viper.SetDefault("model_claude", "")
 	viper.SetDefault("effort_claude", "")
 	viper.SetDefault("model_opencode", "")
+	viper.SetDefault("effort_opencode", "")
 	viper.SetDefault("model_pi", "")
 	viper.SetDefault("model_grok", "")
 	viper.SetDefault("effort_grok", "")

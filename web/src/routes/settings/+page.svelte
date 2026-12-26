@@ -190,6 +190,7 @@
 			model_claude: configData.model_claude || '',
 			effort_claude: configData.effort_claude || '',
 			model_opencode: configData.model_opencode || '',
+			effort_opencode: configData.effort_opencode || '',
 			model_pi: configData.model_pi || '',
 			model_grok: configData.model_grok || '',
 			effort_grok: configData.effort_grok || '',

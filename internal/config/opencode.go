@@ -306,25 +306,43 @@ func ReadOpenCodeNativeModel() string {
 type OpenCodeModelOption struct {
 	ID    string `json:"id"`    // "<provider>/<model_key>" — passed to `opencode run -m`
 	Label string `json:"label"` // human-readable display name
+	// EffortLevels are the `variants` names from `opencode models --verbose`,
+	// in the CLI's order. Empty means the model takes no variant; nil means
+	// the list does not say.
+	EffortLevels []string `json:"effort_levels,omitzero"`
 }
 
 // ListOpenCodeModels returns the selectable OpenCode models exactly as reported
-// by `opencode models`. The list is captured once when the daemon starts
-// (InitOpenCodeModelList) instead of being derived from OpenCode's config.json,
-// so it reflects what `opencode run -m` actually accepts (including built-in
-// providers such as opencode/* and opencode-go/*).
+// by `opencode models --verbose`. The list is captured once when the daemon
+// starts (InitOpenCodeModelList) instead of being derived from OpenCode's
+// config.json, so it reflects what `opencode run -m` actually accepts (including
+// built-in providers such as opencode/* and opencode-go/*). It only reads the
+// cache and never starts the CLI.
 func ListOpenCodeModels() []OpenCodeModelOption {
-	cliIDs := CachedOpenCodeCLIModels()
-	out := make([]OpenCodeModelOption, 0, len(cliIDs))
-	seen := make(map[string]bool, len(cliIDs))
-	for _, id := range cliIDs {
-		if seen[id] {
+	cliModels := CachedOpenCodeCLIModelOptions()
+	out := make([]OpenCodeModelOption, 0, len(cliModels))
+	seen := make(map[string]bool, len(cliModels))
+	for _, m := range cliModels {
+		if m.ID == "" || seen[m.ID] {
 			continue
 		}
-		seen[id] = true
-		out = append(out, OpenCodeModelOption{ID: id, Label: id})
+		seen[m.ID] = true
+		out = append(out, OpenCodeModelOption{ID: m.ID, Label: m.ID, EffortLevels: m.EffortLevels})
 	}
 	return out
+}
+
+// OpenCodeEffortLevels returns the variant names the cached
+// `opencode models --verbose` list gives for model. It has the meaning of
+// CLIModelOption.EffortLevels: nil when the list does not say, an empty slice
+// when the model takes no variant.
+func OpenCodeEffortLevels(model string) []string {
+	for _, m := range CachedOpenCodeCLIModelOptions() {
+		if m.ID == model {
+			return m.EffortLevels
+		}
+	}
+	return nil
 }
 
 // opencodeModelsTimeout bounds `opencode models`, which loads every provider
@@ -369,52 +387,196 @@ func parseOpenCodeModelsOutput(out string) []string {
 	return ids
 }
 
+// ListOpenCodeCLIModelOptions runs `opencode models --verbose` in dir and
+// returns each "<provider>/<model>" with the variant names it reports. The
+// output's options and headers can hold provider settings, so only the id and
+// the variant names are decoded.
+func ListOpenCodeCLIModelOptions(ctx context.Context, dir string) ([]OpenCodeModelOption, error) {
+	ctx, cancel := context.WithTimeout(ctx, opencodeModelsTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, GetOpenCodeBinary(), "models", "--verbose")
+	cmd.Dir = dir
+	procutil.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	return parseOpenCodeModelsVerboseOutput(string(out)), nil
+}
+
+func parseOpenCodeModelsVerboseOutput(out string) []OpenCodeModelOption {
+	out = ansiEscapeRe.ReplaceAllString(out, "")
+	lines := strings.Split(out, "\n")
+	var models []OpenCodeModelOption
+	for i := 0; i < len(lines); i++ {
+		id, ok := openCodeModelIDLine(lines[i])
+		if !ok {
+			continue
+		}
+		opt := OpenCodeModelOption{ID: id, Label: id}
+		j := i + 1
+		for j < len(lines) && strings.TrimSpace(lines[j]) == "" {
+			j++
+		}
+		if j >= len(lines) || strings.TrimSpace(lines[j]) != "{" {
+			models = append(models, opt)
+			i = j - 1
+			continue
+		}
+		var buf strings.Builder
+		depth, end := 0, j
+		broken := false
+		for k := j; k < len(lines); k++ {
+			if k > j {
+				if _, isID := openCodeModelIDLine(lines[k]); isID {
+					broken = true
+					end = k - 1
+					break
+				}
+			}
+			line := lines[k]
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+			depth += jsonBraceDelta(line)
+			end = k
+			if depth <= 0 {
+				break
+			}
+		}
+		if !broken && depth == 0 {
+			opt.EffortLevels = parseOpenCodeVariants(buf.String())
+		}
+		models = append(models, opt)
+		i = end
+	}
+	return models
+}
+
+func openCodeModelIDLine(raw string) (string, bool) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.ContainsAny(line, " \t\r\"{}[],") {
+		return "", false
+	}
+	if i := strings.Index(line, "/"); i <= 0 || i == len(line)-1 {
+		return "", false
+	}
+	return line, true
+}
+
+func jsonBraceDelta(line string) int {
+	delta := 0
+	inString, escaped := false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				escaped = true
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			delta++
+		case '}':
+			delta--
+		}
+	}
+	return delta
+}
+
+func parseOpenCodeVariants(jsonText string) []string {
+	var obj struct {
+		Variants json.RawMessage `json:"variants"`
+	}
+	if err := json.Unmarshal([]byte(jsonText), &obj); err != nil {
+		return nil
+	}
+	raw := bytes.TrimSpace(obj.Variants)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	names := []string{}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		name, ok := key.(string)
+		if !ok {
+			return nil
+		}
+		var discard json.RawMessage
+		if err := dec.Decode(&discard); err != nil {
+			return nil
+		}
+		names = append(names, name)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil
+	}
+	return names
+}
+
 var opencodeCLIModelsCache struct {
 	mu      sync.RWMutex
-	ids     []string
+	models  []OpenCodeModelOption
 	fetched bool
 }
 
-// InitOpenCodeModelList queries `opencode models` once at daemon startup and
-// caches the result. The Settings model selector only ever reads this cache, so
-// the CLI is not spawned again while the daemon is running. If the call fails
-// the cache stays empty and CachedOpenCodeCLIModels retries lazily.
+// InitOpenCodeModelList queries `opencode models --verbose` once at daemon
+// startup and caches the result. The Settings model selector only ever reads
+// this cache, so reading the list never spawns the CLI. The CLI of a disabled
+// provider is not started (#54).
 func InitOpenCodeModelList() {
 	refreshOpenCodeCLIModels()
 }
 
-// CachedOpenCodeCLIModels returns the `opencode models` list captured by
-// InitOpenCodeModelList. If the daemon has not initialized it yet (e.g. in
-// tests or one-shot CLI paths), the CLI runs synchronously on first use.
-func CachedOpenCodeCLIModels() []string {
+// CachedOpenCodeCLIModelOptions returns the list captured by
+// InitOpenCodeModelList. It never starts the CLI.
+func CachedOpenCodeCLIModelOptions() []OpenCodeModelOption {
 	c := &opencodeCLIModelsCache
 	c.mu.RLock()
-	if c.fetched {
-		ids := c.ids
-		c.mu.RUnlock()
-		return ids
+	defer c.mu.RUnlock()
+	if !c.fetched {
+		return nil
 	}
-	c.mu.RUnlock()
-	return refreshOpenCodeCLIModels()
+	return c.models
 }
 
-func refreshOpenCodeCLIModels() []string {
+func refreshOpenCodeCLIModels() {
 	if !IsProviderEnabled("opencode") {
-		return nil
+		return
 	}
 	dir, _ := os.UserHomeDir()
-	ids, err := ListOpenCodeCLIModels(context.Background(), dir)
+	models, err := ListOpenCodeCLIModelOptions(context.Background(), dir)
 	if err != nil {
-		log.Printf("[opencode] `opencode models` failed: %v", err)
-		return nil
+		log.Printf("[opencode] `opencode models --verbose` failed: %v", err)
+		return
 	}
 
 	c := &opencodeCLIModelsCache
 	c.mu.Lock()
-	c.ids = ids
+	c.models = models
 	c.fetched = true
 	c.mu.Unlock()
-	return ids
 }
 
 // DiagnoseOpenCodeModel returns a hint when model is not something OpenCode
