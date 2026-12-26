@@ -48,6 +48,7 @@ func executeWithGrok(ctx context.Context, sheepName, projectPath, sessionID, pro
 	// --always-approve        → auto-approve all tool executions (no prompts).
 	args := []string{"--output-format", "streaming-json", "--always-approve"}
 	args = append(args, grokModelArgs(opts.Model)...)
+	args = append(args, grokEffortArgs(opts)...)
 	// Background-wait policy (#619): grok's built-in 10-minute cap stops the
 	// background work a long task is waiting on and exits 1, so we always pass
 	// an explicit limit from config.
@@ -221,6 +222,19 @@ func grokModelArgs(modelOverride string) []string {
 		return nil
 	}
 	return []string{"-m", m}
+}
+
+// grokEffortArgs returns ["--effort", "<level>"] from the effort_grok setting
+// when the run's model takes it, or nil. grok 1.0.116 accepts --effort as the
+// alias of --reasoning-effort; the canonical levels live in
+// config.GrokEffortLevels.
+func grokEffortArgs(opts InteractiveOptions) []string {
+	model := runModel(opts.Model, "model_grok")
+	levels := config.GrokEffortLevels(model)
+	if effort := effortForRun("grok", model, levels, opts.OnOutput); effort != "" {
+		return []string{"--effort", effort}
+	}
+	return nil
 }
 
 // maxGrokStderrBytes bounds the mirrored stderr kept for error classification.
