@@ -192,21 +192,22 @@
 		sheepList.some((s) => s.provider === effectiveProvider || (effectiveProvider === 'claude' && s.provider === 'auto'))
 	);
 
-	async function changeDefaultProvider(e) {
-		const value = e.target.value;
-		const res = await apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, { default_provider: value });
-		if (res?.success) {
-			project = { ...project, default_provider: res.data?.default_provider ?? value };
-			await loadSheepPool();
+	// The server keeps the model with the provider it was picked for, so one
+	// change can move both fields; the answer carries the stored pair.
+	async function saveDefaults(change) {
+		const res = await apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, change);
+		if (res?.success && res.data) {
+			project = { ...project, default_provider: res.data.default_provider, default_model: res.data.default_model };
 		}
+		return !!res?.success;
+	}
+
+	async function changeDefaultProvider(e) {
+		if (await saveDefaults({ default_provider: e.target.value })) await loadSheepPool();
 	}
 
 	async function changeDefaultModel(e) {
-		const value = e.target.value;
-		const res = await apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, { default_model: value });
-		if (res?.success) {
-			project = { ...project, default_model: res.data?.default_model ?? value };
-		}
+		await saveDefaults({ default_model: e.target.value });
 	}
 
 	async function loadSheepPool() {
@@ -217,6 +218,8 @@
 	// One-time migration (#11): the per-project model choice used to live in
 	// the browser (shepherd_model_by_project). Move it to the server's project
 	// default model when that field is still empty, then drop the local copy.
+	// The browser never stored which provider the model was picked for, so it
+	// moves only when the project's provider offers that model.
 	function migrateBrowserModelChoice() {
 		let stored = null;
 		try {
@@ -229,11 +232,8 @@
 		} catch {
 			return;
 		}
-		if (stored && project && !project.default_model) {
-			apiPatch(`/api/projects/${encodeURIComponent(projectName)}`, { default_model: stored })
-				.then((res) => {
-					if (res?.success) project = { ...project, default_model: res.data?.default_model ?? stored };
-				});
+		if (stored && project && !project.default_model && providerHasModel && activeModelOptions.some((o) => o.id === stored)) {
+			saveDefaults({ default_model: stored });
 		}
 	}
 

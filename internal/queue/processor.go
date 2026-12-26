@@ -310,7 +310,7 @@ func (p *Processor) stopTasksStoppedElsewhere() {
 // runtime "auto" provider currently routes to Claude, so it folds into Claude's
 // group. An empty effective model yields a provider-only key (e.g. "opencode").
 func groupKey(provider, model string) string {
-	p := canonicalProvider(provider)
+	p := assign.Canonical(provider)
 	model = strings.TrimSpace(model)
 	if model == "" {
 		switch p {
@@ -343,15 +343,6 @@ func groupKey(provider, model string) string {
 	return p + "/" + model
 }
 
-// canonicalProvider folds the runtime alias "auto" into "claude", the provider
-// it runs on, so auto and claude sheep, requirements and groups match.
-func canonicalProvider(provider string) string {
-	if provider == "auto" {
-		return "claude"
-	}
-	return provider
-}
-
 // groupConcurrencyLimit resolves the configured concurrency limit for a group.
 // It prefers an exact provider/model key, then falls back to the provider-only
 // key (which is what the settings UI configures today). 0 means no group limit.
@@ -362,7 +353,7 @@ func groupConcurrencyLimit(limits map[string]int, groupKey, provider string) int
 	if v, ok := limits[groupKey]; ok {
 		return v
 	}
-	if v, ok := limits[canonicalProvider(provider)]; ok {
+	if v, ok := limits[assign.Canonical(provider)]; ok {
 		return v
 	}
 	return 0
@@ -481,7 +472,7 @@ func (p *Processor) checkAndExecutePendingTasks() {
 			// provider: v0.4.5 rate-limit handoff follow-ups (#675) are pinned
 			// to the original sheep with the target provider in
 			// provider_override. Pick only waits for that sheep to be idle.
-			own := assign.Requirement{Provider: canonicalProvider(string(pinned.Provider))}
+			own := assign.Requirement{Provider: assign.Canonical(string(pinned.Provider))}
 			idle, all := pool.pinnedCandidates(pinned.Name)
 			choice = assign.Pick(own, idle, all, assign.Hint{Pinned: pinned.Name})
 			choice.Provider, choice.Model = req.Provider, req.Model
@@ -646,7 +637,7 @@ func (p *Processor) sheepCandidate(s *ent.Sheep) (assign.Sheep, bool) {
 
 	candidate := assign.Sheep{
 		Name:      s.Name,
-		Provider:  canonicalProvider(string(s.Provider)),
+		Provider:  assign.Canonical(string(s.Provider)),
 		Model:     s.Model,
 		IdleSince: s.UpdatedAt,
 	}
@@ -701,7 +692,7 @@ func taskRequirement(t *ent.Task) assign.Requirement {
 		}
 	}
 	req := assign.Resolve(src)
-	req.Provider = canonicalProvider(req.Provider)
+	req.Provider = assign.Canonical(req.Provider)
 	return req
 }
 

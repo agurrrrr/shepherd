@@ -12,6 +12,7 @@ import (
 	entProject "github.com/agurrrrr/shepherd/ent/project"
 	entTask "github.com/agurrrrr/shepherd/ent/task"
 	entThread "github.com/agurrrrr/shepherd/ent/thread"
+	"github.com/agurrrrr/shepherd/internal/assign"
 	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/wiki"
@@ -270,36 +271,48 @@ func SetHidden(name string, hidden bool) error {
 
 // UpdateDefaults sets the project's default provider and model for task
 // assignment. A nil pointer leaves the field unchanged; an empty string clears
-// it so the field falls back to the global setting. Provider validation lives
-// in the caller (the REST handler answers 400); this only writes the columns.
+// it so the field falls back to the global setting. The model stays next to
+// the provider it was chosen for (assign.Pref.Apply): changing the provider
+// without naming a model clears the model, and naming a model on a project
+// that follows the global provider fixes the project to that provider.
+// Provider validation lives in the caller (the REST handler answers 400); this
+// only writes the columns.
 func UpdateDefaults(name string, provider, model *string) error {
 	ctx := context.Background()
 
-	update := db.Client().Project.Update().Where(entProject.Name(name))
-	if provider != nil {
-		if *provider == "" {
-			update = update.ClearDefaultProvider()
-		} else {
-			update = update.SetDefaultProvider(*provider)
-		}
-	}
-	if model != nil {
-		if *model == "" {
-			update = update.ClearDefaultModel()
-		} else {
-			update = update.SetDefaultModel(*model)
-		}
-	}
-
-	n, err := update.Save(ctx)
+	tx, err := db.Client().Tx(ctx)
 	if err != nil {
+		return fmt.Errorf("failed to start transaction: %w", err)
+	}
+	p, err := tx.Project.Query().Where(entProject.Name(name)).Only(ctx)
+	if err != nil {
+		_ = tx.Rollback()
+		if ent.IsNotFound(err) {
+			return fmt.Errorf("project '%s' not found", name)
+		}
 		return fmt.Errorf("failed to update project: %w", err)
 	}
-	if n == 0 {
-		return fmt.Errorf("project '%s' not found", name)
-	}
 
-	return nil
+	next := assign.Pref{Provider: p.DefaultProvider, Model: p.DefaultModel}.Apply(
+		assign.Edit{Provider: provider, Model: model},
+		config.GetString("default_provider"))
+
+	update := tx.Project.UpdateOneID(p.ID)
+	if next.Provider == "" {
+		update = update.ClearDefaultProvider()
+	} else {
+		update = update.SetDefaultProvider(next.Provider)
+	}
+	if next.Model == "" {
+		update = update.ClearDefaultModel()
+	} else {
+		update = update.SetDefaultModel(next.Model)
+	}
+	if _, err := update.Save(ctx); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed to update project: %w", err)
+	}
+	return tx.Commit()
 }
 
 // MaxParallelism is the ceiling of a project's parallelism. Beyond it the

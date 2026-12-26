@@ -150,7 +150,7 @@
 			</div>
 			<div class="form-group">
 				<label for="sheep-add-provider">{$t('sheep.provider')}</label>
-				<select id="sheep-add-provider" class="input" bind:value={newProvider}>
+				<select id="sheep-add-provider" class="input" bind:value={newProvider} onchange={() => (newModel = '')}>
 					{#each PROVIDER_OPTIONS as opt}
 						<option value={opt.value}>{opt.label}</option>
 					{/each}

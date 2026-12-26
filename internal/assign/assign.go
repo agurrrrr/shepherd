@@ -16,6 +16,16 @@
 //	pick := assign.Pick(req, idleSheep, allSheep, assign.Hint{Pinned: pinnedSheepName, Last: lastSheepName})
 //	// pick.Sheep, pick.Provider, pick.Model or pick.Reason
 //	// (NoSheepForProvider | AllBusy | PinnedBusy | PinnedMissing)
+//
+// A project, an issue and a sheep store such a preference. Their writers pass
+// every change through Pref.Apply, which keeps a stored model next to the
+// provider it was chosen for:
+//
+//	next := assign.Pref{Provider: project.DefaultProvider, Model: project.DefaultModel}.Apply(
+//	    assign.Edit{Provider: body.DefaultProvider, Model: body.DefaultModel},
+//	    globalDefaultProvider)
+//	// {embedded, qwen} + provider "claude"  -> {claude, ""}
+//	// {"", ""}         + model "qwen"       -> {globalDefaultProvider, qwen}
 package assign
 
 import "time"
@@ -25,6 +35,47 @@ import "time"
 type Pref struct {
 	Provider string
 	Model    string
+}
+
+// Edit is a change to a stored preference. A nil field is left as it is.
+type Edit struct {
+	Provider *string
+	Model    *string
+}
+
+// Apply returns the preference to store after e. A model means something only
+// to the provider it was chosen for, so the two are stored together:
+//
+//   - when the provider changes and e names no model, the model is dropped and
+//     the new provider runs its own default;
+//   - when the result has a model but no provider, the provider becomes
+//     inherited, the one the level below supplies at this moment.
+//
+// "auto" and "claude" are one provider here (Canonical).
+func (p Pref) Apply(e Edit, inherited string) Pref {
+	next := p
+	if e.Provider != nil {
+		next.Provider = *e.Provider
+		if e.Model == nil && Canonical(next.Provider) != Canonical(p.Provider) {
+			next.Model = ""
+		}
+	}
+	if e.Model != nil {
+		next.Model = *e.Model
+	}
+	if next.Model != "" && next.Provider == "" {
+		next.Provider = inherited
+	}
+	return next
+}
+
+// Canonical folds the runtime alias "auto" into "claude", the provider it runs
+// on, so auto and claude sheep, requirements, groups and stored models match.
+func Canonical(provider string) string {
+	if provider == "auto" {
+		return "claude"
+	}
+	return provider
 }
 
 // Sources are the preference levels for Resolve, highest priority first.

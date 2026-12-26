@@ -18,6 +18,7 @@ import (
 	"github.com/agurrrrr/shepherd/ent/task"
 	"github.com/agurrrrr/shepherd/ent/thread"
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
+	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/daemon"
 	"github.com/agurrrrr/shepherd/internal/db"
 	"github.com/agurrrrr/shepherd/internal/names"
@@ -257,6 +258,10 @@ func CreateManagerTask(prompt string, sheepID int) (*ent.Task, error) {
 //   - kind: marks the task as a shepherd task — "command" (user instruction),
 //     "review" (delegated-task review), or "patrol". Empty means a normal
 //     manager task without the shepherd semantics.
+//
+// A shepherd task carries shepherd_model as its per-task model, so the run —
+// claude included — picks it up through opts.Model instead of the provider
+// default.
 func CreateManagerTaskWithKind(prompt string, sheepID, priority int, kind string) (*ent.Task, error) {
 	ctx := context.Background()
 	client := db.Client()
@@ -268,6 +273,9 @@ func CreateManagerTaskWithKind(prompt string, sheepID, priority int, kind string
 		SetPriority(priority)
 	if kind != "" {
 		create = create.SetShepherdKind(kind)
+		if model := shepherdModel(); model != "" {
+			create = create.SetModel(model)
+		}
 	}
 
 	t, err := create.Save(ctx)
@@ -344,12 +352,24 @@ func CreateFollowUpTask(parentID int, prompt, model, provider string) (*ent.Task
 	return t, nil
 }
 
+// shepherdModel is the model shepherd (목자) tasks run on: the shepherd_model
+// setting, or "" for the default of the manager's provider.
+func shepherdModel() string {
+	return strings.TrimSpace(config.GetString("shepherd_model"))
+}
+
 // CreateRetryTask enqueues a fresh copy of a failed or stopped task. orig must
 // be loaded with its sheep, project, issue and thread edges (GetTask does
-// that). The copy keeps the prompt, project, issue link, thread, priority,
-// shepherd kind, and the task-level provider and model, but not the sheep: the
-// processor assigns an idle sheep again. Tasks of the manager (목자) stay
-// pinned to it.
+// that). The copy keeps the prompt, project, issue link, thread, priority and
+// shepherd kind, but not the sheep: the processor assigns an idle sheep again.
+// Tasks of the manager (목자) stay pinned to it.
+//
+// The model on a finished task row is the one that run used. The copy takes it
+// over only together with the provider the task itself names (a handoff
+// follow-up). Without that provider the model came from the issue, the project
+// or the sheep as they were then, and those may name another provider by now,
+// so the copy is assigned from what they say today. A shepherd task takes
+// shepherd_model again, like a new one.
 //
 // The issue link is set in the same INSERT, so a copy for an issue that already
 // has a pending or running task fails with ErrDuplicateActiveTask (#627).
@@ -368,11 +388,16 @@ func CreateRetryTask(orig *ent.Task) (*ent.Task, error) {
 	if threadID > 0 {
 		create = create.SetThreadID(threadID)
 	}
-	if orig.Model != "" {
-		create = create.SetModel(orig.Model)
-	}
-	if orig.ProviderOverride != "" {
+	model := ""
+	switch {
+	case orig.ProviderOverride != "":
 		create = create.SetProviderOverride(orig.ProviderOverride)
+		model = orig.Model
+	case orig.ShepherdKind != "":
+		model = shepherdModel()
+	}
+	if model != "" {
+		create = create.SetModel(model)
 	}
 	if orig.ShepherdKind != "" {
 		create = create.SetShepherdKind(orig.ShepherdKind)

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/agurrrrr/shepherd/ent"
-	"github.com/agurrrrr/shepherd/internal/config"
 	"github.com/agurrrrr/shepherd/internal/queue"
 	"github.com/agurrrrr/shepherd/internal/worker"
 )
@@ -33,11 +32,8 @@ func ValidKind(kind string) bool {
 //
 // priority: user commands pass 1 so a queued command runs ahead of the
 // automatic review/patrol tasks (priority 0). kind must be one of
-// KindCommand/KindReview/KindPatrol.
-//
-// When shepherd_model is configured it is persisted as the task's per-task
-// model override (queue.SetTaskModel), so the run — claude included — picks
-// it up through opts.Model at execution time instead of the provider default.
+// KindCommand/KindReview/KindPatrol. The task runs on shepherd_model
+// (queue.CreateManagerTaskWithKind).
 func EnqueueShepherdTask(kind, prompt string, priority int) (*ent.Task, error) {
 	if !ValidKind(kind) {
 		return nil, fmt.Errorf("invalid shepherd kind: %q", kind)
@@ -51,14 +47,5 @@ func EnqueueShepherdTask(kind, prompt string, priority int) (*ent.Task, error) {
 		return nil, fmt.Errorf("manager sheep not available: %w", err)
 	}
 
-	t, err := queue.CreateManagerTaskWithKind(prompt, mgr.ID, priority, kind)
-	if err != nil {
-		return nil, err
-	}
-
-	if model := strings.TrimSpace(config.GetString("shepherd_model")); model != "" {
-		queue.SetTaskModel(t.ID, model)
-	}
-
-	return t, nil
+	return queue.CreateManagerTaskWithKind(prompt, mgr.ID, priority, kind)
 }

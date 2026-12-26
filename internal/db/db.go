@@ -87,6 +87,26 @@ func Init() error {
 		if migrated != (ThreadMigration{}) {
 			log.Printf("[db] thread migration: %+v in %s", migrated, time.Since(started).Round(time.Millisecond))
 		}
+		if embedded, err := config.LoadEmbeddedConfig(); err != nil {
+			// The repair needs the endpoint IDs to know what to clear, so it
+			// stays due until a start that can read them.
+			log.Printf("[db] stored model repair postponed: %v", err)
+		} else {
+			var endpointIDs []string
+			for _, ep := range embedded.Endpoints {
+				if ep.ID != "" {
+					endpointIDs = append(endpointIDs, ep.ID)
+				}
+			}
+			repaired, err := RepairStoredModels(context.Background(), rawDB, config.GetString("default_provider"), endpointIDs)
+			if err != nil {
+				initErr = err
+				return
+			}
+			if repaired != (StoredModelRepair{}) {
+				log.Printf("[db] stored model repair: %+v", repaired)
+			}
+		}
 
 		// Read-only pool: WAL lets readers run concurrently with the single
 		// writer. query_only(1) makes accidental writes on this handle fail

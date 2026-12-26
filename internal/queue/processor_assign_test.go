@@ -313,6 +313,51 @@ func TestDispatchPicksSheepByProviderPriority(t *testing.T) {
 	}
 }
 
+// A retry is assigned from what its project says today (shepherd #79). The
+// model on a finished row is the one that run resolved from the project as it
+// was then; copied to the retry, it reached the provider the project moved to.
+func TestRetryRunsOnTheProviderAndModelOfToday(t *testing.T) {
+	client := assignTestEnv(t)
+	fake := installFakeExecutors(t, false)
+	ctx := context.Background()
+
+	newSheep(t, client, "엠베", sheep.ProviderEmbedded, "")
+	newSheep(t, client, "마기", sheep.ProviderMagi, "")
+	proj := client.Project.Create().SetName("moved").SetPath(t.TempDir()).
+		SetDefaultProvider("embedded").SetDefaultModel("ep-1").SaveX(ctx)
+	first := newPending(t, client, "work", proj)
+
+	p := NewProcessor(time.Second)
+	p.checkAndExecutePendingTasks()
+	if row := waitTaskSettled(t, client, "엠베", first.ID); row.Model != "ep-1" {
+		t.Fatalf("first run model = %q, want the project's ep-1", row.Model)
+	}
+	finish(t, client, first.ID, task.StatusFailed)
+	client.Project.UpdateOneID(proj.ID).SetDefaultProvider("magi").ClearDefaultModel().ExecX(ctx)
+
+	orig, err := GetTask(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := CreateRetryTask(orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.checkAndExecutePendingTasks()
+	waitTaskSettled(t, client, "마기", retry.ID)
+
+	runs := fake.seen()
+	if len(runs) != 2 {
+		t.Fatalf("runs = %+v, want 2", runs)
+	}
+	if runs[0].Provider != "embedded" || runs[0].Model != "ep-1" {
+		t.Errorf("first run = %+v, want embedded on ep-1", runs[0])
+	}
+	if runs[1].Provider != "magi" || runs[1].Model != "" {
+		t.Errorf("retry = %+v, want magi on its own default model", runs[1])
+	}
+}
+
 // No sheep of the required provider: the task does not wait forever but fails
 // with a reason that names the provider to create a sheep for.
 func TestDispatchFailsWhenNoSheepForProvider(t *testing.T) {

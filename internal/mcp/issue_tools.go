@@ -86,9 +86,9 @@ func getIssueToolsList() []Tool {
 					"provider": {
 						Type:        "string",
 						Enum:        []string{"claude", "opencode", "pi", "grok", "codex", "antigravity", "embedded", "magi", "auto"},
-						Description: "Provider override for this issue's tasks; empty string clears it (follow project default)",
+						Description: "Provider override for this issue's tasks; empty string clears it (follow project default). Changing it without model clears the model",
 					},
-					"model":     {Type: "string", Description: "Model override for this issue's tasks; empty string clears it (follow project default)"},
+					"model":     {Type: "string", Description: "Model override for this issue's tasks, a model of the issue's provider; empty string clears it (provider default). Without a provider it fixes the issue to the provider its project gives it now"},
 					"parent_id": {Type: "number", Description: "Parent issue ID (0 to clear on update)"},
 					"status": {
 						Type:        "string",

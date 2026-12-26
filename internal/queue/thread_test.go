@@ -316,6 +316,53 @@ func TestRetryReopensClosedIssueThread(t *testing.T) {
 	}
 }
 
+// A handoff follow-up names its own provider, so its retry keeps that provider
+// and the model that goes with it. A model alone is not copied (shepherd #79).
+func TestRetryKeepsModelOnlyWithTheTaskProvider(t *testing.T) {
+	client := withTestDB(t)
+	ctx := context.Background()
+	proj := client.Project.Create().SetName("alpha").SetPath("/ws/alpha").SaveX(ctx)
+
+	cases := []struct {
+		name         string
+		provider     string
+		model        string
+		wantProvider string
+		wantModel    string
+	}{
+		{"provider and model", "embedded", "ep-1", "embedded", "ep-1"},
+		{"provider alone", "embedded", "", "embedded", ""},
+		{"model alone", "", "ep-1", "", ""},
+	}
+	for _, tc := range cases {
+		created, err := CreateTask(tc.name, 0, proj.ID, ThreadSel{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		upd := client.Task.UpdateOneID(created.ID).SetStatus(task.StatusFailed)
+		if tc.provider != "" {
+			upd = upd.SetProviderOverride(tc.provider)
+		}
+		if tc.model != "" {
+			upd = upd.SetModel(tc.model)
+		}
+		upd.ExecX(ctx)
+
+		orig, err := GetTask(created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retry, err := CreateRetryTask(orig)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if retry.ProviderOverride != tc.wantProvider || retry.Model != tc.wantModel {
+			t.Errorf("%s: retry = %q/%q, want %q/%q", tc.name, retry.ProviderOverride, retry.Model, tc.wantProvider, tc.wantModel)
+		}
+		finish(t, client, retry.ID, task.StatusCompleted)
+	}
+}
+
 // A task waits while its thread runs another task, even when nothing else
 // holds its project back.
 func TestDispatchThreadGate(t *testing.T) {

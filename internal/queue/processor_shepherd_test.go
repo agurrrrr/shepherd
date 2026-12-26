@@ -636,6 +636,59 @@ func TestCreateManagerTaskUnchangedShape(t *testing.T) {
 	}
 }
 
+// A shepherd task carries shepherd_model, and its retry takes the setting of
+// today (shepherd #79): the model on the failed row belongs to the provider
+// the manager had then.
+func TestShepherdTaskModelFollowsTheSetting(t *testing.T) {
+	client, _ := shepherdDispatchTestEnv(t)
+	ctx := context.Background()
+	mgr := client.Sheep.Query().Where(sheep.Name(names.ManagerName)).OnlyX(ctx)
+	t.Cleanup(func() { viper.Set("shepherd_model", nil) })
+
+	viper.Set("shepherd_model", " ep-1 ")
+	created, err := CreateManagerTaskWithKind("look around", mgr.ID, 0, "patrol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Model != "ep-1" {
+		t.Fatalf("shepherd task model = %q, want shepherd_model ep-1", created.Model)
+	}
+	plain, err := CreateManagerTask("plain manager task", mgr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Model != "" {
+		t.Errorf("manager task without a kind got model %q", plain.Model)
+	}
+
+	retryModel := func() string {
+		t.Helper()
+		orig, err := GetTask(created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retry, err := CreateRetryTask(orig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.Task.Query().Where(task.ID(retry.ID)).QuerySheep().OnlyX(ctx).Name; got != names.ManagerName {
+			t.Errorf("retry sheep = %q, want the manager", got)
+		}
+		if retry.ShepherdKind != "patrol" {
+			t.Errorf("retry kind = %q, want patrol", retry.ShepherdKind)
+		}
+		return retry.Model
+	}
+	viper.Set("shepherd_model", "opus")
+	if got := retryModel(); got != "opus" {
+		t.Errorf("retry model = %q, want the current shepherd_model opus", got)
+	}
+	viper.Set("shepherd_model", "")
+	if got := retryModel(); got != "" {
+		t.Errorf("retry model = %q, want the provider default once shepherd_model is cleared", got)
+	}
+}
+
 // TestDispatchShepherdAfterCircuitReset (#599) pins the round trip the panel's
 // "서킷 초기화" button relies on: a tripped manager refuses to dispatch, and
 // after worker.Reset(untrip) the very next dispatch pass claims the pending
