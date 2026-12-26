@@ -276,6 +276,7 @@ func Init() error {
 	viper.SetDefault("model_pi", "")
 	viper.SetDefault("model_grok", "")
 	viper.SetDefault("model_codex", "")
+	viper.SetDefault("effort_codex", "")
 	viper.SetDefault("model_antigravity", "")
 	viper.SetDefault("codex_path", "")       // empty = auto-detect
 	viper.SetDefault("antigravity_path", "") // empty = auto-detect

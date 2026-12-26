@@ -386,6 +386,11 @@ func parseCodexModels(out string) []CLIModelOption {
 			DisplayName string `json:"display_name"`
 			Visibility  string `json:"visibility"`
 			Priority    int    `json:"priority"`
+			// A pointer separates a missing field (an older CLI: unknown) from an
+			// empty array (the model takes no effort).
+			SupportedReasoningLevels *[]struct {
+				Effort string `json:"effort"`
+			} `json:"supported_reasoning_levels"`
 		} `json:"models"`
 	}
 	if json.Unmarshal([]byte(out), &catalog) != nil {
@@ -403,7 +408,16 @@ func parseCodexModels(out string) []CLIModelOption {
 		if label == "" {
 			label = m.Slug
 		}
-		models = append(models, CLIModelOption{ID: m.Slug, Label: label})
+		opt := CLIModelOption{ID: m.Slug, Label: label}
+		if m.SupportedReasoningLevels != nil {
+			opt.EffortLevels = []string{}
+			for _, l := range *m.SupportedReasoningLevels {
+				if l.Effort != "" {
+					opt.EffortLevels = append(opt.EffortLevels, l.Effort)
+				}
+			}
+		}
+		models = append(models, opt)
 	}
 	return models
 }

@@ -75,6 +75,23 @@ func TestParseCodexModels(t *testing.T) {
 	}
 }
 
+func TestParseCodexModelsEffortLevels(t *testing.T) {
+	got := parseCodexModels(`{"models":[
+		{"slug":"with-levels","display_name":"With Levels","visibility":"list","priority":1,
+		 "supported_reasoning_levels":[{"effort":"low","description":"fast"},{"effort":"high","description":"deep"}]},
+		{"slug":"no-levels","display_name":"No Levels","visibility":"list","priority":2,
+		 "supported_reasoning_levels":[]},
+		{"slug":"old","display_name":"Old","visibility":"list","priority":3}]}`)
+	want := []CLIModelOption{
+		{ID: "with-levels", Label: "With Levels", EffortLevels: []string{"low", "high"}},
+		{ID: "no-levels", Label: "No Levels", EffortLevels: []string{}},
+		{ID: "old", Label: "Old"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
 func TestParseAntigravityModels(t *testing.T) {
 	got := parseAntigravityModels("Fetching available models...\n" +
 		"gemini-4-neon-high\tGemini 4 Neon (High)\n" +

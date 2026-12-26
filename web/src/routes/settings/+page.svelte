@@ -194,6 +194,7 @@
 			model_pi: configData.model_pi || '',
 			model_grok: configData.model_grok || '',
 			model_codex: configData.model_codex || '',
+			effort_codex: configData.effort_codex || '',
 			model_antigravity: configData.model_antigravity || '',
 			codex_path: (configData.codex_path || '').trim(),
 			antigravity_path: (configData.antigravity_path || '').trim(),
