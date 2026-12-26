@@ -472,11 +472,11 @@ export default {
 	'preview.desc': 'Task 실행 시 실제로 전달되는 시스템 프롬프트입니다. MCP 도구 리스트, 최근 작업 히스토리, 프로젝트 스킬 요약, 그리고 Custom Prompt가 포함됩니다. (Sheep별 히스토리·스킬은 Sheep 컨텍스트에서만 채워집니다.)',
 	'preview.shepherdNote': '목자 작업에 들어가는 운영 지침·워크스페이스·관리 범위 표가 이 미리보기에 포함됩니다.',
 
-	// Codex and Antigravity settings tabs (CliProviderSettings.svelte)
+	// Codex and Antigravity settings tabs (CliProviderSettings.svelte), model list of the Claude tab too (CliModelSelect.svelte)
 	'cliSettings.mcpHint': '설정 → 공통 → MCP에서 Antigravity를 등록해야 작업에서 Shepherd 도구를 쓸 수 있습니다.',
 	'cliSettings.binaryHint': '프로그램 경로입니다. 비워 두면 자동으로 찾습니다.',
-	'cliSettings.sourceCli': 'CLI에서 읽은 목록',
-	'cliSettings.sourceFallback': '기본 목록 (CLI 실행 실패: {error})',
+	'cliSettings.sourceCli': '{time}에 CLI에서 읽은 목록',
+	'cliSettings.sourceFallback': '기본 목록 ({time}에 CLI 실행 실패: {error})',
 	'cliSettings.sourcePending': '기본 목록 (아직 CLI에서 읽지 않음)',
 	'cliSettings.refreshed': 'CLI에서 모델 {count}개를 읽었습니다.',
 	'cliSettings.refreshFailed': '모델을 읽지 못했습니다: {error}',
@@ -486,6 +486,12 @@ export default {
 	'cliSettings.concurrencyHint': '동시 실행 제한입니다. 0이면 제한이 없습니다.',
 	'cliSettings.promptPlaceholder': '이 프로바이더로 실행하는 모든 작업에 추가할 지시문을 입력하세요.',
 	'cliSettings.promptHint': '{name}로 작업을 실행할 때만 추가됩니다.',
+
+	// Effort setting of the provider tabs (EffortSelect.svelte)
+	'effortSettings.unsupported': '{level} (이 모델은 지원하지 않음)',
+	'effortSettings.hint': '모델이 작업에 들이는 노력의 정도입니다. 고른 단계를 받지 않는 모델로 도는 작업은 에포트 없이 실행합니다.',
+	'effortSettings.noneHint': '이 모델은 에포트를 받지 않아, 이 모델의 작업은 에포트 없이 실행합니다.',
+	'effortSettings.unknownHint': '모델 목록에 이 모델의 에포트 단계가 없습니다. 저장된 값이 있으면 그대로 CLI에 넘깁니다.',
 
 	// First account (login screen)
 	'setup.title': '계정 만들기',

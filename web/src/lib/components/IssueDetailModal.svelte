@@ -3,6 +3,7 @@
 	import { apiGet, apiPost, apiPatch, apiDelete } from '$lib/api.js';
 	import Icon from '$lib/components/Icon.svelte';
 	import MarkdownBody from '$lib/components/MarkdownBody.svelte';
+	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { t, translate, enumLabel } from '$lib/i18n/index.js';
 	import { formatDateTime } from '$lib/shepherdFormat.js';
 
@@ -343,7 +344,7 @@
 						<span class="pb-label">{$t('issue.modelLabel')}</span>
 						<select class="pb-select" value={modelSel} disabled={busy} onchange={onModelChange} aria-label={$t('issue.modelLabel')}>
 							<option value="">{$t('issue.followProjectDefault')}</option>
-							{#each modelOptsForSel as opt}
+							{#each optionsWithCurrent(modelOptsForSel, modelSel) as opt}
 								{#if opt.id}
 									<option value={opt.id} title={opt.label}>{opt.label}</option>
 								{/if}

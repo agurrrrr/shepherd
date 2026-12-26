@@ -3,6 +3,8 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -14,12 +16,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agurrrrr/shepherd/internal/envutil"
 	"github.com/agurrrrr/shepherd/internal/procutil"
 	"github.com/spf13/viper"
 )
 
-// This file finds the Codex and Antigravity CLIs and caches the model lists
-// they report.
+// This file finds the Claude, Codex and Antigravity CLIs and caches the model
+// lists they report.
 
 // findCLIBinary resolves a CLI in this order: env var, config key, PATH, then
 // common install locations. It returns the bare name when nothing is found.
@@ -103,10 +106,23 @@ func GetAntigravityBinary() string {
 		})
 }
 
-// CLIModelOption is one selectable model of a CLI provider.
+// CLIModelOption is one selectable model of a CLI provider. An empty ID is the
+// CLI's own default model.
+//
+// EffortLevels are the effort values the model takes, in the CLI's order. A
+// model that takes none has an empty list; nil means the CLI does not say:
+//
+//	{ID: "opus", EffortLevels: []string{"low", "high"}} // "effort_levels":["low","high"]
+//	{ID: "claude-haiku-4-5", EffortLevels: []string{}}  // "effort_levels":[]
+//	{ID: "hand-written"}                                // no "effort_levels" key
+//
+// ResolvedModel is the full id an alias stands for. A setting that holds the
+// full id finds the levels of the alias through it.
 type CLIModelOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID            string   `json:"id"`
+	Label         string   `json:"label"`
+	ResolvedModel string   `json:"resolved_model,omitempty"`
+	EffortLevels  []string `json:"effort_levels,omitzero"`
 }
 
 // CLIModelInfo says where a model list came from: "cli" (the CLI reported it),
@@ -117,11 +133,17 @@ type CLIModelInfo struct {
 	FetchedAt time.Time `json:"fetched_at"`
 }
 
-// cliModelsTimeout bounds one model-list call, which can use the network.
-const cliModelsTimeout = 20 * time.Second
+const (
+	// cliModelsTimeout bounds one model-list call, which can use the network.
+	cliModelsTimeout = 20 * time.Second
+	// cliModelsWaitDelay bounds the wait for a child process that still holds
+	// the output of a CLI that ended or was killed.
+	cliModelsWaitDelay = 2 * time.Second
+)
 
 type cliModelSource struct {
 	args     func() (binary string, args []string)
+	stdin    string
 	parse    func(stdout string) []CLIModelOption
 	fallback []CLIModelOption
 	// configured reports whether the CLI was used on this machine before. The
@@ -134,6 +156,33 @@ type cliModelSource struct {
 }
 
 var cliModelSources = map[string]*cliModelSource{
+	"claude": {
+		// The CLI has no command for its models, but it lists them in the answer
+		// to an initialize request and then ends without calling a model. It would
+		// also start the user's hooks and MCP servers, so those are turned off.
+		// The user settings still apply: they can change the login and the models.
+		args: func() (string, []string) {
+			return GetClaudeBinary(), []string{
+				"--print",
+				"--input-format", "stream-json",
+				"--output-format", "stream-json",
+				"--verbose",
+				"--strict-mcp-config",
+				"--settings", `{"disableAllHooks":true}`,
+			}
+		},
+		stdin: `{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}` + "\n",
+		parse: parseClaudeModels,
+		fallback: []CLIModelOption{
+			{ID: "opus", Label: "opus (alias — latest Opus)"},
+			{ID: "sonnet", Label: "sonnet (alias — latest Sonnet)"},
+			{ID: "haiku", Label: "haiku (alias — latest Haiku)"},
+			{ID: "fable", Label: "fable (alias — latest Fable)"},
+		},
+		// Claude is the default provider, so it is always asked. A missing CLI
+		// then shows up in the settings as the reason for the built-in list.
+		configured: func(string) bool { return true },
+	},
 	"codex": {
 		args:  func() (string, []string) { return GetCodexBinary(), []string{"debug", "models"} },
 		parse: parseCodexModels,
@@ -178,10 +227,23 @@ func HasCLIModelList(provider string) bool {
 func InitCLIModelLists() {
 	home, _ := os.UserHomeDir()
 	for provider, src := range cliModelSources {
-		if src.configured(home) && IsProviderEnabled(provider) {
+		if src.configured(home) {
 			go RefreshCLIModels(provider)
 		}
 	}
+}
+
+// CLIModelEffortLevels returns the effort levels that the cached list of provider
+// gives for model ("" is the CLI's own default model). It has the meaning of
+// CLIModelOption.EffortLevels: nil when the list does not say.
+func CLIModelEffortLevels(provider, model string) []string {
+	models, _ := CachedCLIModels(provider)
+	for _, m := range models {
+		if m.ID == model || (model != "" && m.ResolvedModel == model) {
+			return m.EffortLevels
+		}
+	}
+	return nil
 }
 
 // CachedCLIModels returns the cached model list of provider, or a short built-in
@@ -203,11 +265,15 @@ func CachedCLIModels(provider string) ([]CLIModelOption, CLIModelInfo) {
 	return src.models, info
 }
 
-// RefreshCLIModels asks the CLI for its models and replaces the cached list.
+// RefreshCLIModels asks the CLI for its models and replaces the cached list. The
+// CLI of a disabled provider is not started and its cached list stays (#54).
 func RefreshCLIModels(provider string) ([]CLIModelOption, CLIModelInfo) {
 	src, ok := cliModelSources[provider]
 	if !ok {
 		return nil, CLIModelInfo{Source: "pending"}
+	}
+	if !IsProviderEnabled(provider) {
+		return CachedCLIModels(provider)
 	}
 	models, err := src.fetch()
 
@@ -234,17 +300,81 @@ func (src *cliModelSource) fetch() ([]CLIModelOption, error) {
 	binary, args := src.args()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir, _ = os.UserHomeDir()
+	cmd.Stdin = strings.NewReader(src.stdin)
+	cmd.WaitDelay = cliModelsWaitDelay
+	envutil.SetCleanEnv(cmd) // same as a task run, so the login is the same
 	procutil.HideWindow(cmd)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("the CLI did not answer within %v", cliModelsTimeout)
+	}
+	// ErrWaitDelay: the CLI itself ended well, only a child still holds its output.
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if text := strings.TrimSpace(stderr.String()); text != "" {
 			return nil, errText(err, text)
 		}
 		return nil, err
 	}
 	return src.parse(stdout.String()), nil
+}
+
+// parseClaudeModels reads the answer to the initialize request. The answer also
+// names the signed-in account, so only the fields below are ever decoded.
+func parseClaudeModels(out string) []CLIModelOption {
+	var models []CLIModelOption
+	for _, line := range strings.Split(out, "\n") {
+		var msg struct {
+			Response struct {
+				Response struct {
+					Models []struct {
+						Value          string   `json:"value"`
+						ResolvedModel  string   `json:"resolvedModel"`
+						DisplayName    string   `json:"displayName"`
+						SupportsEffort bool     `json:"supportsEffort"`
+						EffortLevels   []string `json:"supportedEffortLevels"`
+					} `json:"models"`
+				} `json:"response"`
+			} `json:"response"`
+		}
+		if json.Unmarshal([]byte(line), &msg) != nil {
+			continue
+		}
+		for _, m := range msg.Response.Response.Models {
+			if m.Value == "" {
+				continue
+			}
+			opt := CLIModelOption{
+				ID:            m.Value,
+				Label:         claudeModelLabel(m.Value, m.DisplayName, m.ResolvedModel),
+				ResolvedModel: m.ResolvedModel,
+				EffortLevels:  m.EffortLevels,
+			}
+			if m.Value == "default" {
+				opt.ID = ""
+			}
+			if !m.SupportsEffort {
+				opt.EffortLevels = []string{}
+			}
+			models = append(models, opt)
+		}
+	}
+	return models
+}
+
+// claudeModelLabel shows what `claude --model` gets, the product name, and for
+// an alias the model it stands for: "opus — Opus · claude-opus-5-6".
+func claudeModelLabel(value, displayName, resolvedModel string) string {
+	label := value
+	if displayName != "" {
+		label += " — " + displayName
+	}
+	if resolvedModel != "" && resolvedModel != value {
+		label += " · " + resolvedModel
+	}
+	return label
 }
 
 // parseCodexModels reads `codex debug models`, a JSON catalog. Only models that

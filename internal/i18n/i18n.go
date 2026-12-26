@@ -300,7 +300,8 @@ type Messages struct {
 	// notifications (#661). Rendered at the language current when the task ends;
 	// rows written before this change keep their original text.
 	Worker struct {
-		NoTextResponse string // (작업 완료 - 텍스트 응답 없음)
+		NoTextResponse   string // (작업 완료 - 텍스트 응답 없음)
+		EffortSkippedFmt string // 모델이 받지 않는 에포트를 뺐다는 출력 로그 한 줄 (에포트, 모델)
 	}
 
 	// Rate-limit handoff (#675): when rate limit hits and a handoff provider is
@@ -710,9 +711,11 @@ var ko = &Messages{
 	},
 
 	Worker: struct {
-		NoTextResponse string
+		NoTextResponse   string
+		EffortSkippedFmt string
 	}{
-		NoTextResponse: "(작업 완료 - 텍스트 응답 없음)",
+		NoTextResponse:   "(작업 완료 - 텍스트 응답 없음)",
+		EffortSkippedFmt: "⚠️ 에포트 %q 없이 실행합니다. 이 모델이 받지 않는 단계입니다 (모델: %s)",
 	},
 
 	Handoff: struct {
@@ -1118,9 +1121,11 @@ var en = &Messages{
 	},
 
 	Worker: struct {
-		NoTextResponse string
+		NoTextResponse   string
+		EffortSkippedFmt string
 	}{
-		NoTextResponse: "(task complete - no text response)",
+		NoTextResponse:   "(task complete - no text response)",
+		EffortSkippedFmt: "⚠️ Running without effort %q: this model does not take that level (model: %s)",
 	},
 
 	Handoff: struct {

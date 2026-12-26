@@ -3,8 +3,8 @@
 	// these providers ends with or starts with the provider name.
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
 	import CliSetup from './CliSetup.svelte';
-	import { apiPost } from '$lib/api.js';
-	import { translate, t } from '$lib/i18n/index.js';
+	import CliModelSelect from './CliModelSelect.svelte';
+	import { t } from '$lib/i18n/index.js';
 
 	/** @type {'codex' | 'antigravity'} */
 	export let provider;
@@ -18,51 +18,13 @@
 	export let modelOptions;
 	/** @type {Record<string, boolean>} */
 	export let providerEnabled;
-	/** @type {{ source: string, error: string, fetched_at: string }|null} */
-	export let modelInfo = null;
+	/** @type {{ source: string, error: string, fetched_at: string }|undefined} */
+	export let modelInfo;
 	/** Show that the shepherd MCP tools must be registered first. */
 	export let needsMcp = false;
 
-	$: modelKey = `model_${provider}`;
 	$: pathKey = `${provider}_path`;
 	$: promptKey = `custom_prompt_${provider}`;
-
-	let refreshing = false;
-	let refreshMsg = '';
-	// Options read by the refresh button; null means "use the page's list".
-	let liveOptions = null;
-
-	function optionsWithCurrent(opts, current) {
-		if (!current || opts.some((o) => o.id === current)) return opts;
-		return [...opts, { id: current, label: current + ' (not in config)' }];
-	}
-
-	$: currentOptions = liveOptions || modelOptions || [];
-	$: sourceLabel =
-		liveOptions || modelInfo?.source === 'cli'
-			? $t('cliSettings.sourceCli')
-			: modelInfo?.source === 'fallback'
-				? $t('cliSettings.sourceFallback', { error: modelInfo.error })
-				: $t('cliSettings.sourcePending');
-
-	async function refreshModels() {
-		refreshing = true;
-		refreshMsg = '';
-		try {
-			const res = await apiPost(`/api/config/cli-models/${provider}/refresh`, {});
-			const data = res?.data;
-			if (data?.source === 'cli' && data.models?.length) {
-				liveOptions = [{ id: '', label: `${label} default` }, ...data.models];
-				refreshMsg = translate('cliSettings.refreshed', { count: data.models.length });
-			} else {
-				refreshMsg = translate('cliSettings.refreshFailed', { error: data?.error || res?.message || '?' });
-			}
-		} catch (err) {
-			refreshMsg = translate('cliSettings.refreshFailed', { error: err?.message || err });
-		} finally {
-			refreshing = false;
-		}
-	}
 </script>
 
 <ProviderEnableToggle {providerEnabled} {provider} label={`${emoji} ${label}`} />
@@ -74,21 +36,7 @@
 	<input id={`${provider}-path`} class="input" type="text" bind:value={configData[pathKey]} placeholder="auto-detect" />
 	<span class="hint">{$t('cliSettings.binaryHint')}</span>
 </div>
-<div class="setting-row">
-	<label for={`${provider}-model`}>{label} Model</label>
-	<select id={`${provider}-model`} class="input" bind:value={configData[modelKey]}>
-		{#each optionsWithCurrent(currentOptions, configData[modelKey]) as opt}
-			<option value={opt.id}>{opt.label}</option>
-		{/each}
-	</select>
-	<button class="btn btn-sm btn-outline" onclick={refreshModels} disabled={refreshing}>
-		{refreshing ? $t('cliSettings.reading') : $t('cliSettings.refreshButton')}
-	</button>
-	<span class="hint">
-		{$t('cliSettings.modelHint', { source: sourceLabel })}
-		{#if refreshMsg}<span class="refresh-msg">{refreshMsg}</span>{/if}
-	</span>
-</div>
+<CliModelSelect {provider} {label} {configData} bind:options={modelOptions} bind:info={modelInfo} />
 <div class="setting-row">
 	<label for={`${provider}-limit`}>Per-Group Limit</label>
 	<div class="conc-limits">
@@ -194,23 +142,6 @@
 		font-size: var(--fs-xs);
 		color: var(--text-tertiary);
 		line-height: 1.55;
-	}
-
-	.btn-outline {
-		background: transparent;
-		color: var(--text-primary);
-		border: 1px solid var(--border);
-	}
-
-	.btn-outline:hover:not(:disabled) {
-		border-color: var(--accent);
-		color: var(--accent);
-	}
-
-	.refresh-msg {
-		display: block;
-		margin-top: 4px;
-		color: var(--text-secondary);
 	}
 
 	@media (max-width: 768px) {

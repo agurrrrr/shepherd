@@ -5,6 +5,7 @@
 	// because the PUT validates provider/model combinations server-side.
 	import { onMount } from 'svelte';
 	import { apiGet, apiPut, apiPost } from '$lib/api.js';
+	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { translate, t } from '$lib/i18n/index.js';
 
 	let naming = $state(null);
@@ -129,7 +130,7 @@
 			<label>Model</label>
 			<select class="input" value={naming.model} disabled={savingField !== ''} onchange={onModelChange}>
 				<option value="">{$t('naming.modelDefaultOption')}</option>
-				{#each naming.model_options || [] as m}
+				{#each optionsWithCurrent(naming.model_options || [], naming.model) as m}
 					<option value={m.id}>{m.label}</option>
 				{/each}
 			</select>

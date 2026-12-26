@@ -119,13 +119,19 @@ func antigravityUserMessage(prompt string) (string, error) {
 	return string(b) + "\n", nil
 }
 
-// cliModelArgs returns the model flag for the per-task override or the global
-// config key, or nil so the CLI uses its own default.
-func cliModelArgs(flag, override, configKey string) []string {
-	m := strings.TrimSpace(override)
-	if m == "" {
-		m = strings.TrimSpace(config.GetString(configKey))
+// runModel returns the model a run uses: the per-task override, else the global
+// config key, else "" for the CLI's own default.
+func runModel(override, configKey string) string {
+	if m := strings.TrimSpace(override); m != "" {
+		return m
 	}
+	return strings.TrimSpace(config.GetString(configKey))
+}
+
+// cliModelArgs returns the model flag of a run, or nil so the CLI uses its own
+// default.
+func cliModelArgs(flag, override, configKey string) []string {
+	m := runModel(override, configKey)
 	if m == "" {
 		return nil
 	}

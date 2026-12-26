@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -267,8 +268,9 @@ func Init() error {
 	viper.SetDefault("opencode_thinking_proxy_target", "")
 	viper.SetDefault("opencode_thinking_model", "")
 
-	// 전역 모델 선택 (빈 문자열이면 각 CLI의 기본 모델 사용)
+	// 전역 모델과 에포트 선택 (빈 문자열이면 각 CLI의 기본값 사용)
 	viper.SetDefault("model_claude", "")
+	viper.SetDefault("effort_claude", "")
 	viper.SetDefault("model_opencode", "")
 	viper.SetDefault("model_pi", "")
 	viper.SetDefault("model_grok", "")
@@ -858,6 +860,18 @@ func ValidateClaudeModelID(raw string) (string, error) {
 		return "", fmt.Errorf("claude model id %q is not valid: Claude ids use hyphens (for example claude-opus-5-5), not dots or spaces", id)
 	}
 	return id, nil
+}
+
+// NormalizeEffort canonicalizes an effort_<provider> setting. Empty is valid and
+// leaves the effort to the CLI. A level the model list does not name is allowed,
+// because a hand-written one may be newer than the list; a level is one word, so
+// a value with a space in it is rejected.
+func NormalizeEffort(raw string) (string, error) {
+	effort := strings.TrimSpace(raw)
+	if strings.ContainsFunc(effort, unicode.IsSpace) {
+		return "", fmt.Errorf("effort %q is not valid: a level is one word, for example high", effort)
+	}
+	return effort, nil
 }
 
 // LimitHandoffTarget returns the effective rate-limit handoff target (#675):

@@ -1,6 +1,7 @@
 <script>
 	import { onMount } from 'svelte';
 	import { apiGet, apiPut } from '$lib/api.js';
+	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { translate, t } from '$lib/i18n/index.js';
 
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
@@ -162,7 +163,7 @@
 						</select>
 					{:else if proposer.provider === 'claude_cli'}
 						<select class="input magi-input" bind:value={proposer.model_id}>
-							{#each modelOptions?.claude || [] as m}
+							{#each optionsWithCurrent(modelOptions?.claude || [], proposer.model_id) as m}
 								<option value={m.id}>{m.label}</option>
 							{/each}
 						</select>
@@ -271,7 +272,7 @@
 				{:else if magiConfig.aggregator.type === 'claude_cli'}
 					<select class="input magi-input" bind:value={magiConfig.aggregator.model_id}>
 						<option value="">{$t('magiSettings.defaultModelOption')}</option>
-						{#each modelOptions?.claude || [] as m}
+						{#each optionsWithCurrent(modelOptions?.claude || [], magiConfig.aggregator.model_id) as m}
 							<option value={m.id}>{m.label}</option>
 						{/each}
 					</select>

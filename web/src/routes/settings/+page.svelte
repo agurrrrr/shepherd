@@ -188,6 +188,7 @@
 			opencode_thinking_proxy_target: configData.opencode_thinking_proxy_target || '',
 			opencode_thinking_model: configData.opencode_thinking_model || '',
 			model_claude: configData.model_claude || '',
+			effort_claude: configData.effort_claude || '',
 			model_opencode: configData.model_opencode || '',
 			model_pi: configData.model_pi || '',
 			model_grok: configData.model_grok || '',
@@ -314,7 +315,7 @@
 							<CommonSettings {configData} />
 						{/if}
 						{#if activeTab === 'claude'}
-							<ClaudeSettings {configData} {providerEnabled} modelOptions={modelOptions.claude} handoffModelOptions={modelOptions} />
+							<ClaudeSettings {configData} {providerEnabled} bind:modelOptions={modelOptions.claude} bind:modelInfo={modelOptions.claude_info} handoffModelOptions={modelOptions} />
 						{/if}
 						{#if activeTab === 'opencode'}
 							<OpenCodeSettings {configData} {providerEnabled} modelOptions={modelOptions.opencode} />
@@ -326,10 +327,10 @@
 							<GrokSettings {configData} {providerEnabled} modelOptions={modelOptions.grok} {grokModelInfo} />
 						{/if}
 						{#if activeTab === 'codex'}
-							<CliProviderSettings provider="codex" label="Codex" emoji="🟤" {configData} {providerEnabled} modelOptions={modelOptions.codex} modelInfo={modelOptions.codex_info} />
+							<CliProviderSettings provider="codex" label="Codex" emoji="🟤" {configData} {providerEnabled} bind:modelOptions={modelOptions.codex} bind:modelInfo={modelOptions.codex_info} />
 						{/if}
 						{#if activeTab === 'antigravity'}
-							<CliProviderSettings provider="antigravity" label="Antigravity" emoji="🟡" needsMcp={mcpLoaded && !mcpStatus.antigravity?.registered} {configData} {providerEnabled} modelOptions={modelOptions.antigravity} modelInfo={modelOptions.antigravity_info} />
+							<CliProviderSettings provider="antigravity" label="Antigravity" emoji="🟡" needsMcp={mcpLoaded && !mcpStatus.antigravity?.registered} {configData} {providerEnabled} bind:modelOptions={modelOptions.antigravity} bind:modelInfo={modelOptions.antigravity_info} />
 						{/if}
 						{#if activeTab === 'embedded'}
 							<EmbeddedSettings {configData} {providerEnabled} reloadEndpoints={reloadEmbeddedEndpoints} />

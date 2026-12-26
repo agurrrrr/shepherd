@@ -23,6 +23,7 @@ func executeInteractiveWithPty(ctx context.Context, sheepName, projectPath, sess
 		"--mcp-config", GetMCPConfigJSON(opts),
 	}
 	args = append(args, claudeModelArgs(opts.Model)...)
+	args = append(args, claudeEffortArgs(opts)...)
 
 	// Auto-approve mode
 	if config.GetBool("auto_approve") {

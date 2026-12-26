@@ -1584,12 +1584,16 @@ func IsCancelledError(err error) bool {
 // own default. Before #594 this ignored per-task models entirely, so shepherd
 // tasks could not pin a claude model.
 func claudeModelArgs(override string) []string {
-	m := strings.TrimSpace(override)
-	if m == "" {
-		m = strings.TrimSpace(config.GetString("model_claude"))
-	}
-	if m != "" {
-		return []string{"--model", m}
+	return cliModelArgs("--model", override, "model_claude")
+}
+
+// claudeEffortArgs returns ["--effort", "<level>"] for the Claude invocation, or
+// nil when this run gets no effort.
+func claudeEffortArgs(opts InteractiveOptions) []string {
+	model := runModel(opts.Model, "model_claude")
+	levels := config.CLIModelEffortLevels("claude", model)
+	if effort := effortForRun("claude", model, levels, opts.OnOutput); effort != "" {
+		return []string{"--effort", effort}
 	}
 	return nil
 }
@@ -2342,6 +2346,7 @@ func executeWithStreaming(ctx context.Context, sheepName, projectPath, sessionID
 		"--mcp-config", GetMCPConfigJSON(opts),
 	}
 	args = append(args, claudeModelArgs(opts.Model)...)
+	args = append(args, claudeEffortArgs(opts)...)
 
 	// Separate system context from user prompt to prevent
 	// system instructions from overwhelming the user's actual request.

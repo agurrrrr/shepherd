@@ -2,6 +2,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { apiGet, apiPost, apiPatch, apiDelete } from '$lib/api.js';
 	import { onSSE } from '$lib/sse.js';
+	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { t, translate } from '$lib/i18n/index.js';
 	import StatusBadge from './StatusBadge.svelte';
 	import EmptyState from './EmptyState.svelte';
@@ -228,7 +229,7 @@
 						<select class="input provider-select" value={s.model || ''} aria-label={$t('sheep.modelAria', { name: s.name })}
 							onchange={(e) => changeModel(s.name, e.target.value)}>
 							<option value="">{ $t('sheep.modelDefault') }</option>
-							{#each modelOptsFor(s.provider) as opt}
+							{#each optionsWithCurrent(modelOptsFor(s.provider), s.model) as opt}
 								{#if opt.id}
 									<option value={opt.id} title={opt.label}>{opt.label}</option>
 								{/if}
