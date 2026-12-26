@@ -979,6 +979,7 @@ func executeWithOpenCode(ctx context.Context, sheepName, projectPath, sessionID,
 		projectPath: projectPath,
 		opts:        opts,
 		modelArgs:   opencodeModelArgs(opts.Thinking, opts.Model),
+		effortArgs:  opencodeEffortArgs(opts),
 		out:         newOpenCodeOutput(opts.OnOutput),
 	}
 
@@ -1006,6 +1007,7 @@ type opencodeRun struct {
 	projectPath string
 	opts        InteractiveOptions
 	modelArgs   []string
+	effortArgs  []string
 	out         *opencodeOutput
 }
 
@@ -1016,6 +1018,7 @@ func (r *opencodeRun) command(sessionID, prompt string) *exec.Cmd {
 		"--format", "json",
 	}
 	args = append(args, r.modelArgs...)
+	args = append(args, r.effortArgs...)
 	if r.opts.Thinking {
 		args = append(args, "--thinking")
 	}
@@ -1604,16 +1607,33 @@ func claudeEffortArgs(opts InteractiveOptions) []string {
 // override (model_opencode) is used. Returns nil when neither is set so
 // opencode falls back to its own config default.
 func opencodeModelArgs(thinking bool, modelOverride string) []string {
+	if m := opencodeRunModel(thinking, modelOverride); m != "" {
+		return []string{"-m", m}
+	}
+	return nil
+}
+
+// opencodeRunModel is the model a run passes with -m, or "" when it uses
+// OpenCode's own config default. The effort decision needs the same model.
+func opencodeRunModel(thinking bool, modelOverride string) string {
 	if modelOverride != "" {
-		return []string{"-m", modelOverride}
+		return modelOverride
 	}
 	if thinking {
 		if m := strings.TrimSpace(config.GetString("opencode_thinking_model")); m != "" {
-			return []string{"-m", m}
+			return m
 		}
 	}
-	if m := strings.TrimSpace(config.GetString("model_opencode")); m != "" {
-		return []string{"-m", m}
+	return strings.TrimSpace(config.GetString("model_opencode"))
+}
+
+// opencodeEffortArgs returns ["--variant", "<name>"] for the OpenCode
+// invocation, or nil when this run gets no variant.
+func opencodeEffortArgs(opts InteractiveOptions) []string {
+	model := opencodeRunModel(opts.Thinking, opts.Model)
+	levels := config.OpenCodeEffortLevels(model)
+	if effort := effortForRun("opencode", model, levels, opts.OnOutput); effort != "" {
+		return []string{"--variant", effort}
 	}
 	return nil
 }

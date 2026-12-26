@@ -1,12 +1,13 @@
 <script>
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
 	import CliSetup from './CliSetup.svelte';
+	import EffortSelect from './EffortSelect.svelte';
 	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { t } from '$lib/i18n/index.js';
 
-	/** @type {{ model_opencode: string, custom_prompt_opencode: string, opencode_compact_prompt: boolean, opencode_thinking_default: boolean, opencode_thinking_proxy_enabled: boolean, opencode_thinking_proxy_port: number, opencode_thinking_proxy_target: string, opencode_thinking_model: string, concurrency_limits: Record<string, number> }} */
+	/** @type {{ model_opencode: string, effort_opencode: string, custom_prompt_opencode: string, opencode_compact_prompt: boolean, opencode_thinking_default: boolean, opencode_thinking_proxy_enabled: boolean, opencode_thinking_proxy_port: number, opencode_thinking_proxy_target: string, opencode_thinking_model: string, concurrency_limits: Record<string, number> }} */
 	export let configData;
-	/** @type {Array<{id: string, label: string}>} */
+	/** @type {Array<{id: string, label: string, effort_levels?: string[]}>} */
 	export let modelOptions;
 	/** @type {{ claude: boolean, opencode: boolean, pi: boolean, embedded: boolean }} */
 	export let providerEnabled;
@@ -23,6 +24,7 @@
 		{/each}
 	</select>
 </div>
+<EffortSelect provider="opencode" label="OpenCode" {configData} options={modelOptions} />
 <div class="setting-row">
 	<label>Per-Group Limits</label>
 	<div class="conc-limits">
