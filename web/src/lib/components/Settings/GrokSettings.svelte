@@ -1,13 +1,14 @@
 <script>
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
 	import CliSetup from './CliSetup.svelte';
+	import EffortSelect from './EffortSelect.svelte';
 	import { apiPost } from '$lib/api.js';
 	import { optionsWithCurrent } from '$lib/modelOptions.js';
 	import { translate, t } from '$lib/i18n/index.js';
 
-	/** @type {{ model_grok: string, custom_prompt_grok: string, concurrency_limits: Record<string, number>, grok_path: string, grok_background_wait: string }} */
+	/** @type {{ model_grok: string, effort_grok: string, custom_prompt_grok: string, concurrency_limits: Record<string, number>, grok_path: string, grok_background_wait: string }} */
 	export let configData;
-	/** @type {Array<{id: string, label: string, isDefault?: boolean}>} */
+	/** @type {Array<{id: string, label: string, isDefault?: boolean, effort_levels?: string[]}>} */
 	export let modelOptions;
 	/** @type {{ claude: boolean, opencode: boolean, pi: boolean, grok: boolean, embedded: boolean }} */
 	export let providerEnabled;
@@ -45,7 +46,12 @@
 			if (!data) {
 				refreshMsg = translate('grokSettings.noResponse');
 			} else if (data.source === 'cli' && data.grok?.length) {
-				liveOptions = data.grok;
+				const empty = (modelOptions || []).find((o) => o.id === '');
+				const defaultOption = {
+					...(empty || { id: '', label: 'grok default' }),
+					effort_levels: empty?.effort_levels || data.grok[0].effort_levels
+				};
+				liveOptions = [defaultOption, ...data.grok];
 				refreshMsg = translate('grokSettings.refreshed', { count: data.grok.length });
 			} else {
 				refreshMsg = translate('grokSettings.cliFailed', { error: data.error || translate('grokSettings.sourceNone') });
@@ -97,6 +103,7 @@
 		{#if refreshMsg}<span class="refresh-msg">{refreshMsg}</span>{/if}
 	</span>
 </div>
+<EffortSelect provider="grok" label="Grok" {configData} options={currentOptions} />
 <div class="setting-row">
 	<label>Per-Group Limit</label>
 	<div class="conc-limits">

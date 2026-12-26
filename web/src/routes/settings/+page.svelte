@@ -193,6 +193,7 @@
 			effort_opencode: configData.effort_opencode || '',
 			model_pi: configData.model_pi || '',
 			model_grok: configData.model_grok || '',
+			effort_grok: configData.effort_grok || '',
 			model_codex: configData.model_codex || '',
 			effort_codex: configData.effort_codex || '',
 			model_antigravity: configData.model_antigravity || '',
