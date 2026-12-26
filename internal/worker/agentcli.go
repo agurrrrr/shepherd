@@ -67,6 +67,11 @@ func codexArgs(projectPath, sessionID string, opts InteractiveOptions) []string 
 		}
 	}
 	args = append(args, cliModelArgs("--model", opts.Model, "model_codex")...)
+	model := runModel(opts.Model, "model_codex")
+	levels := config.CLIModelEffortLevels("codex", model)
+	if effort := effortForRun("codex", model, levels, opts.OnOutput); effort != "" {
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
+	}
 	if sessionID != "" {
 		args = append(args, "resume", sessionID)
 	}

@@ -2,10 +2,16 @@ package worker
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
+
 	"github.com/agurrrrr/shepherd/internal/agentstream"
+	"github.com/agurrrrr/shepherd/internal/config"
 )
 
 func TestAgentCLIFailure(t *testing.T) {
@@ -70,6 +76,98 @@ func TestCodexArgs(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "resume sid -") {
 		t.Errorf("resume must come last: %q", got)
+	}
+}
+
+func TestCodexEffortArgs(t *testing.T) {
+	const list = `{"models":[` +
+		`{"slug":"gpt-top","display_name":"Top","visibility":"list","priority":1,"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}]},` +
+		`{"slug":"gpt-low-only","display_name":"Low","visibility":"list","priority":2,"supported_reasoning_levels":[{"effort":"low"}]},` +
+		`{"slug":"gpt-no-effort","display_name":"None","visibility":"list","priority":3,"supported_reasoning_levels":[]},` +
+		`{"slug":"gpt-old","display_name":"Old","visibility":"list","priority":4}]}`
+	script := filepath.Join(t.TempDir(), "fake-codex")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat > /dev/null\necho '"+list+"'\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_PATH", script)
+	for _, key := range []string{"provider_enabled_codex", "model_codex", "effort_codex"} {
+		prev := viper.Get(key)
+		t.Cleanup(func() { viper.Set(key, prev) })
+	}
+	viper.Set("provider_enabled_codex", true)
+	if _, info := config.RefreshCLIModels("codex"); info.Source != "cli" {
+		t.Fatalf("model list source = %q (%s), want cli", info.Source, info.Error)
+	}
+
+	effortArgs := func(args []string) []string {
+		var out []string
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "-c" && strings.HasPrefix(args[i+1], "model_reasoning_effort=") {
+				out = append(out, args[i], args[i+1])
+			}
+		}
+		return out
+	}
+
+	cases := []struct {
+		name        string
+		effort      string
+		globalModel string
+		taskModel   string
+		sessionID   string
+		want        []string
+		wantNote    string
+	}{
+		{name: "no setting", globalModel: "gpt-top"},
+		{name: "global model takes it", effort: "high", globalModel: "gpt-top", want: []string{"-c", `model_reasoning_effort="high"`}},
+		{name: "task model takes no effort", effort: "low", globalModel: "gpt-top", taskModel: "gpt-no-effort", wantNote: "gpt-no-effort"},
+		{name: "task model lacks the level", effort: "high", globalModel: "gpt-top", taskModel: "gpt-low-only", wantNote: "gpt-low-only"},
+		{name: "model is not in the list", effort: "high", taskModel: "gpt-new", want: []string{"-c", `model_reasoning_effort="high"`}},
+		{name: "list without levels", effort: "high", taskModel: "gpt-old", want: []string{"-c", `model_reasoning_effort="high"`}},
+		{name: "resume keeps the order", effort: "high", globalModel: "gpt-top", sessionID: "sid", want: []string{"-c", `model_reasoning_effort="high"`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			viper.Set("effort_codex", tc.effort)
+			viper.Set("model_codex", tc.globalModel)
+			var output []string
+			args := codexArgs("/r", tc.sessionID, InteractiveOptions{
+				Model:    tc.taskModel,
+				OnOutput: func(text string) { output = append(output, text) },
+			})
+			if got := effortArgs(args); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("effort args = %v, want %v (args %v)", got, tc.want, args)
+			}
+			if tc.sessionID != "" {
+				joined := strings.Join(args, " ")
+				if !strings.HasSuffix(joined, "resume "+tc.sessionID+" -") {
+					t.Errorf("resume must stay last: %q", joined)
+				}
+				effortIdx, resumeIdx := -1, -1
+				for i, a := range args {
+					if strings.HasPrefix(a, "model_reasoning_effort=") {
+						effortIdx = i
+					}
+					if a == "resume" {
+						resumeIdx = i
+					}
+				}
+				if effortIdx < 0 || resumeIdx < 0 || effortIdx > resumeIdx {
+					t.Errorf("effort must come before resume: %v", args)
+				}
+			} else if args[len(args)-1] != "-" {
+				t.Errorf("prompt must stay last: %v", args)
+			}
+			if tc.wantNote == "" {
+				if len(output) != 0 {
+					t.Errorf("unexpected output %q", output)
+				}
+				return
+			}
+			if len(output) != 1 || !strings.Contains(output[0], tc.wantNote) || !strings.Contains(output[0], tc.effort) || !strings.HasSuffix(output[0], "\n") {
+				t.Errorf("output = %q, want one line naming %s and %s", output, tc.wantNote, tc.effort)
+			}
+		})
 	}
 }
 

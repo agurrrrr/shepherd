@@ -4,6 +4,7 @@
 	import ProviderEnableToggle from './ProviderEnableToggle.svelte';
 	import CliSetup from './CliSetup.svelte';
 	import CliModelSelect from './CliModelSelect.svelte';
+	import EffortSelect from './EffortSelect.svelte';
 	import { t } from '$lib/i18n/index.js';
 
 	/** @type {'codex' | 'antigravity'} */
@@ -37,6 +38,9 @@
 	<span class="hint">{$t('cliSettings.binaryHint')}</span>
 </div>
 <CliModelSelect {provider} {label} {configData} bind:options={modelOptions} bind:info={modelInfo} />
+{#if provider === 'codex'}
+	<EffortSelect provider="codex" label="Codex" {configData} options={modelOptions} />
+{/if}
 <div class="setting-row">
 	<label for={`${provider}-limit`}>Per-Group Limit</label>
 	<div class="conc-limits">
