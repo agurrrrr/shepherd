@@ -103,8 +103,11 @@ func Init() error {
 				initErr = err
 				return
 			}
-			if repaired != (StoredModelRepair{}) {
-				log.Printf("[db] stored model repair: %+v", repaired)
+			for _, c := range repaired.Cleared {
+				log.Printf("[db] stored model repair: cleared model %q of %s %q (provider %s)", c.Model, c.Kind, c.Name, c.Provider)
+			}
+			if repaired.Pinned > 0 {
+				log.Printf("[db] stored model repair: %d models without a provider keep the provider they follow now", repaired.Pinned)
 			}
 		}
 

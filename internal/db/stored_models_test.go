@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"testing"
 
 	"github.com/agurrrrr/shepherd/ent"
@@ -102,8 +103,17 @@ func TestRepairStoredModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (StoredModelRepair{Cleared: 7, Pinned: 3}); got != want {
-		t.Errorf("repair = %+v, want %+v", got, want)
+	if len(got.Cleared) != 7 || got.Pinned != 3 {
+		t.Errorf("repair = %+v, want 7 cleared and 3 pinned", got)
+	}
+	for _, want := range []ClearedModel{
+		{Kind: "sheep", Name: "moved-auto", Provider: "auto", Model: endpointID},
+		{Kind: "project", Name: "follows-global", Provider: "claude", Model: endpointID},
+		{Kind: "issue", Name: "#1 follows a claude project", Provider: "claude", Model: endpointID},
+	} {
+		if !slices.Contains(got.Cleared, want) {
+			t.Errorf("cleared = %+v, want it to name %+v", got.Cleared, want)
+		}
 	}
 	for _, p := range projects {
 		row := client.Project.Query().Where(project.Name(p.name)).OnlyX(ctx)
@@ -134,7 +144,7 @@ func TestRepairStoredModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again != (StoredModelRepair{}) {
+	if len(again.Cleared) != 0 || again.Pinned != 0 {
 		t.Errorf("second repair = %+v, want nothing", again)
 	}
 	if row := client.Sheep.Query().Where(sheep.Name("claude")).OnlyX(ctx); row.Model != endpointID {
@@ -155,8 +165,8 @@ func TestRepairStoredModelsFollowsGlobalEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (StoredModelRepair{Pinned: 2}); got != want {
-		t.Errorf("repair = %+v, want %+v", got, want)
+	if len(got.Cleared) != 0 || got.Pinned != 2 {
+		t.Errorf("repair = %+v, want nothing cleared and 2 pinned", got)
 	}
 	if row := client.Project.GetX(ctx, proj.ID); row.DefaultProvider != "embedded" || row.DefaultModel != endpointID {
 		t.Errorf("project = %s/%s, want embedded/%s", row.DefaultProvider, row.DefaultModel, endpointID)

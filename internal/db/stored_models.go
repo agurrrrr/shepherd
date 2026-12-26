@@ -10,10 +10,19 @@ import (
 // storedModelsVersion is PRAGMA user_version once RepairStoredModels has run.
 const storedModelsVersion = 1
 
-// StoredModelRepair counts the rows RepairStoredModels changed.
+// StoredModelRepair is what RepairStoredModels changed.
 type StoredModelRepair struct {
-	Cleared int // models that named an embedded endpoint under another provider
-	Pinned  int // models without a provider that got the one they were following
+	Cleared []ClearedModel // models that named an embedded endpoint under another provider
+	Pinned  int            // models without a provider that got the one they were following
+}
+
+// ClearedModel names a model RepairStoredModels removed, so a choice it should
+// have kept can be made again.
+type ClearedModel struct {
+	Kind     string // "project" | "issue" | "sheep"
+	Name     string // project or sheep name, "#<id> <title>" for an issue
+	Provider string // the provider the row runs on
+	Model    string
 }
 
 // RepairStoredModels brings the models stored before provider and model were
@@ -50,19 +59,6 @@ func RepairStoredModels(ctx context.Context, sqlDB *sql.DB, defaultProvider stri
 		return r, nil
 	}
 
-	exec := func(what string, count *int, query string, args ...any) error {
-		res, err := tx.ExecContext(ctx, query, args...)
-		if err != nil {
-			return fmt.Errorf("stored model repair: %s: %w", what, err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("stored model repair: %s: %w", what, err)
-		}
-		*count += int(n)
-		return nil
-	}
-
 	const (
 		projectProvider = `COALESCE(NULLIF(default_provider, ''), ?)`
 		issueProvider   = `COALESCE(NULLIF(provider, ''),
@@ -76,33 +72,77 @@ func RepairStoredModels(ctx context.Context, sqlDB *sql.DB, defaultProvider stri
 		}
 		isEndpoint := ` IN (?` + strings.Repeat(`, ?`, len(endpoints)-1) + `)`
 
-		if err := exec("clear sheep models", &r.Cleared,
-			`UPDATE sheep SET model = NULL WHERE provider <> 'embedded' AND model`+isEndpoint,
-			endpoints...); err != nil {
+		// find selects id, name, provider and model of the rows to clear.
+		clearModels := func(kind, find string, args []any, clearByID string) error {
+			rows, err := tx.QueryContext(ctx, find, args...)
+			if err != nil {
+				return fmt.Errorf("stored model repair: find %s models: %w", kind, err)
+			}
+			defer rows.Close()
+			var ids []int
+			for rows.Next() {
+				var id int
+				found := ClearedModel{Kind: kind}
+				if err := rows.Scan(&id, &found.Name, &found.Provider, &found.Model); err != nil {
+					return fmt.Errorf("stored model repair: find %s models: %w", kind, err)
+				}
+				ids = append(ids, id)
+				r.Cleared = append(r.Cleared, found)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("stored model repair: find %s models: %w", kind, err)
+			}
+			rows.Close()
+			for _, id := range ids {
+				if _, err := tx.ExecContext(ctx, clearByID, id); err != nil {
+					return fmt.Errorf("stored model repair: clear %s model: %w", kind, err)
+				}
+			}
+			return nil
+		}
+
+		if err := clearModels("sheep",
+			`SELECT id, name, provider, model FROM sheep WHERE provider <> 'embedded' AND model`+isEndpoint,
+			endpoints,
+			`UPDATE sheep SET model = NULL WHERE id = ?`); err != nil {
 			return r, err
 		}
-		if err := exec("clear project models", &r.Cleared,
-			`UPDATE projects SET default_model = NULL WHERE `+projectProvider+` <> 'embedded' AND default_model`+isEndpoint,
-			append([]any{defaultProvider}, endpoints...)...); err != nil {
+		if err := clearModels("project",
+			`SELECT id, name, `+projectProvider+`, default_model FROM projects
+			  WHERE `+projectProvider+` <> 'embedded' AND default_model`+isEndpoint,
+			append([]any{defaultProvider, defaultProvider}, endpoints...),
+			`UPDATE projects SET default_model = NULL WHERE id = ?`); err != nil {
 			return r, err
 		}
-		if err := exec("clear issue models", &r.Cleared,
-			`UPDATE issues SET model = NULL WHERE `+issueProvider+` <> 'embedded' AND model`+isEndpoint,
-			append([]any{defaultProvider}, endpoints...)...); err != nil {
+		if err := clearModels("issue",
+			`SELECT id, '#' || id || ' ' || title, `+issueProvider+`, model FROM issues
+			  WHERE `+issueProvider+` <> 'embedded' AND model`+isEndpoint,
+			append([]any{defaultProvider, defaultProvider}, endpoints...),
+			`UPDATE issues SET model = NULL WHERE id = ?`); err != nil {
 			return r, err
 		}
 	}
 
-	if err := exec("pin project providers", &r.Pinned,
+	pin := func(what, query string) error {
+		res, err := tx.ExecContext(ctx, query, defaultProvider)
+		if err != nil {
+			return fmt.Errorf("stored model repair: pin %s providers: %w", what, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("stored model repair: pin %s providers: %w", what, err)
+		}
+		r.Pinned += int(n)
+		return nil
+	}
+	if err := pin("project",
 		`UPDATE projects SET default_provider = ?
-		  WHERE default_model <> '' AND (default_provider IS NULL OR default_provider = '')`,
-		defaultProvider); err != nil {
+		  WHERE default_model <> '' AND (default_provider IS NULL OR default_provider = '')`); err != nil {
 		return r, err
 	}
-	if err := exec("pin issue providers", &r.Pinned,
+	if err := pin("issue",
 		`UPDATE issues SET provider = `+issueProvider+`
-		  WHERE model <> '' AND (provider IS NULL OR provider = '')`,
-		defaultProvider); err != nil {
+		  WHERE model <> '' AND (provider IS NULL OR provider = '')`); err != nil {
 		return r, err
 	}
 
