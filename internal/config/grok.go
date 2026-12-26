@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,28 @@ type GrokModelOption struct {
 	ID        string `json:"id"`        // passed to `grok -m`
 	Label     string `json:"label"`     // human-readable display name
 	IsDefault bool   `json:"isDefault"` // grok's own default when no -m is given
+}
+
+// grokEffortLevels are the canonical levels of grok's --effort flag (alias of
+// --reasoning-effort), as listed for grok 1.0.116 in its bundled
+// user-guide/14-headless-mode.md. `grok models` does not report per-model
+// levels, so every model of the cached list is offered these levels.
+var grokEffortLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// GrokEffortLevels returns the effort levels to offer for a grok model, or nil
+// when the model is not in the cached `grok models` list. An empty model means
+// grok's own default and takes the same levels as every listed model.
+func GrokEffortLevels(model string) []string {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return slices.Clone(grokEffortLevels)
+	}
+	for _, m := range CachedGrokModels() {
+		if m.ID == model {
+			return slices.Clone(grokEffortLevels)
+		}
+	}
+	return nil
 }
 
 // grokFallbackModels is used only when `grok models` cannot run (CLI missing,
