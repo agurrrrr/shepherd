@@ -162,6 +162,9 @@ func BuildSystemPromptForEmbedded(sheepName, projectPath, mcpGuide string, taskI
 	if sec := parallelRunSection(taskID); sec != "" {
 		sections = append(sections, sec)
 	}
+	if sec := windowsShellSection(); sec != "" {
+		sections = append(sections, sec)
+	}
 
 	// Task history is not injected into the system prompt — the model calls
 	// get_history via MCP tools when needed (include_task_history config key).

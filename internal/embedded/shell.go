@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -54,6 +55,10 @@ var (
 	statShell = os.Stat
 )
 
+// hostIsWindows is a variable so tests can run the Git Bash command path on
+// any host.
+var hostIsWindows = runtime.GOOS == "windows"
+
 // isWslBash reports whether path is the Windows WSL shim
 // (C:\Windows\System32\bash.exe), which launches a Linux distro and therefore
 // sees a completely different filesystem than the Windows project path we pass
@@ -100,6 +105,9 @@ func (s *resolvedShell) invocation(command string) (args []string, release func(
 		// Go's EscapeArg would otherwise turn those quotes into \".
 		return cmdCArgs(command), nil, nil
 	default:
+		if hostIsWindows && !s.unknown() {
+			command = rewriteNulRedirects(command)
+		}
 		return []string{"-c", command}, nil, nil
 	}
 }

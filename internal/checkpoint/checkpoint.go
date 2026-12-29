@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -283,12 +284,17 @@ func TakeLockedWithOptions(ctx context.Context, dir string, opts TakeOptions) (*
 	}
 
 	if err := addAll(ctx, dir, tmpIndex, nil); err != nil {
-		// A nested repository without commits makes `add -A` fail. Exclude such
-		// directories from the pathspec and retry once, mirroring what the
-		// parent task researched.
-		nested, exErr := nestedRepoExcludes(ctx, dir)
-		if exErr == nil && len(nested) > 0 {
-			if retryErr := addAll(ctx, dir, tmpIndex, nested); retryErr == nil {
+		// Two things make `add -A` fail for the whole folder: a nested
+		// repository without commits and, on Windows, a file called nul.
+		// Exclude them from the pathspec and retry once.
+		skip, skipErr := nestedRepoExcludes(ctx, dir)
+		if skipErr == nil && runtime.GOOS == "windows" {
+			var nul []string
+			nul, skipErr = NulFiles(ctx, dir, false)
+			skip = append(skip, nul...)
+		}
+		if skipErr == nil && len(skip) > 0 {
+			if retryErr := addAll(ctx, dir, tmpIndex, skip); retryErr == nil {
 				err = nil
 			}
 		}

@@ -252,3 +252,20 @@ PowerShell-only Windows + 로컬 모델:
 2. 같은 턴에서 **grep / glob 네이티브** 호출 (셸 find/rg 우회 안 함)
 3. 모델이 `pwsh` 툴을 발명해도 별칭으로 실행되거나 actionable 에러
 4. 빌드 검증 게이트: shell 별칭만 써도 `bashCalled` 로 인정
+
+---
+
+## 13. Git Bash의 `nul` 파일 (2026-12-29 / #12574)
+
+**코드:** `internal/embedded/shell_nul.go` (`rewriteNulRedirects`) · `internal/checkpoint/nul.go` (`NulFiles`) · `internal/worktree/nul.go` (`RemoveNulFiles`) · `internal/queue/processor.go` (`removeRunNulFiles`)  
+**환경:** M1 (Git Bash). 병렬 수 2 이상인 저장소 묶음 프로젝트에서 확인합니다. Wine 11.23과 PortableGit 2.56.1.windows.2에서는 같은 내용의 단위 시험이 통과했습니다. CLI 프로바이더를 실제로 실행하는 13.3은 확인하지 않았습니다.
+
+`nul` 파일은 Git Bash에서 `ls -la`로 확인하고 `rm nul`로 지웁니다.
+
+| # | 절차 | 기대 결과 |
+|---|------|-----------|
+| 13.1 | 임베디드 작업에서 `cd <저장소> && ls missing 2>nul; echo ok >nul` 실행 | 저장소에 `nul` 파일이 생기지 않음 |
+| 13.2 | 임베디드 작업에서 heredoc으로 `@where node >nul`이 들어 있는 배치 파일 작성 | 파일 안의 `>nul`이 그대로 있음 |
+| 13.3 | CLI 프로바이더 작업에서 `cat <js 파일> >nul`이 실행되게 함 | 작업 출력에 `🧹 removed 1 file(s) called nul …`이 나오고 파일이 없음. 변경 사항은 프로젝트 폴더에 병합됨 |
+| 13.4 | 프로젝트 폴더의 저장소에 `echo x > nul`로 파일을 만든 뒤 새 대화에서 작업 실행 | 작업이 시작되고 끝남. 만들어 둔 `nul`은 그대로 있음 |
+| 13.5 | 대화의 워크트리에 `nul`을 만든 뒤 그 대화를 닫고 삭제 | 워크트리 폴더가 남지 않음 |

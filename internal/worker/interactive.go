@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1717,6 +1718,10 @@ For web tasks, use browser tools instead of WebFetch.
 		sb.WriteString(sec)
 		sb.WriteString("\n\n")
 	}
+	if sec := windowsShellSection(); sec != "" {
+		sb.WriteString(sec)
+		sb.WriteString("\n\n")
+	}
 
 	if config.GetBool("include_task_history") {
 		if sheepName != "" {
@@ -1802,6 +1807,10 @@ func buildSystemContext(sheepName, prompt string, taskID int) string {
 		sb.WriteString(sec)
 		sb.WriteString("\n\n")
 	}
+	if sec := windowsShellSection(); sec != "" {
+		sb.WriteString(sec)
+		sb.WriteString("\n\n")
+	}
 
 	if config.GetBool("include_task_history") {
 		if sheepName != "" {
@@ -1870,6 +1879,10 @@ func buildPromptWithContextUsing(sheepName, prompt, customPromptKey string, task
 		sb.WriteString("\n\n")
 	}
 	if sec := parallelRunSection(taskID); sec != "" {
+		sb.WriteString(sec)
+		sb.WriteString("\n\n")
+	}
+	if sec := windowsShellSection(); sec != "" {
 		sb.WriteString(sec)
 		sb.WriteString("\n\n")
 	}
@@ -2245,6 +2258,25 @@ func parallelRunSection(taskID int) string {
 		"환경 변수 SHEPHERD_SLOT을 더해 사용하십시오 (예: PORT=$((3000 + SHEPHERD_SLOT))). " +
 		"지금 작업 폴더는 프로젝트 폴더의 worktree 복사본입니다. 저장소 묶음 프로젝트에서는 저장소마다의 worktree가 " +
 		"프로젝트 폴더와 같은 상대 배치로 들어 있고, 저장소 밖 파일은 준비 단계로 넣지 않으면 없습니다."
+}
+
+// hostIsWindows is a variable so tests can render the Windows prompt.
+var hostIsWindows = runtime.GOOS == "windows"
+
+// windowsShellSection tells agents on Windows how to discard output. Most agent
+// CLIs run Git Bash there. It has no nul device, so `2>nul` makes a file called
+// nul that git cannot add. It also turns a /dev/null argument into nul, and a
+// Node program then writes that file. Other hosts get "".
+func windowsShellSection() string {
+	if !hostIsWindows {
+		return ""
+	}
+	return "[Windows Shell Notice]\n" +
+		"Git Bash에서 출력을 버릴 때는 `/dev/null`을 사용하십시오 (예: `명령 2>/dev/null`). " +
+		"cmd 문법인 `>nul`이나 `2>nul`은 사용하지 마십시오. " +
+		"Git Bash는 `nul`이라는 실제 파일을 만들고, git은 그 파일을 추가하지 못합니다. " +
+		"Node 도구의 출력 파일로 `/dev/null`을 지정해도 같은 파일이 생깁니다 (예: `terser -o /dev/null`). " +
+		"PowerShell에서는 `$null`을 사용하십시오."
 }
 
 // applyTaskEnv appends the SHEPHERD_* identity variables (#597, #25) to a

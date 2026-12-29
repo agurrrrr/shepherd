@@ -602,7 +602,12 @@ func (m Manager) removeRepo(ctx context.Context, top, root, key, repoName string
 				if !opts.Force && strings.Contains(msg, "--force") {
 					return fmt.Errorf("%w: %s: %s", ErrDirtyWorktree, managed.Path, msg)
 				}
-				return fmt.Errorf("remove worktree %s: %s", managed.Path, msg)
+				// Git has dropped the worktree when it reports a file it could
+				// not delete. Git for Windows cannot delete one called nul, so
+				// finish the folder here.
+				if !strings.Contains(msg, "failed to delete") || os.RemoveAll(managed.Path) != nil {
+					return fmt.Errorf("remove worktree %s: %s", managed.Path, msg)
+				}
 			}
 		}
 	}

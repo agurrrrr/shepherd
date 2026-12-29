@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -784,6 +785,7 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	// a stop found nothing to cancel and the run started again (#12455).
 	stopReq := worker.WatchStop(taskID)
 	defer worker.UnwatchStop(taskID)
+	runStart := time.Now()
 
 	// Per-project slot (#25): the smallest number no other running task of
 	// this project holds; tasks without a project keep 0. Held until the run
@@ -976,6 +978,9 @@ func (p *Processor) executeTask(sheepName, projectName, projectPath string, task
 	}
 	finishCheckpointFn = func() {
 		finishCheckpointOnce.Do(func() {
+			if !isShepherdTask {
+				removeRunNulFiles(context.Background(), taskID, runDir, runStart, coalescer.Append)
+			}
 			if err := finishCheckpoint(context.Background(), taskID, runDir, checkpointStarted, coalescer.Append); err != nil {
 				log.Printf("[processor] task #%d checkpoint end: %v", taskID, err)
 			}
@@ -1292,6 +1297,30 @@ func finishCheckpoint(ctx context.Context, taskID int, dir string, started bool,
 	}
 	emitCheckpointLine(emit, "📸 checkpoint end "+shortSHA(snap.Commit))
 	return nil
+}
+
+// hostIsWindows is a variable so tests can run the cleanup on any host.
+var hostIsWindows = runtime.GOOS == "windows"
+
+// removeRunNulFiles deletes the files called nul that a run left in its folder
+// on Windows. The embedded shell and the prompt keep most of them from being
+// made, but a provider CLI runs its own shell. Git cannot add such a file or
+// remove a worktree that holds one.
+func removeRunNulFiles(ctx context.Context, taskID int, dir string, since time.Time, emit func(string)) {
+	if !hostIsWindows || dir == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, checkpointTimeout)
+	defer cancel()
+
+	removed, err := worktree.RemoveNulFiles(ctx, dir, since)
+	if err != nil {
+		log.Printf("[processor] task #%d remove files called nul: %v", taskID, err)
+	}
+	if len(removed) > 0 {
+		emitCheckpointLine(emit, fmt.Sprintf("🧹 removed %d file(s) called nul (Git Bash makes them for 2>nul): %s",
+			len(removed), strings.Join(removed, ", ")))
+	}
 }
 
 // checkpointErrorReason maps checkpoint failures to the short reason stored in
