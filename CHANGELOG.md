@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-29
+
 ### Fixed
 - On Windows a task could leave a file called `nul` in a repository, and from then on its conversation failed. Git Bash has no `nul` device: `cmd 2>nul` or `cmd >nul`, the cmd.exe way to discard output, makes a real file there. A Node program that gets `/dev/null` as its output file (`terser -o /dev/null`) makes one too, because Git Bash hands the argument over as `nul`. Git for Windows cannot add such a file, so every snapshot of the folder failed with `short read while indexing nul` or `invalid path 'nul'`: the run's changes were not merged into the project folder and the next task did not start, and in a repository bundle one `nul` blocked every repository. Now the embedded shell tool and the `run` steps of the worktree setup send such a redirection to `/dev/null`; quoted text and here-document bodies keep the name, so `cmd /c "dir >nul"` and a batch file written that way still work. On Windows the prompt of every provider with a shell says to use `/dev/null`, and a `nul` file that a run still wrote is deleted when the run ends, with a `🧹 removed N file(s) called nul …` line in the task output. Snapshots leave out a `nul` file from before the run instead of failing
 - On Windows a conversation worktree that held a file called `nul` could not be removed: `git worktree remove --force` answered `failed to delete` and left the folder behind. Shepherd now deletes what git left
