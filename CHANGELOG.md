@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### Added
+- Embedded endpoint settings have **Frequency penalty**, **Presence penalty** and **Repetition penalty** fields (`frequency_penalty`, `presence_penalty`, `repetition_penalty`). Frequency and presence keep the default 0.3 when empty, and 0 omits the field from the request; repetition is sent only when a value is entered (1.0 is neutral), so servers that do not know the field get the same request body as before. The penalties are sent on main loop requests and on context hand-off summary requests. `GET /api/config/embedded` reports the resolved frequency and presence values and the stored repetition value
+
 ### Fixed
 - On Windows a file named `nul` with an extension, such as `nul.js` or `nul.log`, also made `git add -A` fail and stopped snapshots, merges and syncs. Windows resolves the part before the first dot as the null device, so Git for Windows cannot open such a file either. Shepherd now treats `nul` and `nul.*` together: shell redirection rewriting sends `>nul.log` to `/dev/null`, snapshots leave such files out of the pathspec retry, run cleanup deletes newly written ones, and worktree dirty checks ignore untracked ones on Windows. A `nul` file hidden by an ignore rule is checked during cleanup too. Git invocations on Windows also pass `-c core.longpaths=true` so worktree paths can pass the default 260-character limit without changing the user's Git config. `aux.js` and other reserved names are still reported as errors instead of being silently left out
 
