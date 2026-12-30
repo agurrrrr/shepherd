@@ -52,17 +52,22 @@ func TestRemoveNulFiles(t *testing.T) {
 		writeFile(t, repo, "f.txt", "x\n")
 		commitAll(t, repo, "init")
 		writeNulFile(t, repo, "nul", 0)
+		writeNulFile(t, repo, "nul.js", 0)
 		writeNulFile(t, repo, "web/src/NUL", 0)
+		writeNulFile(t, repo, "web/src/NUL.log", 0)
 		writeNulFile(t, repo, "docs/nul", old)
-		writeFile(t, repo, "api/.gitignore", "nul\n")
+		writeFile(t, repo, "api/.gitignore", "nul\nnul.txt\n")
 		writeNulFile(t, repo, "api/nul", 0)
+		writeNulFile(t, repo, "api/nul.txt", 0)
 		writeFile(t, repo, "web/null", "x\n")
+		writeFile(t, repo, "web/null.js", "x\n")
+		writeFile(t, repo, "web/nul2.js", "x\n")
 
 		got, err := RemoveNulFiles(context.Background(), repo, since)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"nul", "web/src/NUL", "api/nul"}; !reflect.DeepEqual(got, want) {
+		if want := []string{"nul", "nul.js", "web/src/NUL", "web/src/NUL.log", "api/nul", "api/nul.txt"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("removed %q, want %q", got, want)
 		}
 		if got := dirNames(t, filepath.Join(repo, "web", "src")); len(got) != 0 {
@@ -71,8 +76,8 @@ func TestRemoveNulFiles(t *testing.T) {
 		if got := dirNames(t, filepath.Join(repo, "docs")); !reflect.DeepEqual(got, []string{"nul"}) {
 			t.Errorf("docs holds %q, want the file from before the run", got)
 		}
-		if got := dirNames(t, filepath.Join(repo, "web")); !reflect.DeepEqual(got, []string{"null", "src"}) {
-			t.Errorf("web holds %q, want null kept", got)
+		if got := dirNames(t, filepath.Join(repo, "web")); !reflect.DeepEqual(got, []string{"nul2.js", "null", "null.js", "src"}) {
+			t.Errorf("web holds %q, want null names kept", got)
 		}
 	})
 
@@ -81,7 +86,9 @@ func TestRemoveNulFiles(t *testing.T) {
 		newChildRepo(t, project, "api", true)
 		newChildRepo(t, project, "web", true)
 		writeNulFile(t, project, "nul", 0)
+		writeNulFile(t, project, "nul.log", 0)
 		writeNulFile(t, project, "api/nul", 0)
+		writeNulFile(t, project, "api/nul.json", 0)
 		writeNulFile(t, project, "web/src/nul", 0)
 
 		got, err := RemoveNulFiles(context.Background(), project, since)
@@ -89,7 +96,7 @@ func TestRemoveNulFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		sort.Strings(got)
-		if want := []string{"api/nul", "nul", "web/src/nul"}; !reflect.DeepEqual(got, want) {
+		if want := []string{"api/nul", "api/nul.json", "nul", "nul.log", "web/src/nul"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("removed %q, want %q", got, want)
 		}
 		if got := dirNames(t, project); !reflect.DeepEqual(got, []string{"api", "web"}) {
@@ -109,6 +116,31 @@ func TestRemoveNulFiles(t *testing.T) {
 			t.Errorf("removed %q, folder holds %q", got, dirNames(t, dir))
 		}
 	})
+}
+
+// On Windows, untracked files named nul or nul.* are left out of snapshots.
+// Dirty checks must agree, or a thread with only such a file looks unmerged,
+// cannot be removed without Force, and orphan cleanup keeps it forever.
+func TestDirtyIgnoresNulFilesOnWindows(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	writeFile(t, repo, "f.txt", "one\n")
+	commitAll(t, repo, "init")
+
+	orig := hostIsWindows
+	hostIsWindows = true
+	t.Cleanup(func() { hostIsWindows = orig })
+
+	writeNulFile(t, repo, "nul", 0)
+	writeNulFile(t, repo, "nul.js", 0)
+	writeNulFile(t, repo, "web/nul.log", 0)
+	if dirty, err := worktreeDirty(ctx, repo, nil); err != nil || dirty {
+		t.Errorf("worktreeDirty with only nul files = %v, %v; want false, nil", dirty, err)
+	}
+	writeFile(t, repo, "other.txt", "x\n")
+	if dirty, err := worktreeDirty(ctx, repo, nil); err != nil || !dirty {
+		t.Errorf("worktreeDirty with another file = %v, %v; want true, nil", dirty, err)
+	}
 }
 
 func TestVerbatimPath(t *testing.T) {

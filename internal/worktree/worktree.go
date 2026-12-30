@@ -747,10 +747,15 @@ func worktreeDirty(ctx context.Context, dir string, excludes []string) (bool, er
 		return false, nil
 	}
 	if len(excludes) == 0 {
-		return true, nil
+		for _, token := range strings.Split(string(out), "\x00") {
+			if token != "" && !(hostIsWindows && isNulStatusEntry(token)) {
+				return true, nil
+			}
+		}
+		return false, nil
 	}
 	for _, token := range strings.Split(string(out), "\x00") {
-		if token == "" {
+		if token == "" || (hostIsWindows && isNulStatusEntry(token)) {
 			continue
 		}
 		entryPath := token
@@ -885,6 +890,9 @@ func pathIsDir(p string) bool {
 func nativePath(p string) string {
 	return filepath.Clean(filepath.FromSlash(p))
 }
+
+// hostIsWindows is a variable so Linux tests can check Windows-only rules.
+var hostIsWindows = runtime.GOOS == "windows"
 
 func samePath(a, b string) bool {
 	ca := evalWithMissing(a)

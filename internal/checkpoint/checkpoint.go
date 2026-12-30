@@ -715,7 +715,14 @@ func RunGit(ctx context.Context, dir string, extraEnv []string, stdin []byte, ar
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	gitArgs := append([]string{"-C", dir}, args...)
+	if runtime.GOOS == "windows" {
+		// Git for Windows leaves core.longpaths off by default. Worktree and
+		// bundle paths can pass MAX_PATH, so ask Git to use long paths for
+		// this process only; the user's config stays untouched.
+		gitArgs = append([]string{"-c", "core.longpaths=true"}, gitArgs...)
+	}
+	cmd := exec.CommandContext(ctx, "git", gitArgs...)
 	procutil.HideWindow(cmd)
 	cmd.WaitDelay = gitWaitDelay
 	cmd.Env = append(gitEnv(), extraEnv...)

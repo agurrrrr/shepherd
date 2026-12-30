@@ -5,13 +5,15 @@ import "strings"
 // Git Bash has no nul device. It opens the cmd.exe name like any other file
 // name, so `cmd 2>nul` leaves a real file called nul in the working directory,
 // and Git for Windows then fails every `git add -A` of that folder. Models
-// write it because they know the host is Windows.
+// write it because they know the host is Windows. Windows resolves devices by
+// the part before the first dot, so `2>nul.log` makes a real file named
+// nul.log that Git cannot open either.
 //
 // This file has no build tag: the rewrite is plain string work, so it is
 // tested on every platform.
 
-// rewriteNulRedirects points redirections to or from nul at /dev/null:
-// `cmd 2>nul` becomes `cmd 2>/dev/null`.
+// rewriteNulRedirects points redirections to or from nul (or nul.*) at
+// /dev/null: `cmd 2>nul` becomes `cmd 2>/dev/null`.
 //
 // Only shell code changes. Quoted text, comments and here-document bodies keep
 // the name, because `cmd /c "dir >nul"` and a batch file written with
@@ -112,7 +114,7 @@ func redirectOperator(s string) string {
 }
 
 // nulWord returns the length of the shell word s starts with when that word is
-// nul, in any case and with or without quotes. Otherwise it returns 0.
+// nul or nul.*, in any case and with or without quotes. Otherwise it returns 0.
 func nulWord(s string) int {
 	word := s
 	if i := strings.IndexAny(s, " \t\n;|&<>()`"); i >= 0 {
@@ -122,10 +124,20 @@ func nulWord(s string) int {
 	if len(name) >= 2 && (name[0] == '"' || name[0] == '\'') && name[len(name)-1] == name[0] {
 		name = name[1 : len(name)-1]
 	}
-	if !strings.EqualFold(name, "nul") {
+	if !isNulName(name) {
 		return 0
 	}
 	return len(word)
+}
+
+// isNulName reports whether name is the Windows null device or an extension
+// of it such as nul.log. Keep this in step with checkpoint.IsNulName.
+func isNulName(name string) bool {
+	name = strings.ToLower(name)
+	if i := strings.IndexByte(name, '.'); i >= 0 {
+		name = name[:i]
+	}
+	return strings.TrimRight(name, " ") == "nul"
 }
 
 // startsWord reports whether a shell word can start at s[i], which is what

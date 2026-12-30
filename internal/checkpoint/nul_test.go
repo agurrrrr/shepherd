@@ -31,20 +31,25 @@ func TestNulFiles(t *testing.T) {
 	writeFile(t, repo, "f.txt", "one\n")
 	commitAll(t, repo, "init")
 	writeNulFile(t, repo, "nul", "")
+	writeNulFile(t, repo, "nul.js", "export const labels = {}\n")
 	writeNulFile(t, repo, "web/src/NUL", "export const labels = {}\n")
+	writeNulFile(t, repo, "web/src/nul.log", "")
 	writeFile(t, repo, "null", "x\n")
+	writeFile(t, repo, "null.js", "x\n")
 	writeFile(t, repo, "annul", "x\n")
-	writeFile(t, repo, "docs/.gitignore", "nul\n")
+	writeFile(t, repo, "nul2.js", "x\n")
+	writeFile(t, repo, "docs/.gitignore", "nul\nnul.txt\n")
 	writeNulFile(t, repo, "docs/nul", "")
+	writeNulFile(t, repo, "docs/nul.txt", "")
 
 	for _, c := range []struct {
 		dir     string
 		ignored bool
 		want    []string
 	}{
-		{repo, false, []string{"nul", "web/src/NUL"}},
-		{repo, true, []string{"docs/nul"}},
-		{filepath.Join(repo, "web"), false, []string{"src/NUL"}},
+		{repo, false, []string{"nul", "nul.js", "web/src/NUL", "web/src/nul.log"}},
+		{repo, true, []string{"docs/nul", "docs/nul.txt"}},
+		{filepath.Join(repo, "web"), false, []string{"src/NUL", "src/nul.log"}},
 	} {
 		got, err := NulFiles(context.Background(), c.dir, c.ignored)
 		if err != nil {
@@ -65,16 +70,19 @@ func TestTakeWithNulFiles(t *testing.T) {
 	writeFile(t, repo, "f.txt", "two\n")
 	writeFile(t, repo, "api/new.txt", "new\n")
 	writeNulFile(t, repo, "nul", "")
+	writeNulFile(t, repo, "nul.js", "export const labels = {}\n")
 	writeNulFile(t, repo, "api/nul", "ls: cannot access 'missing'\n")
-	writeFile(t, repo, "docs/.gitignore", "nul\n")
+	writeNulFile(t, repo, "web/nul.log", "")
+	writeFile(t, repo, "docs/.gitignore", "nul\nnul.txt\n")
 	writeNulFile(t, repo, "docs/nul", "")
+	writeNulFile(t, repo, "docs/nul.txt", "")
 
 	snap, err := Take(context.Background(), repo, "", "with nul")
 	if err != nil {
 		t.Fatalf("Take: %v", err)
 	}
 	got := strings.Fields(gitRun(t, repo, "ls-tree", "-r", "--name-only", snap.Commit))
-	want := []string{"api/new.txt", "api/nul", "docs/.gitignore", "f.txt", "nul"}
+	want := []string{"api/new.txt", "api/nul", "docs/.gitignore", "f.txt", "nul", "nul.js", "web/nul.log"}
 	if runtime.GOOS == "windows" {
 		want = []string{"api/new.txt", "docs/.gitignore", "f.txt"}
 	}

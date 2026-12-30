@@ -14,15 +14,17 @@ import (
 	"github.com/agurrrrr/shepherd/internal/checkpoint"
 )
 
-// RemoveNulFiles deletes the files called nul that were written in runDir at
-// or after since, and returns their paths relative to runDir. Git Bash on
-// Windows makes such a file for `cmd 2>nul` (see checkpoint.NulFiles). Older
-// files stay, because the run that ends now did not make them.
+// RemoveNulFiles deletes the files named nul or nul.* that were written in
+// runDir at or after since, and returns their paths relative to runDir. Git
+// Bash on Windows makes such a file for `cmd 2>nul` or `cmd 2>nul.log` (see
+// checkpoint.NulFiles). Older files stay, because the run that ends now did
+// not make them.
 //
 // It looks at the untracked files of runDir's repository, or of every
 // repository of a bundle, except inside folders that are ignored as a whole.
 // Outside a repository it looks at runDir itself, the folder commands start
-// in, and not at its subfolders.
+// in, and not at its subfolders. The ignored list is checked too, so a file
+// hidden by an ignore rule is still cleaned up.
 func RemoveNulFiles(ctx context.Context, runDir string, since time.Time) ([]string, error) {
 	root, err := filepath.Abs(runDir)
 	if err != nil {
@@ -75,6 +77,16 @@ func RemoveNulFiles(ctx context.Context, runDir string, since time.Time) ([]stri
 		removed = append(removed, rel)
 	}
 	return removed, errors.Join(errs...)
+}
+
+// isNulStatusEntry reports whether a `git status --porcelain=v1 -z` token is
+// an untracked file named nul or nul.*. Snapshots leave these files out on
+// Windows, so dirty checks must not count them as changes either.
+func isNulStatusEntry(token string) bool {
+	if len(token) < 3 || token[2] != ' ' || token[0] != '?' || token[1] != '?' {
+		return false
+	}
+	return checkpoint.IsNulName(path.Base(token[3:]))
 }
 
 // verbatimPath returns the absolute Windows path p with the \\?\ prefix. Only

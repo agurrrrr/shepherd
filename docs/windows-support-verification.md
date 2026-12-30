@@ -257,10 +257,10 @@ PowerShell-only Windows + 로컬 모델:
 
 ## 13. Git Bash의 `nul` 파일 (2026-12-29 / #12574)
 
-**코드:** `internal/embedded/shell_nul.go` (`rewriteNulRedirects`) · `internal/checkpoint/nul.go` (`NulFiles`) · `internal/worktree/nul.go` (`RemoveNulFiles`) · `internal/queue/processor.go` (`removeRunNulFiles`)  
+**코드:** `internal/embedded/shell_nul.go` (`rewriteNulRedirects`) · `internal/checkpoint/nul.go` (`NulFiles`, `IsNulName`) · `internal/worktree/nul.go` (`RemoveNulFiles`, `isNulStatusEntry`) · `internal/worktree/worktree.go` (`worktreeDirty`) · `internal/queue/processor.go` (`removeRunNulFiles`) · `internal/checkpoint/checkpoint.go` (`RunGit`)
 **환경:** M1 (Git Bash). 병렬 수 2 이상인 저장소 묶음 프로젝트에서 확인합니다. Wine 11.23과 PortableGit 2.56.1.windows.2에서는 같은 내용의 단위 시험이 통과했습니다. CLI 프로바이더를 실제로 실행하는 13.3은 확인하지 않았습니다.
 
-`nul` 파일은 Git Bash에서 `ls -la`로 확인하고 `rm nul`로 지웁니다.
+Windows는 첫 점 앞의 이름을 장치로 해석합니다. 그래서 `nul`, `nul.js`, `nul.log`처럼 `nul`로 시작하는 파일도 Git for Windows가 열지 못하고 `git add -A`를 실패시킵니다. shepherd는 `nul`과 `nul.*`를 함께 처리합니다. `nul.js`는 Git Bash에서 `ls -la`로 확인하고 `rm nul.js`로 지웁니다.
 
 | # | 절차 | 기대 결과 |
 |---|------|-----------|
@@ -269,3 +269,6 @@ PowerShell-only Windows + 로컬 모델:
 | 13.3 | CLI 프로바이더 작업에서 `cat <js 파일> >nul`이 실행되게 함 | 작업 출력에 `🧹 removed 1 file(s) called nul …`이 나오고 파일이 없음. 변경 사항은 프로젝트 폴더에 병합됨 |
 | 13.4 | 프로젝트 폴더의 저장소에 `echo x > nul`로 파일을 만든 뒤 새 대화에서 작업 실행 | 작업이 시작되고 끝남. 만들어 둔 `nul`은 그대로 있음 |
 | 13.5 | 대화의 워크트리에 `nul`을 만든 뒤 그 대화를 닫고 삭제 | 워크트리 폴더가 남지 않음 |
+| 13.6 | 저장소에 `echo x > nul.js`와 `echo y > nul.log`를 만든 뒤 새 작업 실행 | 스냅샷, 동기화, 병합이 성공함. 두 파일은 스냅샷에 없음 |
+| 13.7 | `nul.log`만 있는 워크트리에서 대화 닫기와 정리 실행 | 워크트리가 dirty로 남지 않고 삭제됨 |
+| 13.8 | 프로젝트 경로와 하위 파일 경로를 합쳐 260자를 넘게 만든 뒤 병렬 작업 실행 | Git 명령이 `-c core.longpaths=true`로 동작함 |
