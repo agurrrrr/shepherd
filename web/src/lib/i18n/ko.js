@@ -594,6 +594,8 @@ export default {
 	'embeddedSettings.parallelHint': 'llama.cpp --parallel 값과 일치시키세요. 0이면 제한 없음.',
 	'embeddedSettings.visionHint': '모델이 이미지를 볼 수 있으면 켜세요. 켜면 작업 중 생성한 스크린샷도 read_file로 직접 봅니다.',
 	'embeddedSettings.reasoningHint': '0보다 크면 요청마다 reasoning_budget_tokens를 보냅니다(최대 max_tokens의 절반). 추론만 하다 출력 한도에서 끊기는 것을 막습니다. 이 필드를 지원하는 서버(Strata)에서만 켜세요. 0이면 보내지 않습니다.',
+	'embeddedSettings.penaltyHint': '엔드포인트 요청에 보내는 샘플링 페널티입니다. frequency와 presence 기본값은 0.3이며, 0이면 해당 필드를 보내지 않습니다. repetition은 값을 입력할 때만 보냅니다(1.0은 중립값이며, 비우면 보내지 않습니다). 일부 엔진은 0이 아닌 frequency/presence 페널티와 1.0이 아닌 repetition 값을 HTTP 400으로 거절합니다.',
+	'embeddedSettings.repetitionPlaceholder': '비우면 보내지 않음 (중립값 1.0)',
 	'embeddedSettings.noThinkingHint': '켜면 컨텍스트 핸드오프 요약 요청에 chat_template_kwargs: {"enable_thinking": false}를 보내 추론 없이 요약하게 합니다.',
 	'embeddedSettings.subagentHint': '켜면 spawn_subagents의 endpoint_id로 이 엔드포인트를 사용할 수 있습니다. 서브에이전트는 embedded 프로바이더만 지원합니다.',
 	'embeddedSettings.modelContextHint': '모델을 고르면 Context Tokens가 모델의 최대 입력 컨텍스트로 채워집니다. 핸드오프는 이 값의 75%에서 발동합니다.',

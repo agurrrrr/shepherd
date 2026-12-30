@@ -35,6 +35,21 @@ import { translate, t } from '$lib/i18n/index.js';
 		}
 	}
 
+	const DEFAULT_FREQUENCY_PENALTY = 0.3;
+	const DEFAULT_PRESENCE_PENALTY = 0.3;
+
+	function parsePenalty(value, fallback) {
+		if (value === '' || value === null || value === undefined) return fallback;
+		const n = Number(value);
+		return Number.isFinite(n) ? n : fallback;
+	}
+
+	function parseOptionalPenalty(value) {
+		if (value === '' || value === null || value === undefined) return null;
+		const n = Number(value);
+		return Number.isFinite(n) ? n : null;
+	}
+
 	function openEditor(ep = null) {
 		editorModels = [];
 		editorModelsBusy = false;
@@ -43,6 +58,9 @@ import { translate, t } from '$lib/i18n/index.js';
 			editing = {
 				...ep,
 				subagent: ep.subagent ?? true,
+				frequency_penalty: ep.frequency_penalty ?? DEFAULT_FREQUENCY_PENALTY,
+				presence_penalty: ep.presence_penalty ?? DEFAULT_PRESENCE_PENALTY,
+				repetition_penalty: ep.repetition_penalty ?? null,
 				auth: ep.auth || '',
 				github_token: ep.github_token || '',
 				_existing: true
@@ -63,6 +81,9 @@ import { translate, t } from '$lib/i18n/index.js';
 				max_concurrent: 0,
 				reasoning_budget_tokens: 0,
 				handoff_no_thinking: false,
+				frequency_penalty: DEFAULT_FREQUENCY_PENALTY,
+				presence_penalty: DEFAULT_PRESENCE_PENALTY,
+				repetition_penalty: null,
 				auth: '',
 				github_token: ''
 			};
@@ -92,6 +113,9 @@ import { translate, t } from '$lib/i18n/index.js';
 			max_concurrent: parseInt(editing.max_concurrent) || 0,
 			reasoning_budget_tokens: Math.max(0, parseInt(editing.reasoning_budget_tokens) || 0),
 			handoff_no_thinking: !!editing.handoff_no_thinking,
+			frequency_penalty: parsePenalty(editing.frequency_penalty, DEFAULT_FREQUENCY_PENALTY),
+			presence_penalty: parsePenalty(editing.presence_penalty, DEFAULT_PRESENCE_PENALTY),
+			repetition_penalty: parseOptionalPenalty(editing.repetition_penalty),
 			auth: editing.auth || '',
 			github_token: editing.github_token || ''
 		};
@@ -308,6 +332,9 @@ import { translate, t } from '$lib/i18n/index.js';
 			max_concurrent: 0,
 			reasoning_budget_tokens: 0,
 			handoff_no_thinking: false,
+			frequency_penalty: DEFAULT_FREQUENCY_PENALTY,
+			presence_penalty: DEFAULT_PRESENCE_PENALTY,
+			repetition_penalty: null,
 			auth: 'copilot',
 			github_token: copilot.token
 		};
@@ -452,6 +479,9 @@ import { translate, t } from '$lib/i18n/index.js';
 					<div class="embedded-detail"><span class="embedded-label">Subagent:</span> {ep.subagent ? 'On' : 'Off'}</div>
 					<div class="embedded-detail"><span class="embedded-label">Reasoning Budget:</span> {ep.reasoning_budget_tokens > 0 ? `${ep.reasoning_budget_tokens.toLocaleString()} tokens` : 'Off'}</div>
 					<div class="embedded-detail"><span class="embedded-label">Handoff No-Thinking:</span> {ep.handoff_no_thinking ? 'On' : 'Off'}</div>
+					<div class="embedded-detail"><span class="embedded-label">Frequency Penalty:</span> {ep.frequency_penalty}</div>
+					<div class="embedded-detail"><span class="embedded-label">Presence Penalty:</span> {ep.presence_penalty}</div>
+					<div class="embedded-detail"><span class="embedded-label">Repetition Penalty:</span> {ep.repetition_penalty != null ? ep.repetition_penalty : 'Off'}</div>
 				</div>
 			</div>
 		{/each}
@@ -552,6 +582,19 @@ import { translate, t } from '$lib/i18n/index.js';
 				<input class="input" type="number" bind:value={editing.reasoning_budget_tokens} min="0" step="1024" placeholder="0" />
 			</div>
 			<p class="hint">{$t('embeddedSettings.reasoningHint')}</p>
+			<div class="setting-row">
+				<label>Frequency Penalty</label>
+				<input class="input" type="number" bind:value={editing.frequency_penalty} step="0.05" placeholder="0.3" />
+			</div>
+			<div class="setting-row">
+				<label>Presence Penalty</label>
+				<input class="input" type="number" bind:value={editing.presence_penalty} step="0.05" placeholder="0.3" />
+			</div>
+			<div class="setting-row">
+				<label>Repetition Penalty</label>
+				<input class="input" type="number" bind:value={editing.repetition_penalty} step="0.05" min="0" placeholder={$t('embeddedSettings.repetitionPlaceholder')} />
+			</div>
+			<p class="hint">{$t('embeddedSettings.penaltyHint')}</p>
 			<div class="setting-row">
 				<label>Handoff No-Thinking</label>
 				<label class="toggle">

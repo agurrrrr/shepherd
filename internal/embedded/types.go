@@ -31,6 +31,11 @@ type Endpoint struct {
 	// (Strata, llama.cpp-style chat_template_kwargs). See ExecuteOptions.
 	ReasoningBudgetTokens int  `mapstructure:"reasoning_budget_tokens"`
 	HandoffNoThinking     bool `mapstructure:"handoff_no_thinking"`
+	// Sampling penalties. Nil frequency/presence use the defaults (0.3); an
+	// explicit 0 omits the field. Nil repetition_penalty omits the field.
+	FrequencyPenalty  *float32 `mapstructure:"frequency_penalty"`
+	PresencePenalty   *float32 `mapstructure:"presence_penalty"`
+	RepetitionPenalty *float32 `mapstructure:"repetition_penalty"`
 	// Auth is "" for a static API key or AuthCopilot for GitHub Copilot.
 	Auth string `mapstructure:"auth"`
 	// GitHubToken is the long-lived GitHub token exchanged for Copilot API
@@ -151,11 +156,14 @@ type ChatRequest struct {
 	// the same token/phrase. Local models (llama.cpp) are prone to degenerate
 	// repetition when given an open-ended task ("keep testing"), spinning out
 	// the same sentence until they hit max_tokens (task #6008).
-	FrequencyPenalty float32        `json:"frequency_penalty,omitempty"`
-	PresencePenalty  float32        `json:"presence_penalty,omitempty"`
-	MaxTokens        int            `json:"max_tokens,omitempty"`
-	Stream           bool           `json:"stream"`
-	StreamOptions    *StreamOptions `json:"stream_options,omitempty"`
+	FrequencyPenalty float32 `json:"frequency_penalty,omitempty"`
+	PresencePenalty  float32 `json:"presence_penalty,omitempty"`
+	// RepetitionPenalty is sent only when the endpoint configured one. Nil is
+	// omitted so servers that don't know the field keep a byte-identical body.
+	RepetitionPenalty *float32       `json:"repetition_penalty,omitempty"`
+	MaxTokens         int            `json:"max_tokens,omitempty"`
+	Stream            bool           `json:"stream"`
+	StreamOptions     *StreamOptions `json:"stream_options,omitempty"`
 	// Ollama-specific
 	Options map[string]interface{} `json:"options,omitempty"`
 	// ReasoningBudgetTokens caps the thinking phase (Strata: the server closes
@@ -290,6 +298,16 @@ type ExecuteOptions struct {
 	// reasoning (#10023). Default false leaves the summary request unchanged
 	// apart from ReasoningBudgetTokens.
 	HandoffNoThinking bool
+
+	// FrequencyPenalty / PresencePenalty / RepetitionPenalty configure the
+	// sampling penalties sent on requests. Nil frequency/presence use the
+	// package defaults (0.3); explicit 0 omits the field. Nil
+	// RepetitionPenalty omits repetition_penalty; set 1.0 for a neutral value
+	// or another value when the server supports it. Some engines reject
+	// non-zero penalties with 400 (for example NemoChonk).
+	FrequencyPenalty  *float32
+	PresencePenalty   *float32
+	RepetitionPenalty *float32
 
 	// Vision marks the configured model as vision-capable. When true, read_file
 	// surfaces image files (including screenshots the model captures at runtime)

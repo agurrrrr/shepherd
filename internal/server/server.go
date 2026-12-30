@@ -1029,6 +1029,9 @@ func initEmbeddedExecutor(mcpServer *mcp.Server) {
 
 				ReasoningBudgetTokens: subEp.ReasoningBudgetTokens,
 				HandoffNoThinking:     subEp.HandoffNoThinking,
+				FrequencyPenalty:      subEp.FrequencyPenalty,
+				PresencePenalty:       subEp.PresencePenalty,
+				RepetitionPenalty:     subEp.RepetitionPenalty,
 			})
 			if runErr != nil {
 				return nil, runErr
@@ -1155,6 +1158,9 @@ func initEmbeddedExecutor(mcpServer *mcp.Server) {
 			// request body unchanged for servers that don't know the fields.
 			ReasoningBudgetTokens: ep.ReasoningBudgetTokens,
 			HandoffNoThinking:     ep.HandoffNoThinking,
+			FrequencyPenalty:      ep.FrequencyPenalty,
+			PresencePenalty:       ep.PresencePenalty,
+			RepetitionPenalty:     ep.RepetitionPenalty,
 		})
 		if err != nil {
 			return nil, err

@@ -596,6 +596,8 @@ export default {
 	'embeddedSettings.parallelHint': 'Match the llama.cpp --parallel value. 0 means no limit.',
 	'embeddedSettings.visionHint': 'Turn on if the model can see images. When on, screenshots created during a task are also read directly with read_file.',
 	'embeddedSettings.reasoningHint': 'When greater than 0, every request sends reasoning_budget_tokens (at most half of max_tokens). It prevents the run from stopping mid-output after only reasoning. Turn on only for servers that support this field (Strata). 0 means never send it.',
+	'embeddedSettings.penaltyHint': 'Sampling penalties sent to the endpoint. Frequency and presence default to 0.3; 0 omits the field. Repetition is sent only when you enter a value (1.0 is neutral; leave it empty to omit it). Some engines reject non-zero frequency or presence penalties and repetition values other than 1.0 with HTTP 400.',
+	'embeddedSettings.repetitionPlaceholder': 'empty = do not send (neutral 1.0)',
 	'embeddedSettings.noThinkingHint': 'When on, context hand-off summary requests send chat_template_kwargs: {"enable_thinking": false} so the summary is produced without reasoning.',
 	'embeddedSettings.subagentHint': 'When on, this endpoint can be used as the endpoint_id of spawn_subagents. Sub-agents are supported only by the embedded provider.',
 	'embeddedSettings.modelContextHint': 'Picking a model fills Context Tokens with the model\'s maximum input context. Hand-off triggers at 75% of that value.',

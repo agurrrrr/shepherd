@@ -688,6 +688,9 @@ func (s *Server) handleGetEmbeddedEndpoints(c *fiber.Ctx) error {
 			// here makes the next save write its zero value back.
 			"reasoning_budget_tokens": ep.ReasoningBudgetTokens,
 			"handoff_no_thinking":     ep.HandoffNoThinking,
+			"frequency_penalty":       embedded.ResolveFrequencyPenalty(ep.FrequencyPenalty),
+			"presence_penalty":        embedded.ResolvePresencePenalty(ep.PresencePenalty),
+			"repetition_penalty":      ep.RepetitionPenalty,
 			"auth":                    ep.Auth,
 			"github_token":            maskAPIKey(ep.GitHubToken),
 		})
@@ -952,6 +955,9 @@ func embeddedEndpointFromJSON(body config.EmbeddedEndpointJSON) config.EmbeddedE
 
 		ReasoningBudgetTokens: body.ReasoningBudgetTokens,
 		HandoffNoThinking:     body.HandoffNoThinking,
+		FrequencyPenalty:      body.FrequencyPenalty,
+		PresencePenalty:       body.PresencePenalty,
+		RepetitionPenalty:     body.RepetitionPenalty,
 		Auth:                  body.Auth,
 		GitHubToken:           body.GitHubToken,
 	}

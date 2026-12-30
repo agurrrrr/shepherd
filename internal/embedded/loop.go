@@ -23,6 +23,24 @@ const DefaultTemperature = 0.7
 const DefaultFrequencyPenalty = 0.3
 const DefaultPresencePenalty = 0.3
 
+// ResolveFrequencyPenalty returns the configured frequency penalty, or the
+// default when the endpoint has no explicit setting.
+func ResolveFrequencyPenalty(p *float32) float32 {
+	if p == nil {
+		return DefaultFrequencyPenalty
+	}
+	return *p
+}
+
+// ResolvePresencePenalty returns the configured presence penalty, or the
+// default when the endpoint has no explicit setting.
+func ResolvePresencePenalty(p *float32) float32 {
+	if p == nil {
+		return DefaultPresencePenalty
+	}
+	return *p
+}
+
 // imagePathRe matches image file paths in text (used by extractAttachedImages
 // and MarkPreReadImages). Kept at package level to avoid recompiling the same
 // regex in two places.
@@ -722,8 +740,9 @@ func Run(ctx context.Context, opts ExecuteOptions) (*ExecuteResult, error) {
 			// Mild penalties to steer local models away from looping on the same
 			// phrase. The streaming repetition guard (AccumulateStream) is the hard
 			// backstop; these just make the loop less likely in the first place.
-			FrequencyPenalty:      DefaultFrequencyPenalty,
-			PresencePenalty:       DefaultPresencePenalty,
+			FrequencyPenalty:      ResolveFrequencyPenalty(opts.FrequencyPenalty),
+			PresencePenalty:       ResolvePresencePenalty(opts.PresencePenalty),
+			RepetitionPenalty:     opts.RepetitionPenalty,
 			MaxTokens:             maxTok,
 			Stream:                true,
 			StreamOptions:         &StreamOptions{IncludeUsage: true},
@@ -1378,12 +1397,15 @@ func attemptHandoff(ctx context.Context, client *Client, opts ExecuteOptions, tr
 	// Apply the same MaxTokens cap as the main loop (task #6955, §4.3).
 	handoffMaxTok := requestMaxTokens(opts.ContextTokens)
 	req := &ChatRequest{
-		Model:         opts.Model,
-		Messages:      msgs,
-		Temperature:   DefaultTemperature,
-		MaxTokens:     handoffMaxTok,
-		Stream:        true,
-		StreamOptions: &StreamOptions{IncludeUsage: true},
+		Model:             opts.Model,
+		Messages:          msgs,
+		Temperature:       DefaultTemperature,
+		FrequencyPenalty:  ResolveFrequencyPenalty(opts.FrequencyPenalty),
+		PresencePenalty:   ResolvePresencePenalty(opts.PresencePenalty),
+		RepetitionPenalty: opts.RepetitionPenalty,
+		MaxTokens:         handoffMaxTok,
+		Stream:            true,
+		StreamOptions:     &StreamOptions{IncludeUsage: true},
 	}
 	// The summary must not be eaten by reasoning: #10023's summary request
 	// thought for ~11K tokens, hit the cap and failed the task. Thinking off

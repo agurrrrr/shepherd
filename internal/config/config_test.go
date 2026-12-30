@@ -478,3 +478,58 @@ func TestEmbeddedEndpoint_CopilotAuth_RoundTrip(t *testing.T) {
 		t.Fatalf("JSON round-trip lost auth fields: %+v", back[0])
 	}
 }
+
+// TestEmbeddedEndpoint_Penalties_RoundTrip verifies explicit zero penalties
+// survive YAML and API JSON round-trips while unset fields stay nil, so old
+// configs keep the embedded defaults and strict endpoints can opt out.
+func TestEmbeddedEndpoint_Penalties_RoundTrip(t *testing.T) {
+	f := func(v float32) *float32 { return &v }
+	cfg := &EmbeddedConfig{Endpoints: []EmbeddedEndpoint{
+		{ID: "nemochonk", Model: "m", FrequencyPenalty: f(0), PresencePenalty: f(0), RepetitionPenalty: f(1.0)},
+		{ID: "legacy", Model: "m"},
+	}}
+	out, err := MarshalEmbeddedYAML(cfg)
+	if err != nil {
+		t.Fatalf("MarshalEmbeddedYAML failed: %v", err)
+	}
+	if !strings.Contains(string(out), "frequencypenalty: 0") ||
+		!strings.Contains(string(out), "presencepenalty: 0") ||
+		!strings.Contains(string(out), "repetitionpenalty: 1") {
+		t.Fatalf("unexpected YAML keys:\n%s", out)
+	}
+	if strings.Contains(string(out), "repetitionpenalty: null") {
+		t.Fatalf("nil penalty must be omitted, not written as null:\n%s", out)
+	}
+	cfg2, err := UnmarshalEmbeddedYAML(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg2.Endpoints[0]
+	if got.FrequencyPenalty == nil || *got.FrequencyPenalty != 0 ||
+		got.PresencePenalty == nil || *got.PresencePenalty != 0 ||
+		got.RepetitionPenalty == nil || *got.RepetitionPenalty != 1.0 {
+		t.Fatalf("YAML round-trip lost penalties: %+v", got)
+	}
+	legacy := cfg2.Endpoints[1]
+	if legacy.FrequencyPenalty != nil || legacy.PresencePenalty != nil || legacy.RepetitionPenalty != nil {
+		t.Fatalf("pre-field config must keep penalties unset: %+v", legacy)
+	}
+
+	back := EndpointsFromJSON(EndpointsToJSON(cfg2.Endpoints))
+	if back[0].FrequencyPenalty == nil || *back[0].FrequencyPenalty != 0 ||
+		back[0].PresencePenalty == nil || *back[0].PresencePenalty != 0 ||
+		back[0].RepetitionPenalty == nil || *back[0].RepetitionPenalty != 1.0 {
+		t.Fatalf("JSON round-trip lost penalties: %+v", back[0])
+	}
+	if back[1].FrequencyPenalty != nil || back[1].PresencePenalty != nil || back[1].RepetitionPenalty != nil {
+		t.Fatalf("JSON round-trip invented penalties: %+v", back[1])
+	}
+
+	old, err := UnmarshalEmbeddedYAML([]byte("endpoints:\n  - id: test\n    model: m\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Endpoints[0].FrequencyPenalty != nil || old.Endpoints[0].PresencePenalty != nil || old.Endpoints[0].RepetitionPenalty != nil {
+		t.Fatalf("pre-field config must default to unset: %+v", old.Endpoints[0])
+	}
+}

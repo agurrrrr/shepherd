@@ -1281,6 +1281,13 @@ type EmbeddedEndpoint struct {
 	// HandoffNoThinking sends chat_template_kwargs {"enable_thinking": false}
 	// on the context-handoff summary request so reasoning cannot eat it.
 	HandoffNoThinking bool `mapstructure:"handoff_no_thinking"`
+	// FrequencyPenalty / PresencePenalty / RepetitionPenalty control sampling
+	// penalties sent to the endpoint. Nil frequency/presence use the embedded
+	// defaults (0.3); explicit 0 omits the field. Nil repetition_penalty omits
+	// the field; set 1.0 for a neutral value or another value when supported.
+	FrequencyPenalty  *float32 `mapstructure:"frequency_penalty" yaml:",omitempty"`
+	PresencePenalty   *float32 `mapstructure:"presence_penalty" yaml:",omitempty"`
+	RepetitionPenalty *float32 `mapstructure:"repetition_penalty" yaml:",omitempty"`
 	// Auth selects the authentication mode. Empty means the static APIKey is
 	// sent as a Bearer token (the historical behavior). "copilot" swaps the
 	// static key for a short-lived GitHub Copilot API token derived from
@@ -1339,10 +1346,21 @@ type EmbeddedEndpointJSON struct {
 	Subagent      bool   `json:"subagent"`
 	// Every field must also be copied in EndpointsToJSON / EndpointsFromJSON
 	// and the server's embeddedEndpointFromJSON, or a Web UI save drops it.
-	ReasoningBudgetTokens int    `json:"reasoning_budget_tokens"`
-	HandoffNoThinking     bool   `json:"handoff_no_thinking"`
-	Auth                  string `json:"auth"`
-	GitHubToken           string `json:"github_token"`
+	ReasoningBudgetTokens int      `json:"reasoning_budget_tokens"`
+	HandoffNoThinking     bool     `json:"handoff_no_thinking"`
+	FrequencyPenalty      *float32 `json:"frequency_penalty,omitempty"`
+	PresencePenalty       *float32 `json:"presence_penalty,omitempty"`
+	RepetitionPenalty     *float32 `json:"repetition_penalty,omitempty"`
+	Auth                  string   `json:"auth"`
+	GitHubToken           string   `json:"github_token"`
+}
+
+func cloneFloat32Ptr(p *float32) *float32 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // EndpointsToJSON converts embedded endpoints to JSON-friendly slice.
@@ -1365,6 +1383,9 @@ func EndpointsToJSON(endpoints []EmbeddedEndpoint) []EmbeddedEndpointJSON {
 
 			ReasoningBudgetTokens: ep.ReasoningBudgetTokens,
 			HandoffNoThinking:     ep.HandoffNoThinking,
+			FrequencyPenalty:      cloneFloat32Ptr(ep.FrequencyPenalty),
+			PresencePenalty:       cloneFloat32Ptr(ep.PresencePenalty),
+			RepetitionPenalty:     cloneFloat32Ptr(ep.RepetitionPenalty),
 			Auth:                  ep.Auth,
 			GitHubToken:           ep.GitHubToken,
 		}
@@ -1392,6 +1413,9 @@ func EndpointsFromJSON(jsonEps []EmbeddedEndpointJSON) []EmbeddedEndpoint {
 
 			ReasoningBudgetTokens: ep.ReasoningBudgetTokens,
 			HandoffNoThinking:     ep.HandoffNoThinking,
+			FrequencyPenalty:      cloneFloat32Ptr(ep.FrequencyPenalty),
+			PresencePenalty:       cloneFloat32Ptr(ep.PresencePenalty),
+			RepetitionPenalty:     cloneFloat32Ptr(ep.RepetitionPenalty),
 			Auth:                  ep.Auth,
 			GitHubToken:           ep.GitHubToken,
 		}
